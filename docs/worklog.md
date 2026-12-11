@@ -100,3 +100,15 @@
 
 - **Scope:** Recorded the standalone no-Docker end-user packaging model in Doc 2 (`docs/project_understanding.md` §8.4) & Doc 5 (`docs/project_plan.md` Task `2.2.3`) and updated root `README.md` to split **End-User Quick Start (No Docker Required)** (GitHub Release tarballs `scope-lab-vX.Y.Z-linux-x86_64.tar.gz` starting at `v0.1.0` / Phase 2 with `./install.sh [--user|--system|--cli-only]`, `skills/scope-ops/`, `99-picoscope.rules`, `scoped.service`, Phase 0 not-yet-published note, and 3-line install preview) from **Developer Quick Start (Building From Source — Requires Docker Workspace)** (linking `docs/dev/README.md`, Phase 0 build/verify commands, and verbatim Canonical Command Set).
 - **Verification:** `README.md` relative link check (8/8 valid), zero host absolute paths, zero internal process jargon in `README.md`, and `scripts/ci.sh fast`: **PASS**.
+
+---
+
+## Stage `0.1` & Phase 0 — Gate Closure (`2026-12-11`)
+
+- **Gate 1 (Build & Static Quality):** PASS (`scripts/lint.sh`, `build.sh debug`, `build.sh minimal`, `generate_ui.sh`, `lint_ui.sh`, `build_ui.sh` `4.44 KB` / `250 KB` gzipped JS)
+- **Gate 2 (Unit, Contract & Sanitizers):** PASS (`test.sh` `debug`/`minimal`/`dev-asan`/`dev-tsan` 4/4 each, `test_ui.sh` 4/4, 13 JSON configs + 3 Draft-07 wire schemas 105/105 defs)
+- **Gate 3 (Deep Parity & Portmap):** PASS (`scripts/ci.sh deep`, Clang 21 4/4, `bench-release`, persistent `portmap` claims `20700` & `20710` intact, isolated `PORTMAP_HOME` collision refusal exit `1`)
+- **Gate 3.5 (External Review):** Skipped for Stage `0.1` scaffold; lead ran an optional AI Studio cold-reader pass on READMEs -> applied `docs/dev/README.md` split, no-Docker end-user packaging model, and End-User vs Developer Quick Start polish (`ef2b188`, `773c710`).
+- **Gate 4A (Testing Sub-Agent Cold-Consumer Sandbox):** PASS (`24/24` checklist + `4/4` extended sandbox probes, `0` blockers; report `tmp/handoff/gate4_stage_0_1.md`, sandbox `tmp/sandbox/stage_0_1/`).
+- **Gate 4B (Lead Sign-Off):** **SIGNED OFF** (`2026-12-11`).
+- **Phase 0 Closure Action:** Opening Phase 0 PR (`dev -> main`); annotated tag `phase/0` will be created on `main` immediately upon lead merge.
