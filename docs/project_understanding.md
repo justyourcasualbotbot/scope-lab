@@ -509,6 +509,18 @@ docs/
 
 - **Mandatory per-plugin documentation rule:** Every plugin (Tier 1: `basic_voltage`, `timing_edges`, `gpio_events`; Tier 1.5: `diff_channel`, `decode_uart`, `decode_spi`, `decode_can`; and every future plugin PR) **must** deliver both `docs/user/plugins/<plugin_name>.md` and `docs/agent/plugins/<plugin_name>.md` in the same stage/PR.
 
+### 8.4 Packaging & End-User Distribution (No Docker Required)
+- **Strict dev-vs-user boundary:** Docker (`$WS_ROOT/ws-workspaces/cpp23-web`), Node.js, `pnpm`, CMake, `$WS_ROOT/ws-libs/`, and `portmap` are **strictly developer/CI tools**. End users and end-user AI agents require **zero Docker, zero compiler, zero Node.js, and zero `portmap`** at runtime.
+- **Self-contained GitHub Release tarball (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`):** Produced by `scripts/package_release.sh` starting at `v0.1.0` (Phase 2), adding prebuilt static `ui/dist/` at `v0.2.0` (Phase 3) and optional `PicoDriver` host binary at `v0.3.0` (Phase 4):
+  - `bin/scoped`, `bin/scope-cli` (+ `bin/scope` symlink)
+  - `share/scope-lab/ui/` (prebuilt static browser UI assets)
+  - `share/scope-lab/config/` (default three-tier configs + `ps5444d_mso.json`)
+  - `share/scope-lab/99-picoscope.rules` & `share/scope-lab/scoped.service` (optional systemd unit)
+  - `share/scope-lab/skills/scope-ops/` (drop-in skill folder for end-user AI agents)
+  - `install.sh` supporting `--user` (`~/.local`), `--system` (`/usr/local`), and `--cli-only` (remote agent server installing only `scope-cli` + `scope-ops` skill)
+- **Installed runtime lookup order (`scoped`):** Default config & UI asset search order: explicit `--config` → `./config/app.config.json` (repo checkout) → `~/.local/share/scope-lab/config/app.config.json` → `/usr/local/share/scope-lab/config/app.config.json` (and matching `ui/` path), so installed users can run `scoped` from any working directory.
+- **Graceful `portmap` absence:** When `portmap` is not installed on an end user's machine, `scoped` binds `127.0.0.1:20700` directly without failing or requiring `ops-toolkit`.
+
 ---
 
 ## 9. UI (Browser)

@@ -1,0 +1,145 @@
+# scope-lab — Developer & Contributor Guide
+
+Contributor onboarding, offline workspace bootstrap, CMake presets, canonical scripts, CI parity, and architecture/planning specifications for `scope-lab`.
+
+For end-user documentation, see [User Documentation](../user/README.md). For AI agent operational references, see [Agent Documentation](../agent/README.md). For the project overview, see the root [README](../../README.md).
+
+## Prerequisites & Workspace Bootstrap
+
+All offline C++23 builds, sanitizers, static analysis, benchmarks, and UI commands execute inside the shared `cpp23-web` Docker workspace container (`WS_WORKSPACE=cpp23-web`) rather than requiring compilers and Node toolchains on the host.
+
+### 1. Docker on the Linux Host
+
+Install and start Docker on your Linux host so your user can run `docker build` and `docker run` without `sudo`.
+
+### 2. Shared `$WS_ROOT` Workspace (`~/ws` by Default)
+
+Set `WS_ROOT` (defaults to `$HOME/ws` when unset):
+
+```bash
+export WS_ROOT="${WS_ROOT:-$HOME/ws}"
+mkdir -p "$WS_ROOT/ws-workspaces" "$WS_ROOT/ws-libs"
+```
+
+#### Containerized Build & Test Workspace (`ws-workspaces/cpp23-web`)
+
+Clone the `ws-workspaces/cpp23-web` workspace repository into `$WS_ROOT/ws-workspaces/cpp23-web/` and build the local `ws-workspaces-cpp23-web:latest` image:
+
+```bash
+git clone git@github.com:ws-workspaces/cpp23-web.git "$WS_ROOT/ws-workspaces/cpp23-web"
+(cd "$WS_ROOT/ws-workspaces/cpp23-web" && docker build -t ws-workspaces-cpp23-web:latest .)
+```
+
+The `ws-workspaces-cpp23-web:latest` image provides the pinned offline toolchain: GCC 15.2.0 (`libstdc++`), Clang 21.1.8 (`clang-tidy`, `clang-format`), CMake 4.5, Ninja, Boost 1.90, OpenSSL 3, `nlohmann_json` 3.11.3, Catch2 3.7.1, Node 24 LTS, `pnpm` 12.25.1, and Playwright Chromium + Firefox at `/opt/pw-browsers`.
+
+Every offline wrapper in `scripts/*.sh` automatically delegates into `$WS_ROOT/ws-workspaces/cpp23-web/run.sh` when invoked from the host.
+
+#### Shared Base Libraries (`$WS_ROOT/ws-libs/`)
+
+Clone or sync the shared libraries from the `ws-base-libs` organization into `$WS_ROOT/ws-libs/` at the exact tags pinned in [`deps.json`](../../deps.json) (never vendored into this repository):
+
+| Library | Pinned Tag | Target Path | Purpose |
+|---|---|---|---|
+| `ws-error-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-error-cpp23` | C++23 `ws::error` structured error types |
+| `ws-config-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-config-cpp23` | C++23 `ws::config` three-tier config loader |
+| `ws-bus-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-bus-cpp23` | C++23 `ws::bus` internal message bus |
+| `ws-error-typescript` | `v0.1.0` | `$WS_ROOT/ws-libs/ws-error-typescript` | TypeScript error contract shared with `ui/` |
+
+```bash
+git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-error-cpp23.git "$WS_ROOT/ws-libs/ws-error-cpp23"
+git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-config-cpp23.git "$WS_ROOT/ws-libs/ws-config-cpp23"
+git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-bus-cpp23.git "$WS_ROOT/ws-libs/ws-bus-cpp23"
+git clone --branch v0.1.0 git@github.com:ws-base-libs/ws-error-typescript.git "$WS_ROOT/ws-libs/ws-error-typescript"
+```
+
+### 3. Host `portmap` (`>= 1.2.0`)
+
+`scope-lab` coordinates host-published TCP ports through the thin [`scripts/portmap.sh`](../../scripts/portmap.sh) wrapper (delegating to host `portmap`, never vendored). Install `portmap` (`>= 1.2.0`) once per host from `justyourcasualbotbot/ops-toolkit`:
+
+```bash
+git clone git@github.com:justyourcasualbotbot/ops-toolkit.git ~/.ops-toolkit
+~/.ops-toolkit/portmap/install.sh
+```
+
+Persistent port reservations registered for `scope-lab` (see [`docs/services.md`](../services.md)):
+
+| Service | `--app` | Bind Address & Port | Lifecycle |
+|---|---|---|---|
+| `scoped` | `scope-lab-api` | `127.0.0.1:20700` | `scoped` (Phase 2+) automatically claims `20700` before binding and releases it on exit |
+| Vite dev server | `scope-lab-dev-ui` | `127.0.0.1:20710` | [`scripts/dev_ui.sh`](../../scripts/dev_ui.sh) automatically claims `20710` before startup and releases it on exit |
+
+Inspect host reservations with `portmap 1.2+` subcommands:
+
+```bash
+scripts/portmap.sh list --app scope-lab-api
+scripts/portmap.sh list --app scope-lab-dev-ui
+```
+
+**Test isolation rule:** `PORTMAP_HOME="$(mktemp -d)"` is strictly for automated tests and collision checks so `~/.portmap/registry.json` is never polluted. Normal interactive runs (`scripts/dev_ui.sh` and `scoped`) use the default host registry so collisions are caught across projects.
+
+### 4. Host-Native PicoSDK (Phase 4 Hardware Only)
+
+Hardware builds and host-native HIL tests for a physical PicoScope 5444D MSO are optional and only needed for Phase 4 (`pico-release`):
+
+- Install the Linux PicoSDK 5000A runtime and headers under `/opt/picoscope` (`libps5000a`).
+- Install the USB udev rule (`99-picoscope.rules`) for non-root access to VID `0x0CE9`.
+- Build with `scripts/build.sh pico-release` (runs natively on the host Linux toolchain rather than inside `cpp23-web`).
+
+## CMake Presets
+
+All presets output to gitignored `build/<preset>/`:
+
+| Preset | Compiler / Flags | Plugins / Driver | Environment |
+|---|---|---|---|
+| `debug` | GCC 15.2.0, `-O0 -g`, `-Wall -Wextra -Wpedantic -Werror` | All 7 MVP plugins `ON`, `MockDriver` | `cpp23-web` |
+| `minimal` | GCC 15.2.0, `-O0 -g` | `SCOPED_ENABLE_PLUGINS=OFF` (0 plugins), `MockDriver` | `cpp23-web` |
+| `dev-asan` | GCC 15.2.0, ASan + UBSan + LSan (`RelWithDebInfo`) | All 7 MVP plugins `ON` | `cpp23-web` |
+| `dev-tsan` | GCC 15.2.0, TSan (`-O1`, strictly separate from ASan) | All 7 MVP plugins `ON` | `cpp23-web` |
+| `clang-tidy` | Clang 21.1.8 + `clang-tidy` warnings-as-errors | All 7 MVP plugins `ON` | `cpp23-web` |
+| `bench-release` | GCC 15.2.0, `-O3 -flto=auto -DNDEBUG` | All 7 MVP plugins `ON` + benchmarks | `cpp23-web` |
+| `pico-release` | Host GCC/C++23, `-O3 -flto=auto -DNDEBUG` | `SCOPED_DRIVER_PICO=ON` (`/opt/picoscope`) | Host-native Linux |
+
+## Canonical Command Set
+
+Invoke only these canonical wrappers (never raw `cmake`, `ctest`, `vite`, or `biome` invocations):
+
+```bash
+# C++23 daemon, CLI & benchmarks (offline presets auto-delegate into cpp23-web)
+scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
+scripts/test.sh <preset>                            # CTest / Catch2 suites for <preset>
+scripts/lint.sh                                     # deps.json & path hygiene + clang-format --dry-run --Werror + clang-tidy preset
+scripts/bench.sh                                    # builds bench-release and runs tests/bench/
+scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)
+scripts/portmap.sh <claim|release|list|get|check>   # host portmap 1.2+ wrapper
+
+# Browser UI (delegates into cpp23-web when run on host)
+scripts/generate_ui.sh                              # schemas/*.schema.json -> ui/src/types/generated/
+scripts/lint_ui.sh                                  # pin/path hygiene + Biome (format, lint, layer rules) + tsc --noEmit
+scripts/test_ui.sh [e2e]                            # Vitest (L1-L2); with `e2e`, runs Playwright L3 E2E
+scripts/build_ui.sh                                 # generate_ui + tsc --noEmit + Vite build -> ui/dist/ (<= 250 KB gzipped JS)
+scripts/dev_ui.sh                                   # portmap claim 20710 + Vite dev server proxied to 127.0.0.1:20700
+
+# Local CI parity (matches .github/workflows/ci.yml)
+scripts/ci.sh [fast|deep]                           # fast (Gates 1-2, default) | deep (full Gate 3 parity)
+```
+
+## CI Parity (`scripts/ci.sh fast|deep`)
+
+GitHub Actions ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) and local [`scripts/ci.sh`](../../scripts/ci.sh) run the exact same canonical commands inside `cpp23-web`:
+
+- **Fast Gate (`scripts/ci.sh fast`, default — every push & PR):** `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/test.sh debug`, `scripts/test.sh minimal`, `scripts/test.sh dev-asan`, `scripts/test.sh dev-tsan`, `scripts/generate_ui.sh` (deterministic clean-diff check), `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped JS budget), and `scripts/test_ui.sh` (Vitest L1–L2).
+- **Deep Gate (`scripts/ci.sh deep` — PR to `main`, `phase/*` tags, nightly & manual dispatch):** All Fast Gate checks plus `scripts/test.sh clang-tidy` (Clang 21 cross-compile + test pass), `scripts/bench.sh`, C++ integration suite (`tests/integration/`, when present), Playwright L3 E2E (`scripts/test_ui.sh e2e`, when specs exist), and isolated `PORTMAP_HOME` claim/collision/release verification.
+- **Host-Native HIL (`pico-release`):** Runs strictly on the Linux host connected to the physical PicoScope 5444D MSO — never on GitHub-hosted CI.
+
+## Planning & Architecture Docs Index
+
+- [Project Understanding](../project_understanding.md) — system architecture, domain model, Multi-Mode Dual Communication (`local` / `lan` / `relay_client`), and design decisions
+- [Testing Spec](../testing_spec.md) — Four-Gate verification model, performance/memory budgets, and HIL strategy
+- [Git Workflow](../git_workflow.md) — `main`/`dev` branching model, commit conventions, and `CODEOWNERS` governance
+- [Project Plan](../project_plan.md) — phased delivery roadmap (`Phase 0–5`), stages, and task breakdown
+- [Agent Workflow](../agent_workflow.md) — multi-agent execution protocol, handoffs, and review gates
+- [API Projection](../api_projection.md) — REST `/api/v1/*` routes, binary WebSocket framing, and wire error codes
+- [Services & Resources Register](../services.md) — `portmap` claims (`20700` / `20710`), UDS paths, auth env vars, and hardware allocations
+- [Execution Worklog](../worklog.md) — append-only task and gate audit trail
+- [Agent Guide](../../AGENTS.md) — repository rules, include-root boundaries, and feature toggles
+- [CODEOWNERS](../../CODEOWNERS) — protected-core review boundaries (`hardware` and `acquisition`)

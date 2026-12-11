@@ -1,0 +1,441 @@
+name: CI
+
+# Tiered CI pipeline for scope-lab (see docs/testing_spec.md §7).
+# All jobs run inside the canonical cpp23-web workspace image and invoke ONLY
+# canonical scripts/* wrappers (never raw cmake, ctest, vite, or biome flags).
+#
+# - Fast Gate (every push & PR): Gates 1 & 2 (C++ lint, debug/minimal build & test,
+#   separate ASan+UBSan and TSan jobs, UI wire-type clean-diff, Biome + tsc, Vite
+#   production build + <= 250 KB gzipped bundle budget, Vitest L1-L2).
+# - Deep Gate (PR to main, phase/* tags, nightly schedule, manual workflow_dispatch):
+#   Adds Clang 21 cross-compile + test pass, bench-release benchmarks, C++ integration
+#   suite (when present), Playwright L3 E2E (when specs exist), and isolated PORTMAP_HOME
+#   verification.
+# - Host-native pico-release / physical PicoScope 5444D MSO HIL NEVER runs on
+#   GitHub-hosted CI.
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+      - 'task/**'
+    tags:
+      - 'phase/*'
+  pull_request:
+    branches:
+      - main
+      - dev
+  schedule:
+    # Nightly Deep Gate run at 03:00 UTC
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      gate:
+        description: 'CI gate tier to execute'
+        required: false
+        default: 'deep'
+        type: choice
+        options:
+          - fast
+          - deep
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  WS_WORKSPACE: cpp23-web
+  WS_ROOT: ${{ github.workspace }}/.ci-ws
+  PLAYWRIGHT_BROWSERS_PATH: /opt/pw-browsers
+  pnpm_config_store_dir: /tmp/.pnpm-store
+
+jobs:
+  # ============================================================================
+  # Fast Gate — Gates 1 & 2 (runs on every push & PR)
+  # ============================================================================
+
+  fast-cpp-lint:
+    name: Fast / C++ Lint (deps.json, clang-format, clang-tidy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-error-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-error-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-error-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-config-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-config-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-config-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-bus-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-bus-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-bus-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Run C++ static lint
+        run: ./scripts/lint.sh
+
+  fast-cpp-build-test:
+    name: Fast / C++ Build & Test (debug + minimal)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-error-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-error-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-error-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-config-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-config-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-config-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-bus-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-bus-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-bus-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Build debug preset
+        run: ./scripts/build.sh debug
+
+      - name: Test debug preset
+        run: ./scripts/test.sh debug
+
+      - name: Build minimal preset (0 plugins)
+        run: ./scripts/build.sh minimal
+
+      - name: Test minimal preset (0 plugins)
+        run: ./scripts/test.sh minimal
+
+  fast-cpp-asan:
+    name: Fast / C++ Sanitizers (dev-asan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-error-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-error-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-error-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-config-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-config-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-config-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-bus-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-bus-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-bus-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Test dev-asan preset (ASan + UBSan + LSan)
+        run: ./scripts/test.sh dev-asan
+
+  fast-cpp-tsan:
+    name: Fast / C++ Sanitizers (dev-tsan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-error-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-error-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-error-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-config-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-config-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-config-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-bus-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-bus-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-bus-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Test dev-tsan preset (TSan)
+        run: ./scripts/test.sh dev-tsan
+
+  fast-ui:
+    name: Fast / Browser UI (codegen, lint, build, Vitest L1-L2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Generate UI wire types and verify deterministic clean diff
+        run: |
+          ./scripts/generate_ui.sh
+          git diff --exit-code -- ui/src/types/generated
+          TMP_HASH_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_HASH_DIR"' EXIT
+          find ui/src/types/generated -type f | sort | xargs -r sha256sum > "$TMP_HASH_DIR/run1.sha256"
+          ./scripts/generate_ui.sh
+          find ui/src/types/generated -type f | sort | xargs -r sha256sum > "$TMP_HASH_DIR/run2.sha256"
+          diff -u "$TMP_HASH_DIR/run1.sha256" "$TMP_HASH_DIR/run2.sha256"
+
+      - name: Lint and typecheck Browser UI
+        run: ./scripts/lint_ui.sh
+
+      - name: Build Browser UI (incl. <= 250 KB gzipped JS budget)
+        run: ./scripts/build_ui.sh
+
+      - name: Run Browser UI Vitest L1-L2 suite
+        run: ./scripts/test_ui.sh
+
+  # ============================================================================
+  # Deep Gate — Gate 3 (PR to main, phase/* tags, nightly schedule, manual)
+  # ============================================================================
+
+  deep-cpp-clang-and-bench:
+    name: Deep / C++ Clang 21 Cross-Compile & Benchmarks
+    needs: [fast-cpp-lint, fast-cpp-build-test]
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.gate != 'fast') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/phase/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-error-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-error-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-error-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-config-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-config-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-config-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-bus-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-bus-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-bus-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Run Clang 21 cross-compile and test pass
+        run: ./scripts/test.sh clang-tidy
+
+      - name: Build and run bench-release benchmarks
+        run: ./scripts/bench.sh
+
+  deep-cpp-integration:
+    name: Deep / C++ Integration & Isolated Portmap Check
+    needs: [fast-cpp-build-test]
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.gate != 'fast') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/phase/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-error-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-error-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-error-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-config-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-config-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-config-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-bus-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-bus-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-bus-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Run C++ integration tests (when present)
+        run: |
+          if [ -d tests/integration ] && [ "$(find tests/integration -type f -name '*.cpp' | wc -l)" -gt 0 ]; then
+            ./scripts/test.sh debug -L integration
+          else
+            echo "[ci] No tests/integration/*.cpp targets registered yet; skipping."
+          fi
+
+      - name: Verify isolated PORTMAP_HOME wrapper contract
+        run: |
+          TMP_PM="$(mktemp -d)"
+          trap 'rm -rf "$TMP_PM"' EXIT
+          set +e
+          PORTMAP_HOME="$TMP_PM" ./scripts/portmap.sh --version
+          PM_RC=$?
+          set -e
+          if [ "$PM_RC" -eq 3 ]; then
+            echo "[ci] portmap not installed in hosted container (exit 3, non-fatal per contract)."
+          elif [ "$PM_RC" -ne 0 ]; then
+            exit "$PM_RC"
+          fi
+
+  deep-ui-e2e:
+    name: Deep / Browser UI Playwright L3 E2E (Chromium + Firefox)
+    needs: [fast-ui, fast-cpp-build-test]
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.gate != 'fast') ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/phase/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      options: --init --shm-size=1g --security-opt seccomp=unconfined
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout scope-lab
+        uses: actions/checkout@v4
+
+      - name: Checkout ws-error-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-error-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-error-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-config-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-config-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-config-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Checkout ws-bus-cpp23 (v0.2.0)
+        uses: actions/checkout@v4
+        with:
+          repository: ws-base-libs/ws-bus-cpp23
+          ref: v0.2.0
+          path: .ci-ws/ws-libs/ws-bus-cpp23
+          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+
+      - name: Build debug daemon and UI bundle for E2E (when specs exist)
+        run: |
+          if [ -d ui/tests/e2e ] && [ "$(find ui/tests/e2e -type f \( -name '*.spec.ts' -o -name '*.spec.tsx' \) | wc -l)" -gt 0 ]; then
+            ./scripts/build.sh debug
+            ./scripts/build_ui.sh
+            ./scripts/test_ui.sh e2e
+          else
+            echo "[ci] No Playwright specs under ui/tests/e2e/ yet (added in Stage 3.2); skipping."
+          fi

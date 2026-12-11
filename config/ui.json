@@ -1,0 +1,15 @@
+{
+  "schema_version": "0.1.0",
+  "theme": "dark",
+  "default_view_mode": "full",
+  "activity_log_limit": 1000,
+  "stream_max_fps": 60,
+  "ruler_units": "auto",
+  "activity_log_collapsed": false,
+  "user_preference_whitelist": [
+    "theme",
+    "default_view_mode",
+    "ruler_units",
+    "activity_log_collapsed"
+  ]
+}

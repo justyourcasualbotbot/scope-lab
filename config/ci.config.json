@@ -1,0 +1,44 @@
+{
+  "app": {
+    "name": "scoped",
+    "version": "0.1.0",
+    "log_level": "debug",
+    "data_dir": "tmp/test_captures",
+    "user_config": "config/user.config.json"
+  },
+  "systems": {
+    "config": {
+      "config": "config/systems/config.json"
+    },
+    "hardware": {
+      "config": "config/systems/hardware.json",
+      "overrides": {
+        "driver": "mock",
+        "mock_profile": "5444DMSO",
+        "capture_timeout_default_ms": 2000,
+        "capture_timeout_max_ms": 10000,
+        "manual_lock_idle_timeout_s": 5,
+        "ws_disconnect_grace_s": 2
+      }
+    },
+    "acquisition": {
+      "config": "config/systems/acquisition.json",
+      "overrides": {
+        "max_samples_per_capture": 262144,
+        "preview_slab_count": 2,
+        "capture_ring_slabs": 4,
+        "data_dir": "tmp/test_captures"
+      }
+    },
+    "analysis": {
+      "config": "config/systems/analysis.json"
+    },
+    "transport": {
+      "config": "config/systems/transport.json",
+      "overrides": {
+        "ws_heartbeat_interval_s": 2,
+        "ws_heartbeat_timeout_s": 5
+      }
+    }
+  }
+}

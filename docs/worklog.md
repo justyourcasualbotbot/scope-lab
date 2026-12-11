@@ -49,3 +49,66 @@
 - **Scope:** Aligned `include/system/isystem.h` (`namespace ws::systems`, exact `SystemErrorCode`, `Health`, `HealthStatus`, `ISystem::initialize/start/stop/name/version/health` per `cpp23_tech_spec.md` §7), `CMakeLists.txt` & `CMakePresets.json` (7 exact MVP plugins `BASIC_VOLTAGE`, `TIMING_EDGES`, `GPIO_EVENTS`, `DIFF_CHANNEL`, `DECODE_UART`, `DECODE_SPI`, `DECODE_CAN`; removed `FFT`/`MEASUREMENTS`/`PROTOCOL_DECODERS`; all 7 `OFF` in `minimal`), `cmake/generate_user_types.cmake` (verbatim guard-preserving concatenation from `include/system/` + self-containment checks under user-only include root per `cpp23_tech_spec.md` §8.5), `tests/unit/smoke_test.cpp`, and `AGENTS.md`.
 - **Verification (Gates 1–2):** `debug`, `minimal` (`0` plugins), `dev-asan`, `dev-tsan`, `scripts/lint.sh`, and `clang-tidy` all **PASS** (0 warnings, 4/4 Catch2 tests each).
 - **Handoff:** `tmp/handoff/0.1.1.md`
+
+---
+
+## Task `0.1.2` — Default Configs, `ps5444d_mso.json` Profile, Wire Schemas & `api_projection.md` (`2026-12-11`)
+
+- **Scope:** Created three-tier config files (`config/app.config.json`, `config/user.config.json`, `config/ui.json`, `config/ci.config.json`, `config/systems/{config,hardware,acquisition,analysis,transport}.json`), `config/profiles/ps5444d_mso.json`, Draft-07 wire schemas (`schemas/{common,api,ws_events}.schema.json` — 105 definitions, 0 dangling `$ref`s), and `docs/api_projection.md` v0.1.
+- **Verification:** Strict JSON duplicate-key parse, `ws-config-cpp23` field/whitelist/bounds checks, Draft-07 schema reachability check, and zero host absolute paths inside `cpp23-web`: **PASS**.
+- **Handoff:** `tmp/handoff/0.1.2.md`
+
+---
+
+## Task `0.1.3` — Browser UI Scaffold (`ui/`) & Canonical `scripts/*_ui.sh` Wrappers (`2026-12-11`)
+
+- **Scope:** Created `ui/` SolidJS `1.9.20` + `@solidjs/router` `1.0.3` + `@tanstack/solid-virtual` `3.13.59` + `uplot` `1.6.32` + Tailwind CSS `4.3.5` + TypeScript `5.9.3` + Vite `8.4.0` + Biome `2.6.9` + Vitest `5.1.2` + Playwright `1.65.1` + `json-schema-to-typescript` `16.0.0` + `ws-error-typescript` `v0.1.0` (`pnpm@12.25.1` exact pins & lockfile), generated deterministic wire types (`ui/src/types/generated/`), and authored `scripts/{generate_ui,lint_ui,test_ui,build_ui,dev_ui}.sh`.
+- **Verification:** `scripts/generate_ui.sh` (double-run SHA-256 identical), `scripts/lint_ui.sh` (incl. negative 4-layer Biome import boundary checks + `tsc --noEmit`), `scripts/build_ui.sh` (`4.44 KB` gzipped initial JS <= `250 KB` budget), `scripts/test_ui.sh` (4/4 Vitest + Playwright 1.65.1 `/opt/pw-browsers`), and `scripts/dev_ui.sh` isolated `PORTMAP_HOME` collision/claim/release: **PASS**.
+- **Handoff:** `tmp/handoff/0.1.3.md`
+
+---
+
+## Task `0.1.4` — Tiered CI, `scripts/ci.sh`, Doc Indexes, `README.md` & Stage 0.1 Gate-4 Checklist (`2026-12-11`)
+
+- **Scope:** Created tiered GitHub Actions CI (`.github/workflows/ci.yml`: 5 Fast Gate jobs + 3 Deep Gate jobs inside `ghcr.io/ws-workspaces/cpp23-web:latest`, invoking only canonical `scripts/*` wrappers), executable local CI parity runner (`scripts/ci.sh` supporting `fast` and `deep` modes with single-container delegation and isolated `PORTMAP_HOME` verification), zero-dead-link deliverable doc indexes (`docs/user/README.md`, `docs/agent/README.md`), `README.md` with verbatim canonical command set and `portmap` reservations (`20700`/`20710`), and self-contained Gate-4 checklist `tests/stage_0_1_user_test.md` (with Cold-Consumer Sandbox under `tmp/sandbox/stage_0_1/` and happy/failure checkboxes).
+- **Verification (Gates 1–2 + local Gate 3 parity):**
+  - YAML parse + canonical-only check (`.github/workflows/ci.yml`, 8 jobs) + path hygiene + relative link check: **PASS**
+  - Consecutive `scripts/generate_ui.sh` zero-diff SHA-256 check: **PASS**
+  - `scripts/ci.sh fast`: **PASS** (`3s`, all 11 Fast Gate steps green)
+  - `scripts/ci.sh deep`: **PASS** (`3s` cached / `6s` first `bench-release`, host isolated `PORTMAP_HOME` collision refusal exit `1` + Clang 21 4/4 tests + `bench-release` + guarded integration/E2E checks)
+  - Cold-Consumer Sandbox dry-run (`tmp/sandbox/stage_0_1/`, cleaned up): **PASS** (`debug` 7 plugins, `minimal` 0 plugins, user-root `<isystem.h>` isolation refusal)
+- **Handoff:** `tmp/handoff/0.1.4.md`
+
+---
+
+## Stage `0.1` — Gate 3.5 External Review (`2026-12-11`)
+
+- **Gate 3.5:** Skipped (`low-risk / Stage 0.1 bootstrap scaffold`, lead-approved at Pre-4A Pause). Proceeding to Gate 4A Testing Sub-Agent (`tests/stage_0_1_user_test.md`).
+
+
+---
+
+## Stage `0.1` — Doc Polish (AI Studio Cold-Reader Findings) (`2026-12-11`)
+
+- **Scope:** Addressed all 5 newcomer onboarding & cold-reader findings by splitting contributor/workspace bootstrap into `docs/dev/README.md` (`Docker`, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-base-libs`, `portmap >= 1.2.0`, optional `/opt/picoscope`, CMake presets, CI parity, and planning/architecture docs index), refactoring root `README.md` to an end-user-first entry point (Project Status banner, 3-audience Documentation Map, Quick Start + honest Phase 2/3/4 runtime guide, `portmap 1.2+` canonical command set, zero internal process jargon), and cleaning `docs/user/README.md` & `docs/agent/README.md` (`Planned — coming soon`, zero internal Phase/Stage/Gate jargon, zero broken links).
+- **Verification:** Relative Markdown link audit (43/43 links valid across 4 doc files), zero host absolute paths, zero forbidden jargon, and `scripts/ci.sh fast` (`3s`, all 11 steps green): **PASS**.
+- **Handoff:** `tmp/handoff/0.1.4-docs.md`
+
+---
+
+## Stage `0.1` — End-User Packaging Decision & README Quick-Start Split (`2026-12-11`)
+
+- **Scope:** Recorded the standalone no-Docker end-user packaging model in Doc 2 (`docs/project_understanding.md` §8.4) & Doc 5 (`docs/project_plan.md` Task `2.2.3`) and updated root `README.md` to split **End-User Quick Start (No Docker Required)** (GitHub Release tarballs `scope-lab-vX.Y.Z-linux-x86_64.tar.gz` starting at `v0.1.0` / Phase 2 with `./install.sh [--user|--system|--cli-only]`, `skills/scope-ops/`, `99-picoscope.rules`, `scoped.service`, Phase 0 not-yet-published note, and 3-line install preview) from **Developer Quick Start (Building From Source — Requires Docker Workspace)** (linking `docs/dev/README.md`, Phase 0 build/verify commands, and verbatim Canonical Command Set).
+- **Verification:** `README.md` relative link check (8/8 valid), zero host absolute paths, zero internal process jargon in `README.md`, and `scripts/ci.sh fast`: **PASS**.
+
+---
+
+## Stage `0.1` & Phase 0 — Gate Closure (`2026-12-11`)
+
+- **Gate 1 (Build & Static Quality):** PASS (`scripts/lint.sh`, `build.sh debug`, `build.sh minimal`, `generate_ui.sh`, `lint_ui.sh`, `build_ui.sh` `4.44 KB` / `250 KB` gzipped JS)
+- **Gate 2 (Unit, Contract & Sanitizers):** PASS (`test.sh` `debug`/`minimal`/`dev-asan`/`dev-tsan` 4/4 each, `test_ui.sh` 4/4, 13 JSON configs + 3 Draft-07 wire schemas 105/105 defs)
+- **Gate 3 (Deep Parity & Portmap):** PASS (`scripts/ci.sh deep`, Clang 21 4/4, `bench-release`, persistent `portmap` claims `20700` & `20710` intact, isolated `PORTMAP_HOME` collision refusal exit `1`)
+- **Gate 3.5 (External Review):** Skipped for Stage `0.1` scaffold; lead ran an optional AI Studio cold-reader pass on READMEs -> applied `docs/dev/README.md` split, no-Docker end-user packaging model, and End-User vs Developer Quick Start polish (`ef2b188`, `773c710`).
+- **Gate 4A (Testing Sub-Agent Cold-Consumer Sandbox):** PASS (`24/24` checklist + `4/4` extended sandbox probes, `0` blockers; report `tmp/handoff/gate4_stage_0_1.md`, sandbox `tmp/sandbox/stage_0_1/`).
+- **Gate 4B (Lead Sign-Off):** **SIGNED OFF** (`2026-12-11`).
+- **Phase 0 Closure Action:** Opening Phase 0 PR (`dev -> main`); annotated tag `phase/0` will be created on `main` immediately upon lead merge.

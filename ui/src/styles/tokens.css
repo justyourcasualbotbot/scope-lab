@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surface & background tokens (Dark-first) */
+  --scope-bg-canvas: #0b0f17;
+  --scope-bg-surface: #121826;
+  --scope-bg-elevated: #1a2234;
+  --scope-bg-inset: #070a10;
+
+  /* Foreground & typography tokens (>= 4.5:1 AA on dark surfaces) */
+  --scope-text-primary: #eef2f9;
+  --scope-text-secondary: #b6c2d6;
+  --scope-text-muted: #8b99b2;
+
+  /* Borders & focus (>= 3:1 AA UI contrast) */
+  --scope-border-subtle: #28344a;
+  --scope-border-strong: #465775;
+  --scope-focus-ring: #60a5fa;
+
+  /* Semantic status tokens */
+  --scope-accent: #3b82f6;
+  --scope-accent-text: #ffffff;
+  --scope-ok: #22c55e;
+  --scope-warn: #f59e0b;
+  --scope-error: #ef4444;
+  --scope-stale: #f97316;
+
+  /* Oscilloscope viewport & trace tokens (readable by uPlot & digital canvas) */
+  --scope-grid-major: #263248;
+  --scope-grid-minor: #182032;
+  --scope-ch-a: #facc15;
+  --scope-ch-b: #38bdf8;
+  --scope-ch-c: #f472b6;
+  --scope-ch-d: #4ade80;
+  --scope-digital-bus: #a78bfa;
+  --scope-ghost-overlay: rgba(96, 165, 250, 0.22);
+  --scope-ghost-border: #60a5fa;
+  --scope-ruler-time: #fbbf24;
+  --scope-ruler-volt: #34d399;
+
+  /* Typography & layout geometry */
+  --scope-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --scope-font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --scope-radius-sm: 0.25rem;
+  --scope-radius-md: 0.5rem;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surface & background tokens (Light swap) */
+  --scope-bg-canvas: #f8fafc;
+  --scope-bg-surface: #ffffff;
+  --scope-bg-elevated: #f1f5f9;
+  --scope-bg-inset: #e2e8f0;
+
+  /* Foreground & typography tokens (>= 4.5:1 AA on light surfaces) */
+  --scope-text-primary: #0f172a;
+  --scope-text-secondary: #334155;
+  --scope-text-muted: #475569;
+
+  /* Borders & focus */
+  --scope-border-subtle: #cbd5e1;
+  --scope-border-strong: #64748b;
+  --scope-focus-ring: #1d4ed8;
+
+  /* Semantic status tokens */
+  --scope-accent: #1d4ed8;
+  --scope-accent-text: #ffffff;
+  --scope-ok: #15803d;
+  --scope-warn: #b45309;
+  --scope-error: #b91c1c;
+  --scope-stale: #c2410c;
+
+  /* Oscilloscope viewport & trace tokens (high contrast on light background) */
+  --scope-grid-major: #cbd5e1;
+  --scope-grid-minor: #e2e8f0;
+  --scope-ch-a: #a16207;
+  --scope-ch-b: #0369a1;
+  --scope-ch-c: #be185d;
+  --scope-ch-d: #15803d;
+  --scope-digital-bus: #6d28d9;
+  --scope-ghost-overlay: rgba(29, 78, 216, 0.14);
+  --scope-ghost-border: #1d4ed8;
+  --scope-ruler-time: #b45309;
+  --scope-ruler-volt: #047857;
+}
+
+@theme {
+  --color-bg-canvas: var(--scope-bg-canvas);
+  --color-bg-surface: var(--scope-bg-surface);
+  --color-bg-elevated: var(--scope-bg-elevated);
+  --color-bg-inset: var(--scope-bg-inset);
+
+  --color-text-primary: var(--scope-text-primary);
+  --color-text-secondary: var(--scope-text-secondary);
+  --color-text-muted: var(--scope-text-muted);
+
+  --color-border-subtle: var(--scope-border-subtle);
+  --color-border-strong: var(--scope-border-strong);
+  --color-focus-ring: var(--scope-focus-ring);
+
+  --color-accent: var(--scope-accent);
+  --color-accent-text: var(--scope-accent-text);
+  --color-ok: var(--scope-ok);
+  --color-warn: var(--scope-warn);
+  --color-error: var(--scope-error);
+  --color-stale: var(--scope-stale);
+
+  --color-ch-a: var(--scope-ch-a);
+  --color-ch-b: var(--scope-ch-b);
+  --color-ch-c: var(--scope-ch-c);
+  --color-ch-d: var(--scope-ch-d);
+  --color-digital-bus: var(--scope-digital-bus);
+
+  --font-sans: var(--scope-font-sans);
+  --font-mono: var(--scope-font-mono);
+}
+
+:focus-visible {
+  outline: 2px solid var(--scope-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+}

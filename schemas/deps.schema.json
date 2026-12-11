@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scope-lab.local/schemas/deps.schema.json",
+  "title": "scope-lab Dependency Manifest",
+  "description": "Pinned workspace base libraries, system packages, and optional SDK search paths for scope-lab.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project",
+    "workspace",
+    "ws_libs",
+    "system_packages",
+    "optional_sdks"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "ws_root_env", "container_ws_root"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ws_root_env": {
+          "type": "string",
+          "minLength": 1
+        },
+        "container_ws_root": {
+          "type": "string",
+          "pattern": "^/"
+        }
+      }
+    },
+    "ws_libs": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "subpath", "language", "required"],
+        "properties": {
+          "version": {
+            "type": "string",
+            "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+          },
+          "subpath": {
+            "type": "string",
+            "pattern": "^ws-libs/[a-zA-Z0-9._-]+$"
+          },
+          "cmake_target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cmake_alias": {
+            "type": "string",
+            "minLength": 1
+          },
+          "language": {
+            "type": "string",
+            "enum": ["cpp23", "typescript"]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "system_packages": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "cmake_package", "required", "scope"],
+        "properties": {
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cmake_package": {
+            "type": "string",
+            "minLength": 1
+          },
+          "components": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "scope": {
+            "type": "string",
+            "enum": ["runtime", "test", "build"]
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "optional_sdks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cmake_option",
+          "search_paths",
+          "include_subpath",
+          "lib_subpath",
+          "library_name",
+          "required"
+        ],
+        "properties": {
+          "cmake_option": {
+            "type": "string",
+            "minLength": 1
+          },
+          "search_paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^/"
+            }
+          },
+          "include_subpath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lib_subpath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "library_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

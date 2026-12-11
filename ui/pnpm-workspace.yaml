@@ -1,0 +1,2 @@
+allowBuilds:
+  ws-error-typescript@https://codeload.github.com/ws-base-libs/ws-error-typescript/tar.gz/6125847da2e3b09c8d0ee5c4a945d7641cc53d9d: true

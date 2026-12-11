@@ -1,0 +1,85 @@
+{
+  "$schema": "./schemas/deps.schema.json",
+  "schema_version": "1.0.0",
+  "project": "scope-lab",
+  "workspace": {
+    "name": "cpp23-web",
+    "ws_root_env": "WS_ROOT",
+    "container_ws_root": "/ws"
+  },
+  "ws_libs": {
+    "ws-error-cpp23": {
+      "version": "v0.2.0",
+      "subpath": "ws-libs/ws-error-cpp23",
+      "cmake_target": "ws-error-cpp23",
+      "cmake_alias": "ws::error",
+      "language": "cpp23",
+      "required": true
+    },
+    "ws-config-cpp23": {
+      "version": "v0.2.0",
+      "subpath": "ws-libs/ws-config-cpp23",
+      "cmake_target": "ws-config-cpp23",
+      "cmake_alias": "ws::config",
+      "language": "cpp23",
+      "required": true
+    },
+    "ws-bus-cpp23": {
+      "version": "v0.2.0",
+      "subpath": "ws-libs/ws-bus-cpp23",
+      "cmake_target": "ws-bus-cpp23",
+      "cmake_alias": "ws::bus",
+      "language": "cpp23",
+      "required": true
+    },
+    "ws-error-typescript": {
+      "version": "v0.1.0",
+      "subpath": "ws-libs/ws-error-typescript",
+      "language": "typescript",
+      "required": true
+    }
+  },
+  "system_packages": {
+    "Boost": {
+      "version": "1.90",
+      "cmake_package": "Boost",
+      "components": ["headers"],
+      "required": true,
+      "scope": "runtime",
+      "notes": "Boost.Asio, Boost.Beast, and Boost.System (header-only)"
+    },
+    "OpenSSL": {
+      "version": "3.x",
+      "cmake_package": "OpenSSL",
+      "components": [],
+      "required": true,
+      "scope": "runtime",
+      "notes": "libssl-dev for TLS/WSS and SHA/HMAC primitives"
+    },
+    "nlohmann_json": {
+      "version": "3.11.3",
+      "cmake_package": "nlohmann_json",
+      "components": [],
+      "required": true,
+      "scope": "runtime"
+    },
+    "Catch2": {
+      "version": "3.7.1",
+      "cmake_package": "Catch2",
+      "components": [],
+      "required": true,
+      "scope": "test"
+    }
+  },
+  "optional_sdks": {
+    "picosdk": {
+      "cmake_option": "SCOPED_DRIVER_PICO",
+      "search_paths": ["/opt/picoscope"],
+      "include_subpath": "include",
+      "lib_subpath": "lib",
+      "library_name": "ps5000a",
+      "required": false,
+      "notes": "Optional host-native PicoSDK 5000A library used only by pico-release"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# Protected core systems: hardware and acquisition require lead review.
+/include/user/hardware/ @justyourcasualbotbot
+/include/system/hardware/ @justyourcasualbotbot
+/src/hardware/ @justyourcasualbotbot
+/src/details/hardware/ @justyourcasualbotbot
+
+/include/user/acquisition/ @justyourcasualbotbot
+/include/system/acquisition/ @justyourcasualbotbot
+/src/acquisition/ @justyourcasualbotbot
+/src/details/acquisition/ @justyourcasualbotbot
+
+/CODEOWNERS @justyourcasualbotbot

@@ -1,0 +1,222 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "files": {
+    "includes": [
+      "**",
+      "!dist",
+      "!node_modules",
+      "!playwright-report",
+      "!test-results",
+      "!coverage",
+      "!.pnpm-store"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "semicolons": "always"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "complexity": {
+        "useLiteralKeys": "off"
+      },
+      "style": {
+        "useImportType": "error"
+      },
+      "suspicious": {
+        "noExplicitAny": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/**/*.ts", "src/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDefaultExport": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/views/**/*.ts", "src/views/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/client", "**/client/**"],
+                    "message": "Layer boundary violation: views/ must never import client/ (route through state/)."
+                  },
+                  {
+                    "group": ["**/shell", "**/shell/**"],
+                    "message": "Layer boundary violation: views/ must not import shell/."
+                  },
+                  {
+                    "group": ["**/details", "**/details/**"],
+                    "message": "Layer boundary violation: details/ directories are private to their owning layer."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/client/**/*.ts", "src/client/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/state", "**/state/**"],
+                    "message": "Layer boundary violation: client/ must never import state/."
+                  },
+                  {
+                    "group": ["**/views", "**/views/**"],
+                    "message": "Layer boundary violation: client/ must never import views/."
+                  },
+                  {
+                    "group": ["**/shell", "**/shell/**"],
+                    "message": "Layer boundary violation: client/ must never import shell/."
+                  },
+                  {
+                    "group": ["**/ui-kit", "**/ui-kit/**"],
+                    "message": "Layer boundary violation: client/ must never import ui-kit/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/state/**/*.ts", "src/state/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/views", "**/views/**"],
+                    "message": "Layer boundary violation: state/ must never import views/."
+                  },
+                  {
+                    "group": ["**/shell", "**/shell/**"],
+                    "message": "Layer boundary violation: state/ must never import shell/."
+                  },
+                  {
+                    "group": ["**/client/details", "**/client/details/**"],
+                    "message": "Layer boundary violation: client/details/ is private to client/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/types/**/*.ts", "src/types/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["*", "**/*", "!./*", "!./**"],
+                    "message": "Layer boundary violation: types/ must remain pure data definitions and import nothing outside types/."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/ui-kit/**/*.ts", "src/ui-kit/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/client", "**/client/**"],
+                    "message": "Layer boundary violation: ui-kit/ is presentational and must never import client/."
+                  },
+                  {
+                    "group": ["**/state", "**/state/**"],
+                    "message": "Layer boundary violation: ui-kit/ is presentational and must never import state/."
+                  },
+                  {
+                    "group": ["**/views", "**/views/**"],
+                    "message": "Layer boundary violation: ui-kit/ is presentational and must never import views/."
+                  },
+                  {
+                    "group": ["**/shell", "**/shell/**"],
+                    "message": "Layer boundary violation: ui-kit/ is presentational and must never import shell/."
+                  },
+                  {
+                    "group": ["**/details", "**/details/**"],
+                    "message": "Layer boundary violation: details/ directories are private to their owning layer."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/shell/**/*.ts", "src/shell/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/details", "**/details/**"],
+                    "message": "Layer boundary violation: details/ directories are private to their owning layer."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
