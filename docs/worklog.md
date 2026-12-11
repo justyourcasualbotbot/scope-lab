@@ -112,3 +112,17 @@
 - **Gate 4A (Testing Sub-Agent Cold-Consumer Sandbox):** PASS (`24/24` checklist + `4/4` extended sandbox probes, `0` blockers; report `tmp/handoff/gate4_stage_0_1.md`, sandbox `tmp/sandbox/stage_0_1/`).
 - **Gate 4B (Lead Sign-Off):** **SIGNED OFF** (`2026-12-11`).
 - **Phase 0 Closure Action:** Opening Phase 0 PR (`dev -> main`); annotated tag `phase/0` will be created on `main` immediately upon lead merge.
+
+
+---
+
+## Task `1.1.1` — `ConfigSystem` (`ws-sys-config`) (`2026-12-11`)
+
+- **Scope:** Implemented `ConfigSystem` (`ws::systems::ISystem`) wrapping `ws-config-cpp23` and `ws-bus-cpp23`: self-contained `include/system/systems/config/config_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for `user_types.h`), `include/system/systems/config/config_system.h`, private `src/details/systems/config/file_watcher.h` (`std::jthread`/`std::stop_token` polling watcher with FNV-1a content fingerprint and deterministic `poll_once()`/`trigger_poll()`), `src/systems/config/{config_system.cpp,CMakeLists.txt}`, root `CMakeLists.txt` wiring, and Catch2 unit suite `tests/unit/config/config_system_test.cpp` (three-tier manifest + `extract_system_overrides`, fail-loud whitelist enforcement, leaf-level hot diffs, `requires_restart` escalation, malformed-JSON retention, `GetUiConfig`/`UiConfigUpdated`, and TSan concurrency).
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy --warnings-as-errors=*`, 12/12 tests)
+- **Handoff:** `tmp/handoff/1.1.1.md`

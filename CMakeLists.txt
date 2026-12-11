@@ -73,12 +73,13 @@ target_link_libraries(scope_lab_system_headers
 # System shared-type headers (relative to include/system/) concatenated verbatim into
 # build/<preset>/generated/include/user/user_types.h with named include guards preserved.
 set(SCOPED_USER_TYPE_HEADERS
-  # Populated by Stage 1+ system tasks (e.g., systems/config/config_types.h,
-  # systems/hardware/hardware_types.h, systems/acquisition/acquisition_types.h)
+  systems/config/config_types.h
 )
 
 scope_lab_generate_user_types()
 scope_lab_generate_plugin_registry()
+
+add_subdirectory(src/systems/config)
 
 if(BUILD_TESTING)
   add_executable(scope_lab_smoke_test
