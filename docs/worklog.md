@@ -1,0 +1,51 @@
+# scope-lab — Execution Worklog
+
+**Document:** Doc 7 (`docs/worklog.md`)
+**Format:** Append-only execution audit trail. Every completed Task ID, Stage Gate, or Phase Gate appends a new `---`-separated section at the bottom. Earlier entries are never rewritten or deleted.
+
+---
+
+## Bootstrap — Planning Document Set (`2026-12-11`)
+
+- **Scope:** Doc 1 spec-set assembly (`docs/spec_selection.md` + 5 staged specs) through Doc 5 acceptance and Doc 7 initialization.
+- **Document Status Snapshot:**
+  - Doc 1 (`docs/base_tech_spec.md`, `docs/cpp23_tech_spec.md`, `docs/typescript_tech_spec.md`, `docs/system_architecture_spec.md`, `docs/web_ui_tech_spec.md`): **Staged & Accepted**
+  - Doc 2 (`docs/project_understanding.md` + `docs/services.md`): **Accepted** (`2026-12-11`; C++23 + Boost.Asio/Beast + OpenSSL + SolidJS + Tailwind v4 + `uPlot` + `@tanstack/solid-virtual`, 5 Stage-1 systems, Multi-Mode Dual Communication `local`/`lan`/`relay_client` seam, `portmap` persistent claims `20700`/`20710`, `docs/user/` + `docs/agent/` deliverables, mandatory dual per-plugin docs)
+  - Doc 3 (`docs/testing_spec.md`): **Accepted** (`2026-12-11`; Four-Gate model, `0` hot-path alloc invariant, throughput/WS/UI budgets, Timeout Triage Rule, Pre-4A Token & Hardware-Setup Pause + Gate 4A/4B handshake, Phase 4 host-native HIL)
+  - Doc 4 (`docs/git_workflow.md`): **Accepted** (`2026-12-11`; `main` + `dev` model, `CODEOWNERS` protected core, Version-Control Sub-Agent, lead-only repo creation)
+  - Doc 5 (`docs/project_plan.md`): **Accepted** (`2026-12-11`; 6 phases `0–5`, 11 stages, 27 self-contained tasks with disjoint parallel surfaces)
+  - Doc 6 (`docs/agent_workflow.md`): **Draft** *(awaiting lead confirm-mode acceptance)*
+  - Doc 7 (`docs/worklog.md`): **Initialized** (`2026-12-11`)
+- **Next Action:** Lead confirmation of Doc 6 (`docs/agent_workflow.md`), lead creation of GitHub repository `justyourcasualbotbot/scope-lab` (if not yet created), then begin **Phase 0 / Stage `0.1` / Task `0.1.1`**.
+
+---
+
+## Planning Closure & Local Review Skill (`2026-12-11`)
+
+- **Doc 6 (`docs/agent_workflow.md`):** **Accepted** (`2026-12-11`), including optional **Gate 3.5 (External Review via AI Studio with `ai-studio` / `fallback` / `skip` overrides)** and the dedicated read-only **Review-Triage / Local-Review Sub-Agent** (keeping the Main Agent free from review noise).
+- **Doc 3 (`docs/testing_spec.md`):** Updated with Gate 3.5 integration in §2 and §9.1.
+- **Project-Local Experimental Skill:** Authored and validated `.agents/skills/external-code-review/` (`SKILL.md` + `references/{stage-matrix,handover-template,triage-rubric}.md`) following `create-skill` Phases 0–5 (project-local only; not published to global `~/skills/`).
+- **All Planning Docs (Docs 1–7) Complete & Accepted.** Ready for lead creation of `justyourcasualbotbot/scope-lab` on GitHub and go-ahead to begin **Phase 0 / Stage `0.1` / Task `0.1.1`**.
+
+---
+
+## Task `0.1.1` — C++23 Build Tooling, `deps.json`, Codegen & Smoke Test (`2026-12-11`)
+
+- **Scope:** Created `.gitignore`, `CODEOWNERS`, `AGENTS.md`, `deps.json`, `schemas/deps.schema.json`, `CMakeLists.txt`, `CMakePresets.json` (all 7 presets into `build/<preset>/`), `cmake/{warnings.cmake,Dependencies.cmake,generate_user_types.cmake,generate_plugin_registry.cmake}`, `include/system/isystem.h`, canonical `scripts/{_in_workspace.sh,portmap.sh,build.sh,test.sh,lint.sh,bench.sh,clean.sh}`, and `tests/unit/smoke_test.cpp`.
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (0 warnings, 4/4 Catch2 tests)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (0 warnings, 4/4 Catch2 tests, plugins disabled)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (0 warnings, 4/4 Catch2 tests under ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (0 warnings, 4/4 Catch2 tests under TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21.1.8 + `clang-tidy --warnings-as-errors=*`, 4/4 tests)
+  - `scripts/bench.sh bench-release`: **PASS** (0 warnings, `-O3 -flto=auto -DNDEBUG`)
+  - Isolated `PORTMAP_HOME` check on `scripts/portmap.sh`: **PASS** (`portmap 1.2.0`, host registry untouched)
+- **Handoff:** `tmp/handoff/0.1.1.md`
+
+---
+
+## Task `0.1.1` Contract Alignment Pass (`2026-12-11`)
+
+- **Scope:** Aligned `include/system/isystem.h` (`namespace ws::systems`, exact `SystemErrorCode`, `Health`, `HealthStatus`, `ISystem::initialize/start/stop/name/version/health` per `cpp23_tech_spec.md` §7), `CMakeLists.txt` & `CMakePresets.json` (7 exact MVP plugins `BASIC_VOLTAGE`, `TIMING_EDGES`, `GPIO_EVENTS`, `DIFF_CHANNEL`, `DECODE_UART`, `DECODE_SPI`, `DECODE_CAN`; removed `FFT`/`MEASUREMENTS`/`PROTOCOL_DECODERS`; all 7 `OFF` in `minimal`), `cmake/generate_user_types.cmake` (verbatim guard-preserving concatenation from `include/system/` + self-containment checks under user-only include root per `cpp23_tech_spec.md` §8.5), `tests/unit/smoke_test.cpp`, and `AGENTS.md`.
+- **Verification (Gates 1–2):** `debug`, `minimal` (`0` plugins), `dev-asan`, `dev-tsan`, `scripts/lint.sh`, and `clang-tidy` all **PASS** (0 warnings, 4/4 Catch2 tests each).
+- **Handoff:** `tmp/handoff/0.1.1.md`

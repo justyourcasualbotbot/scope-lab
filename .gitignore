@@ -1,0 +1,31 @@
+# Build outputs (all presets write to build/<preset>/)
+build/
+compile_commands.json
+
+# External / vendored / temporary directories
+third_party/
+tmp/
+var/captures/
+
+# Web UI artifacts and test outputs
+ui/dist/
+ui/node_modules/
+ui/playwright-report/
+ui/test-results/
+
+# Secrets, certificates, environment overrides, runtime sockets, logs
+*.pem
+*.key
+*.crt
+.env*
+*.sock
+*.log
+
+# Python / editor / OS clutter
+__pycache__/
+*.pyc
+.cache/
+.DS_Store
+*.swp
+*.swo
+*~
