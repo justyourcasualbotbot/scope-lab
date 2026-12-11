@@ -1,0 +1,179 @@
+{
+  "system": "transport",
+  "schema_version": "0.1.0",
+  "values": {
+    "node_id": "",
+    "mode": "local",
+    "bind_host": "127.0.0.1",
+    "http_port": 20700,
+    "uds_path": "/run/scoped/scoped.sock",
+    "uds_mode": "0660",
+    "tls_enabled": false,
+    "tls_cert_path": "",
+    "tls_key_path": "",
+    "behind_tls_proxy": false,
+    "auth_token_env": "SCOPED_API_TOKEN",
+    "ws_ticket_ttl_s": 30,
+    "allowed_cidrs": [],
+    "allowed_origins": [
+      "http://127.0.0.1:20700",
+      "http://localhost:20700",
+      "http://127.0.0.1:20710",
+      "http://localhost:20710"
+    ],
+    "ws_heartbeat_interval_s": 15,
+    "ws_heartbeat_timeout_s": 30,
+    "ui_dist_dir": "ui/dist",
+    "max_request_body_bytes": 1048576
+  },
+  "fields": {
+    "node_id": {
+      "type": "string",
+      "default": "",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Stable identifier for this scoped instance returned in /api/v1/status and /api/v1/capabilities (empty defaults to host hostname)."
+    },
+    "mode": {
+      "type": "string",
+      "default": "local",
+      "enum": ["local", "lan", "relay_client"],
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Transport exposure mode: 'local' (loopback + UDS), 'lan' (requires auth token + TLS or behind_tls_proxy), or 'relay_client' (post-MVP seam)."
+    },
+    "bind_host": {
+      "type": "string",
+      "default": "127.0.0.1",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "TCP bind address for HTTP/HTTPS and WebSocket listener."
+    },
+    "http_port": {
+      "type": "integer",
+      "default": 20700,
+      "minimum": 0,
+      "maximum": 65535,
+      "user_override": true,
+      "requires_restart": true,
+      "description": "TCP port for HTTP/HTTPS and WebSocket listener (persistent portmap reservation: 20700; 0 selects an ephemeral test port)."
+    },
+    "uds_path": {
+      "type": "string",
+      "default": "/run/scoped/scoped.sock",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Unix domain socket path for local CLI control (falls back to runtime dir when /run/scoped is not writable)."
+    },
+    "uds_mode": {
+      "type": "string",
+      "default": "0660",
+      "user_override": false,
+      "requires_restart": true,
+      "description": "Octal POSIX file permissions applied to the bound Unix domain socket."
+    },
+    "tls_enabled": {
+      "type": "boolean",
+      "default": false,
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Enable native OpenSSL TLS termination on the TCP listener."
+    },
+    "tls_cert_path": {
+      "type": "string",
+      "default": "",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Path to PEM-encoded TLS certificate chain when tls_enabled is true."
+    },
+    "tls_key_path": {
+      "type": "string",
+      "default": "",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Path to PEM-encoded TLS private key when tls_enabled is true."
+    },
+    "behind_tls_proxy": {
+      "type": "boolean",
+      "default": false,
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Explicit acknowledgment that TLS is terminated by a trusted reverse proxy in front of scoped in 'lan' mode."
+    },
+    "auth_token_env": {
+      "type": "string",
+      "default": "SCOPED_API_TOKEN",
+      "user_override": false,
+      "requires_restart": true,
+      "description": "Environment variable name holding the Bearer API token (mandatory in 'lan' mode; optional on 'local' HTTP/WS; off on 0660 UDS)."
+    },
+    "ws_ticket_ttl_s": {
+      "type": "integer",
+      "default": 30,
+      "minimum": 5,
+      "maximum": 300,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Time-to-live in seconds for single-use WebSocket upgrade tickets issued by POST /api/v1/auth/ws-ticket."
+    },
+    "allowed_cidrs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Optional list of allowed peer IPv4/IPv6 CIDR subnets (e.g. '192.168.1.0/24', '100.64.0.0/10'). Empty allows all peers permitted by mode."
+    },
+    "allowed_origins": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [
+        "http://127.0.0.1:20700",
+        "http://localhost:20700",
+        "http://127.0.0.1:20710",
+        "http://localhost:20710"
+      ],
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Allowed HTTP Origin header values for browser requests and WebSocket upgrades."
+    },
+    "ws_heartbeat_interval_s": {
+      "type": "integer",
+      "default": 15,
+      "minimum": 1,
+      "maximum": 300,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Interval in seconds between server-initiated WebSocket ping frames."
+    },
+    "ws_heartbeat_timeout_s": {
+      "type": "integer",
+      "default": 30,
+      "minimum": 2,
+      "maximum": 600,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Timeout in seconds without WebSocket pong response before closing a stale client connection."
+    },
+    "ui_dist_dir": {
+      "type": "string",
+      "default": "ui/dist",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Directory containing built static browser UI assets served by TransportSystem with SPA fallback to index.html."
+    },
+    "max_request_body_bytes": {
+      "type": "integer",
+      "default": 1048576,
+      "minimum": 1024,
+      "maximum": 67108864,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Maximum allowed HTTP/UDS request body size in bytes (1 MiB default)."
+    }
+  }
+}

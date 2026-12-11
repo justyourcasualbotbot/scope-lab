@@ -1,0 +1,657 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "api.schema.json",
+  "title": "ApiWireCatalog",
+  "description": "REST API v1 request and response DTO schemas for scoped.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "status_response": { "$ref": "#/definitions/StatusResponse" },
+    "capabilities_response": { "$ref": "#/definitions/CapabilitiesResponse" },
+    "hardware_config_response": { "$ref": "#/definitions/HardwareConfigResponse" },
+    "update_hardware_config_request": { "$ref": "#/definitions/UpdateHardwareConfigRequest" },
+    "update_hardware_config_response": { "$ref": "#/definitions/UpdateHardwareConfigResponse" },
+    "capture_request": { "$ref": "#/definitions/CaptureRequest" },
+    "capture_response": { "$ref": "#/definitions/CaptureResponse" },
+    "capture_list_response": { "$ref": "#/definitions/CaptureListResponse" },
+    "capture_metadata_response": { "$ref": "#/definitions/CaptureMetadataResponse" },
+    "envelope_response": { "$ref": "#/definitions/EnvelopeResponse" },
+    "raw_download_query": { "$ref": "#/definitions/RawDownloadQuery" },
+    "capture_raw_sidecar": { "$ref": "#/definitions/CaptureRawSidecar" },
+    "analyze_request": { "$ref": "#/definitions/AnalyzeRequest" },
+    "analyze_response": { "$ref": "#/definitions/AnalyzeResponse" },
+    "lock_request": { "$ref": "#/definitions/LockRequest" },
+    "force_release_lock_request": { "$ref": "#/definitions/ForceReleaseLockRequest" },
+    "lock_response": { "$ref": "#/definitions/LockResponse" },
+    "hardware_lifecycle_request": { "$ref": "#/definitions/HardwareLifecycleRequest" },
+    "hardware_lifecycle_response": { "$ref": "#/definitions/HardwareLifecycleResponse" },
+    "ws_ticket_response": { "$ref": "#/definitions/WsTicketResponse" },
+    "ui_config_response": { "$ref": "#/definitions/UiConfigResponse" }
+  },
+  "definitions": {
+    "SystemsHealthMap": {
+      "title": "SystemsHealthMap",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config", "hardware", "acquisition", "analysis", "transport"],
+      "properties": {
+        "config": { "$ref": "./common.schema.json#/definitions/SystemHealthEntry" },
+        "hardware": { "$ref": "./common.schema.json#/definitions/SystemHealthEntry" },
+        "acquisition": { "$ref": "./common.schema.json#/definitions/SystemHealthEntry" },
+        "analysis": { "$ref": "./common.schema.json#/definitions/SystemHealthEntry" },
+        "transport": { "$ref": "./common.schema.json#/definitions/SystemHealthEntry" }
+      }
+    },
+    "StatusResponse": {
+      "title": "StatusResponse",
+      "description": "Response payload for GET /api/v1/status.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node_id",
+        "version",
+        "daemon_health",
+        "systems",
+        "hardware_state",
+        "driver",
+        "profile_id",
+        "variant",
+        "profile_matched",
+        "config_revision",
+        "control_mode",
+        "lease",
+        "transport_mode",
+        "auth_required",
+        "active_ws_clients",
+        "uptime_s"
+      ],
+      "properties": {
+        "node_id": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "daemon_health": { "$ref": "./common.schema.json#/definitions/HealthState" },
+        "systems": { "$ref": "#/definitions/SystemsHealthMap" },
+        "hardware_state": { "$ref": "./common.schema.json#/definitions/HardwareState" },
+        "driver": { "$ref": "./common.schema.json#/definitions/DriverKind" },
+        "profile_id": { "type": "string" },
+        "variant": { "type": "string" },
+        "profile_matched": { "type": "boolean" },
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "control_mode": { "$ref": "./common.schema.json#/definitions/ControlMode" },
+        "lease": { "$ref": "./common.schema.json#/definitions/LeaseStatus" },
+        "transport_mode": { "$ref": "./common.schema.json#/definitions/TransportMode" },
+        "auth_required": { "type": "boolean" },
+        "active_ws_clients": { "type": "integer", "minimum": 0 },
+        "uptime_s": { "type": "number", "minimum": 0 }
+      }
+    },
+    "DigitalPortDescriptor": {
+      "title": "DigitalPortDescriptor",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "bit_offset", "pins"],
+      "properties": {
+        "id": { "$ref": "./common.schema.json#/definitions/DigitalPortId" },
+        "bit_offset": { "type": "integer", "minimum": 0, "maximum": 8 },
+        "pins": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 2 }
+        }
+      }
+    },
+    "CapabilitiesResponse": {
+      "title": "CapabilitiesResponse",
+      "description": "Response payload for GET /api/v1/capabilities.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node_id",
+        "variant",
+        "profile_id",
+        "profile_matched",
+        "bandwidth_mhz",
+        "analog_channels",
+        "couplings",
+        "voltage_ranges_mv",
+        "probe_attenuations",
+        "flexres_resolutions_bits",
+        "max_sample_rate_hz",
+        "max_samples_per_capture",
+        "digital_mso_supported",
+        "digital_ports",
+        "digital_logic_threshold_min_v",
+        "digital_logic_threshold_max_v",
+        "trigger_sources",
+        "trigger_modes",
+        "trigger_directions",
+        "awg_present",
+        "plugins"
+      ],
+      "properties": {
+        "node_id": { "type": "string", "minLength": 1 },
+        "variant": { "type": "string" },
+        "profile_id": { "type": "string" },
+        "profile_matched": { "type": "boolean" },
+        "bandwidth_mhz": { "type": "number", "exclusiveMinimum": 0 },
+        "analog_channels": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/AnalogChannelId" }
+        },
+        "couplings": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/Coupling" }
+        },
+        "voltage_ranges_mv": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 }
+        },
+        "probe_attenuations": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/ProbeAttenuation" }
+        },
+        "flexres_resolutions_bits": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/FlexResBits" }
+        },
+        "max_sample_rate_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "max_samples_per_capture": { "type": "integer", "minimum": 1 },
+        "digital_mso_supported": { "type": "boolean" },
+        "digital_ports": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/DigitalPortDescriptor" }
+        },
+        "digital_logic_threshold_min_v": { "type": "number" },
+        "digital_logic_threshold_max_v": { "type": "number" },
+        "trigger_sources": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/TriggerSource" }
+        },
+        "trigger_modes": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/TriggerMode" }
+        },
+        "trigger_directions": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/TriggerDirection" }
+        },
+        "awg_present": { "type": "boolean" },
+        "plugins": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/PluginDescriptor" }
+        }
+      }
+    },
+    "HardwareConfigResponse": {
+      "title": "HardwareConfigResponse",
+      "description": "Response payload for GET /api/v1/config.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config_revision", "config"],
+      "properties": {
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" }
+      }
+    },
+    "UpdateHardwareConfigRequest": {
+      "title": "UpdateHardwareConfigRequest",
+      "description": "Request payload for PUT /api/v1/config (optional ?dry_run=true).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config"],
+      "properties": {
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
+        "expected_config_revision": { "type": "integer", "minimum": 0 },
+        "holder_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "UpdateHardwareConfigResponse": {
+      "title": "UpdateHardwareConfigResponse",
+      "description": "Response payload for PUT /api/v1/config.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config_revision", "applied", "dry_run", "config", "warnings"],
+      "properties": {
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "applied": { "type": "boolean" },
+        "dry_run": { "type": "boolean" },
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "CaptureRequest": {
+      "title": "CaptureRequest",
+      "description": "Request payload for POST /api/v1/capture.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout_ms": { "type": "integer", "minimum": 1 },
+        "num_samples": { "type": "integer", "minimum": 1 },
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
+        "expected_config_revision": { "type": "integer", "minimum": 0 },
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "persist": { "type": "boolean" }
+      }
+    },
+    "CaptureResponse": {
+      "title": "CaptureResponse",
+      "description": "Response payload for POST /api/v1/capture.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture_id",
+        "deduplicated",
+        "config_revision",
+        "metadata",
+        "analog_stats",
+        "digital_summary",
+        "persisted"
+      ],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "request_id": { "type": "string" },
+        "deduplicated": { "type": "boolean" },
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "metadata": { "$ref": "./common.schema.json#/definitions/SampleMetadata" },
+        "analog_stats": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/AnalogChannelStats" }
+        },
+        "digital_summary": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/DigitalPortSummary" }
+        },
+        "persisted": { "type": "boolean" }
+      }
+    },
+    "CaptureListItem": {
+      "title": "CaptureListItem",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture_id",
+        "captured_at_ns",
+        "config_revision",
+        "sample_rate_hz",
+        "num_samples",
+        "analog_channels",
+        "digital_ports",
+        "persisted",
+        "in_ram"
+      ],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "captured_at_ns": { "type": "integer", "minimum": 0 },
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "sample_rate_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "num_samples": { "type": "integer", "minimum": 1 },
+        "analog_channels": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/AnalogChannelId" }
+        },
+        "digital_ports": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/DigitalPortId" }
+        },
+        "persisted": { "type": "boolean" },
+        "in_ram": { "type": "boolean" }
+      }
+    },
+    "CaptureListResponse": {
+      "title": "CaptureListResponse",
+      "description": "Response payload for GET /api/v1/captures.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["captures"],
+      "properties": {
+        "captures": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/CaptureListItem" }
+        }
+      }
+    },
+    "CaptureMetadataResponse": {
+      "title": "CaptureMetadataResponse",
+      "description": "Response payload for GET /api/v1/captures/{id}.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture_id",
+        "config_revision",
+        "metadata",
+        "analog_stats",
+        "digital_summary",
+        "persisted",
+        "in_ram"
+      ],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "metadata": { "$ref": "./common.schema.json#/definitions/SampleMetadata" },
+        "analog_stats": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/AnalogChannelStats" }
+        },
+        "digital_summary": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/DigitalPortSummary" }
+        },
+        "persisted": { "type": "boolean" },
+        "in_ram": { "type": "boolean" }
+      }
+    },
+    "AnalogEnvelopeSeries": {
+      "title": "AnalogEnvelopeSeries",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel", "scale", "min_v", "max_v"],
+      "properties": {
+        "channel": { "$ref": "./common.schema.json#/definitions/AnalogChannelId" },
+        "scale": { "$ref": "./common.schema.json#/definitions/ChannelScale" },
+        "min_v": {
+          "type": "array",
+          "items": { "type": "number" }
+        },
+        "max_v": {
+          "type": "array",
+          "items": { "type": "number" }
+        }
+      }
+    },
+    "DigitalEnvelopeSeries": {
+      "title": "DigitalEnvelopeSeries",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["low_mask", "high_mask", "toggle_mask"],
+      "properties": {
+        "low_mask": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 65535 }
+        },
+        "high_mask": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 65535 }
+        },
+        "toggle_mask": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 65535 }
+        }
+      }
+    },
+    "DigitalRleTransition": {
+      "title": "DigitalRleTransition",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timestamp_ns", "bitmask"],
+      "properties": {
+        "timestamp_ns": { "type": "integer" },
+        "bitmask": { "type": "integer", "minimum": 0, "maximum": 65535 }
+      }
+    },
+    "EnvelopeResponse": {
+      "title": "EnvelopeResponse",
+      "description": "Response payload for GET /api/v1/captures/{id}/envelope.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture_id",
+        "t_start_ns",
+        "t_end_ns",
+        "bin_count",
+        "sample_rate_hz",
+        "analog",
+        "digital_rle"
+      ],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "t_start_ns": { "type": "integer" },
+        "t_end_ns": { "type": "integer" },
+        "bin_count": { "type": "integer", "minimum": 1 },
+        "sample_rate_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "analog": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/AnalogEnvelopeSeries" }
+        },
+        "digital_envelope": { "$ref": "#/definitions/DigitalEnvelopeSeries" },
+        "digital_rle": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/DigitalRleTransition" }
+        }
+      }
+    },
+    "RawDownloadQuery": {
+      "title": "RawDownloadQuery",
+      "description": "Query parameters for GET /api/v1/captures/{id}/raw.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string",
+          "enum": ["bin", "json"]
+        }
+      }
+    },
+    "CaptureRawSidecar": {
+      "title": "CaptureRawSidecar",
+      "description": "JSON sidecar returned for GET /api/v1/captures/{id}/raw?part=json and persisted alongside <capture_id>.bin.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "capture_id",
+        "config_revision",
+        "bin_format",
+        "metadata",
+        "analog_stats",
+        "digital_summary"
+      ],
+      "properties": {
+        "schema_version": { "type": "string", "minLength": 1 },
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "bin_format": {
+          "type": "string",
+          "enum": ["soa_int16_le_v1"]
+        },
+        "metadata": { "$ref": "./common.schema.json#/definitions/SampleMetadata" },
+        "analog_stats": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/AnalogChannelStats" }
+        },
+        "digital_summary": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/DigitalPortSummary" }
+        }
+      }
+    },
+    "AnalyzeRequest": {
+      "title": "AnalyzeRequest",
+      "description": "Request payload for POST /api/v1/analyze.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture_id", "plugin"],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "plugin": { "type": "string", "minLength": 1 },
+        "params": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "t_start_ns": { "type": "integer" },
+        "t_end_ns": { "type": "integer" }
+      }
+    },
+    "AnalyzeResponse": {
+      "title": "AnalyzeResponse",
+      "description": "Response payload for POST /api/v1/analyze.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture_id", "plugin", "kind", "duration_us", "warnings"],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "plugin": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "./common.schema.json#/definitions/PluginKind" },
+        "duration_us": { "type": "number", "minimum": 0 },
+        "measurements": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "packets": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/DecodedPacket" }
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "LockAction": {
+      "title": "LockAction",
+      "type": "string",
+      "enum": ["acquire", "release", "renew"]
+    },
+    "LockRequest": {
+      "title": "LockRequest",
+      "description": "Request payload for POST /api/v1/lock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "action": { "$ref": "#/definitions/LockAction" },
+        "holder_id": { "type": "string", "minLength": 1 },
+        "ws_client_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "ForceReleaseLockRequest": {
+      "title": "ForceReleaseLockRequest",
+      "description": "Request payload for POST /api/v1/lock/force-release.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "type": "string" }
+      }
+    },
+    "LockResponse": {
+      "title": "LockResponse",
+      "description": "Response payload for POST /api/v1/lock and POST /api/v1/lock/force-release.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lease", "config_revision"],
+      "properties": {
+        "lease": { "$ref": "./common.schema.json#/definitions/LeaseStatus" },
+        "config_revision": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "HardwareLifecycleRequest": {
+      "title": "HardwareLifecycleRequest",
+      "description": "Request payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "type": "string" }
+      }
+    },
+    "HardwareLifecycleResponse": {
+      "title": "HardwareLifecycleResponse",
+      "description": "Response payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hardware_state", "released", "message"],
+      "properties": {
+        "hardware_state": { "$ref": "./common.schema.json#/definitions/HardwareState" },
+        "released": { "type": "boolean" },
+        "message": { "type": "string" }
+      }
+    },
+    "WsTicketResponse": {
+      "title": "WsTicketResponse",
+      "description": "Response payload for POST /api/v1/auth/ws-ticket (single-use 30 s WebSocket upgrade ticket).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ticket", "expires_in_s", "expires_at_ns", "single_use"],
+      "properties": {
+        "ticket": { "type": "string", "minLength": 16 },
+        "expires_in_s": { "type": "integer", "minimum": 1 },
+        "expires_at_ns": { "type": "integer", "minimum": 0 },
+        "single_use": { "type": "boolean", "enum": [true] }
+      }
+    },
+    "UiTheme": {
+      "title": "UiTheme",
+      "type": "string",
+      "enum": ["dark", "light"]
+    },
+    "UiViewMode": {
+      "title": "UiViewMode",
+      "type": "string",
+      "enum": ["full", "agent"]
+    },
+    "UiRulerUnits": {
+      "title": "UiRulerUnits",
+      "type": "string",
+      "enum": ["auto", "ns", "us", "ms", "s"]
+    },
+    "UiUserPreferenceKey": {
+      "title": "UiUserPreferenceKey",
+      "type": "string",
+      "enum": [
+        "theme",
+        "default_view_mode",
+        "ruler_units",
+        "activity_log_collapsed"
+      ]
+    },
+    "UiConfigResponse": {
+      "title": "UiConfigResponse",
+      "description": "Response payload for GET /api/v1/ui-config (Tier-1 config/ui.json).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "theme",
+        "default_view_mode",
+        "activity_log_limit",
+        "stream_max_fps",
+        "ruler_units",
+        "activity_log_collapsed",
+        "user_preference_whitelist"
+      ],
+      "properties": {
+        "schema_version": { "type": "string", "minLength": 1 },
+        "theme": { "$ref": "#/definitions/UiTheme" },
+        "default_view_mode": { "$ref": "#/definitions/UiViewMode" },
+        "activity_log_limit": { "type": "integer", "minimum": 100, "maximum": 10000 },
+        "stream_max_fps": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "ruler_units": { "$ref": "#/definitions/UiRulerUnits" },
+        "activity_log_collapsed": { "type": "boolean" },
+        "user_preference_whitelist": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/UiUserPreferenceKey" }
+        }
+      }
+    }
+  }
+}

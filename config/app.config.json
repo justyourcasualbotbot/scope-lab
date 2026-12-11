@@ -1,0 +1,26 @@
+{
+  "app": {
+    "name": "scoped",
+    "version": "0.1.0",
+    "log_level": "info",
+    "data_dir": "var/captures",
+    "user_config": "config/user.config.json"
+  },
+  "systems": {
+    "config": {
+      "config": "config/systems/config.json"
+    },
+    "hardware": {
+      "config": "config/systems/hardware.json"
+    },
+    "acquisition": {
+      "config": "config/systems/acquisition.json"
+    },
+    "analysis": {
+      "config": "config/systems/analysis.json"
+    },
+    "transport": {
+      "config": "config/systems/transport.json"
+    }
+  }
+}

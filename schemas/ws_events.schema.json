@@ -1,0 +1,508 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "ws_events.schema.json",
+  "title": "WsWireCatalog",
+  "description": "WebSocket /ws/stream JSON text event envelopes and client control messages for scoped.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "event_type": { "$ref": "#/definitions/WsEventType" },
+    "server_event": { "$ref": "#/definitions/WsServerEvent" },
+    "client_message": { "$ref": "#/definitions/WsClientMessage" }
+  },
+  "definitions": {
+    "WsEventType": {
+      "title": "WsEventType",
+      "type": "string",
+      "enum": [
+        "hello",
+        "hardware.status_changed",
+        "hardware.config_applied",
+        "hardware.released",
+        "hardware.acquired",
+        "lease.changed",
+        "capture.ready",
+        "capture.persisted",
+        "capture.failed",
+        "agent.inspection_recorded",
+        "analysis.completed",
+        "config.changed",
+        "config.requires_restart",
+        "config.rejected",
+        "error"
+      ]
+    },
+    "WsHelloPayload": {
+      "title": "WsHelloPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ws_client_id",
+        "node_id",
+        "transport_mode",
+        "heartbeat_interval_s",
+        "heartbeat_timeout_s",
+        "contract_version"
+      ],
+      "properties": {
+        "ws_client_id": { "type": "string", "minLength": 1 },
+        "node_id": { "type": "string", "minLength": 1 },
+        "transport_mode": { "$ref": "./common.schema.json#/definitions/TransportMode" },
+        "heartbeat_interval_s": { "type": "integer", "minimum": 1 },
+        "heartbeat_timeout_s": { "type": "integer", "minimum": 2 },
+        "contract_version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "WsHelloEvent": {
+      "title": "WsHelloEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["hello"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsHelloPayload" }
+      }
+    },
+    "WsHardwareStatusChangedPayload": {
+      "title": "WsHardwareStatusChangedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hardware_state",
+        "driver",
+        "profile_id",
+        "variant",
+        "profile_matched",
+        "config_revision"
+      ],
+      "properties": {
+        "hardware_state": { "$ref": "./common.schema.json#/definitions/HardwareState" },
+        "driver": { "$ref": "./common.schema.json#/definitions/DriverKind" },
+        "profile_id": { "type": "string" },
+        "variant": { "type": "string" },
+        "profile_matched": { "type": "boolean" },
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "detail": { "type": "string" }
+      }
+    },
+    "WsHardwareStatusChangedEvent": {
+      "title": "WsHardwareStatusChangedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["hardware.status_changed"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsHardwareStatusChangedPayload" }
+      }
+    },
+    "WsHardwareConfigAppliedPayload": {
+      "title": "WsHardwareConfigAppliedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config_revision", "config"],
+      "properties": {
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" }
+      }
+    },
+    "WsHardwareConfigAppliedEvent": {
+      "title": "WsHardwareConfigAppliedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["hardware.config_applied"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsHardwareConfigAppliedPayload" }
+      }
+    },
+    "WsHardwareReleasedPayload": {
+      "title": "WsHardwareReleasedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "type": "string" }
+      }
+    },
+    "WsHardwareReleasedEvent": {
+      "title": "WsHardwareReleasedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["hardware.released"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsHardwareReleasedPayload" }
+      }
+    },
+    "WsHardwareAcquiredPayload": {
+      "title": "WsHardwareAcquiredPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variant", "profile_id", "profile_matched"],
+      "properties": {
+        "variant": { "type": "string" },
+        "profile_id": { "type": "string" },
+        "profile_matched": { "type": "boolean" }
+      }
+    },
+    "WsHardwareAcquiredEvent": {
+      "title": "WsHardwareAcquiredEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["hardware.acquired"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsHardwareAcquiredPayload" }
+      }
+    },
+    "WsLeaseChangedPayload": {
+      "title": "WsLeaseChangedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lease"],
+      "properties": {
+        "lease": { "$ref": "./common.schema.json#/definitions/LeaseStatus" },
+        "reason": { "type": "string" }
+      }
+    },
+    "WsLeaseChangedEvent": {
+      "title": "WsLeaseChangedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["lease.changed"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsLeaseChangedPayload" }
+      }
+    },
+    "WsCaptureReadyPayload": {
+      "title": "WsCaptureReadyPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture_id",
+        "config_revision",
+        "metadata",
+        "analog_stats",
+        "digital_summary",
+        "persisted"
+      ],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "config_revision": { "type": "integer", "minimum": 0 },
+        "metadata": { "$ref": "./common.schema.json#/definitions/SampleMetadata" },
+        "analog_stats": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/AnalogChannelStats" }
+        },
+        "digital_summary": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/DigitalPortSummary" }
+        },
+        "persisted": { "type": "boolean" }
+      }
+    },
+    "WsCaptureReadyEvent": {
+      "title": "WsCaptureReadyEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["capture.ready"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsCaptureReadyPayload" }
+      }
+    },
+    "WsCapturePersistedPayload": {
+      "title": "WsCapturePersistedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture_id", "bytes_written"],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "bytes_written": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WsCapturePersistedEvent": {
+      "title": "WsCapturePersistedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["capture.persisted"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsCapturePersistedPayload" }
+      }
+    },
+    "WsCaptureFailedPayload": {
+      "title": "WsCaptureFailedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "error": { "$ref": "./common.schema.json#/definitions/ApiError" }
+      }
+    },
+    "WsCaptureFailedEvent": {
+      "title": "WsCaptureFailedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["capture.failed"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsCaptureFailedPayload" }
+      }
+    },
+    "WsAgentInspectionRecordedPayload": {
+      "title": "WsAgentInspectionRecordedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture_id", "t_start_ns", "t_end_ns", "channels", "bins", "source_tool"],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "t_start_ns": { "type": "integer" },
+        "t_end_ns": { "type": "integer" },
+        "channels": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "bins": { "type": "integer", "minimum": 1 },
+        "source_tool": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string" }
+      }
+    },
+    "WsAgentInspectionRecordedEvent": {
+      "title": "WsAgentInspectionRecordedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["agent.inspection_recorded"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsAgentInspectionRecordedPayload" }
+      }
+    },
+    "WsAnalysisCompletedPayload": {
+      "title": "WsAnalysisCompletedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capture_id", "plugin", "kind", "duration_us"],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "plugin": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "./common.schema.json#/definitions/PluginKind" },
+        "duration_us": { "type": "number", "minimum": 0 },
+        "packet_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WsAnalysisCompletedEvent": {
+      "title": "WsAnalysisCompletedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["analysis.completed"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsAnalysisCompletedPayload" }
+      }
+    },
+    "ConfigTarget": {
+      "title": "ConfigTarget",
+      "type": "string",
+      "enum": ["system", "ui"]
+    },
+    "WsConfigChangedPayload": {
+      "title": "WsConfigChangedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "diffs"],
+      "properties": {
+        "target": { "$ref": "#/definitions/ConfigTarget" },
+        "diffs": {
+          "type": "array",
+          "items": { "$ref": "./common.schema.json#/definitions/ConfigFieldDiff" }
+        }
+      }
+    },
+    "WsConfigChangedEvent": {
+      "title": "WsConfigChangedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["config.changed"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsConfigChangedPayload" }
+      }
+    },
+    "WsConfigRequiresRestartPayload": {
+      "title": "WsConfigRequiresRestartPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "fields"],
+      "properties": {
+        "target": { "$ref": "#/definitions/ConfigTarget" },
+        "fields": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "WsConfigRequiresRestartEvent": {
+      "title": "WsConfigRequiresRestartEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["config.requires_restart"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsConfigRequiresRestartPayload" }
+      }
+    },
+    "WsConfigRejectedPayload": {
+      "title": "WsConfigRejectedPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "field_path", "reason"],
+      "properties": {
+        "target": { "$ref": "#/definitions/ConfigTarget" },
+        "field_path": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "WsConfigRejectedEvent": {
+      "title": "WsConfigRejectedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["config.rejected"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsConfigRejectedPayload" }
+      }
+    },
+    "WsErrorPayload": {
+      "title": "WsErrorPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "properties": {
+        "error": { "$ref": "./common.schema.json#/definitions/ApiError" }
+      }
+    },
+    "WsErrorEvent": {
+      "title": "WsErrorEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["error"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsErrorPayload" }
+      }
+    },
+    "WsServerEvent": {
+      "title": "WsServerEvent",
+      "description": "Discriminated union of all JSON text events sent from scoped over /ws/stream.",
+      "oneOf": [
+        { "$ref": "#/definitions/WsHelloEvent" },
+        { "$ref": "#/definitions/WsHardwareStatusChangedEvent" },
+        { "$ref": "#/definitions/WsHardwareConfigAppliedEvent" },
+        { "$ref": "#/definitions/WsHardwareReleasedEvent" },
+        { "$ref": "#/definitions/WsHardwareAcquiredEvent" },
+        { "$ref": "#/definitions/WsLeaseChangedEvent" },
+        { "$ref": "#/definitions/WsCaptureReadyEvent" },
+        { "$ref": "#/definitions/WsCapturePersistedEvent" },
+        { "$ref": "#/definitions/WsCaptureFailedEvent" },
+        { "$ref": "#/definitions/WsAgentInspectionRecordedEvent" },
+        { "$ref": "#/definitions/WsAnalysisCompletedEvent" },
+        { "$ref": "#/definitions/WsConfigChangedEvent" },
+        { "$ref": "#/definitions/WsConfigRequiresRestartEvent" },
+        { "$ref": "#/definitions/WsConfigRejectedEvent" },
+        { "$ref": "#/definitions/WsErrorEvent" }
+      ]
+    },
+    "WsClientSubscribeMessage": {
+      "title": "WsClientSubscribeMessage",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "enum": ["subscribe"] },
+        "preview_enabled": { "type": "boolean" },
+        "preview_bins": { "type": "integer", "minimum": 64, "maximum": 16384 },
+        "channels": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "WsClientPingMessage": {
+      "title": "WsClientPingMessage",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "client_ts_ms"],
+      "properties": {
+        "type": { "type": "string", "enum": ["ping"] },
+        "client_ts_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WsClientMessage": {
+      "title": "WsClientMessage",
+      "description": "Discriminated union of client-to-server JSON text messages over /ws/stream.",
+      "oneOf": [
+        { "$ref": "#/definitions/WsClientSubscribeMessage" },
+        { "$ref": "#/definitions/WsClientPingMessage" }
+      ]
+    }
+  }
+}

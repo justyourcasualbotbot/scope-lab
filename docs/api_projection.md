@@ -1,0 +1,275 @@
+# scope-lab — API Projection (`scoped` Wire Contract)
+
+**Contract Version:** `0.1.0` (Stage 0.1 skeleton — updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
+**Machine-Readable Schemas:**
+- `schemas/common.schema.json` — shared enums, error payload, hardware config, sample metadata, plugin & diff types
+- `schemas/api.schema.json` — REST `/api/v1/*` request and response DTOs
+- `schemas/ws_events.schema.json` — WebSocket `/ws/stream` JSON text event envelopes and client control messages
+
+Generated TypeScript interfaces live in `ui/src/types/generated/` (produced by `scripts/generate_ui.sh` via `json-schema-to-typescript`).
+
+---
+
+## 1. Transport Exposure, Security & Auth Rules
+
+All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnostic `ApiDispatcher` fronted by `AuthMiddleware`.
+
+| `transport.mode` | Listeners & Security Posture | Auth Requirement |
+|---|---|---|
+| `local` *(default)* | Loopback HTTP/WS (`127.0.0.1:20700`) + `0660` UDS (`/run/scoped/scoped.sock`, fallback `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`). `Host`/`Origin` validated against `allowed_origins`. | Off on UDS (`0660` POSIX permissions); **optional** on HTTP/WS if `SCOPED_API_TOKEN` is set in daemon environment. |
+| `lan` | Configurable LAN/VPN bind (`bind_host:http_port`). **Fail-closed startup:** `scoped` refuses to start with `TransportErrorCode::InvalidTransportConfig` unless `SCOPED_API_TOKEN` is set **AND** either native OpenSSL TLS (`tls_enabled: true` + `tls_cert_path` + `tls_key_path`) or `behind_tls_proxy: true` is configured. Optional `allowed_cidrs` peer filtering + `Host`/`Origin` allowlist. | **Mandatory** on all HTTP/WS endpoints (`Authorization: Bearer <token>` via constant-time `CRYPTO_memcmp`). UDS remains local-only `0660`. |
+| `relay_client` | Post-MVP outbound `wss://` relay seam. Returns `TransportErrorCode::UnsupportedTransportMode` during MVP Phases 0–5. | Outbound mTLS/Bearer (post-MVP). |
+
+### WebSocket Auth (`ws-ticket`) Rule
+- Long-lived Bearer tokens **must never** appear in URL query strings or browser `localStorage`.
+- When auth is active (`status.auth_required === true`):
+  1. Browser keeps the operator-entered token strictly **in memory**.
+  2. Browser calls `POST /api/v1/auth/ws-ticket` with `Authorization: Bearer <token>`.
+  3. Daemon issues a CSPRNG opaque ticket (`ws_ticket_ttl_s = 30`, `single_use: true`).
+  4. Browser upgrades WebSocket via `wss://<host>/ws/stream?ticket=<ticket>`.
+  5. Missing, expired, or replayed tickets fail upgrade with `401 Unauthorized` (`TransportErrorCode::InvalidWsTicket`).
+- `GET /api/v1/ui-config` and static SPA assets (`ui/dist/`, fallback `index.html`) are served so the browser can boot and render the in-memory sign-in modal on `401 Unauthorized` without a blank screen.
+
+### Request Body & Path Safety
+- Request bodies exceeding `max_request_body_bytes` (`1,048,576` B default) fail with `400 BadRequest` (or `413` mapped to `BadRequest`).
+- Any `capture_id` containing `/`, `\`, `..`, or NUL fails fast with `400 InvalidCaptureId`; all file reads/writes are strictly confined inside `acquisition.data_dir`.
+- Every HTTP request accepts an optional `X-Correlation-Id` header (daemon generates one when omitted) and echoes it in response headers and error payloads.
+
+---
+
+## 2. REST API Endpoints (`/api/v1/*`)
+
+| Method & Path | Auth | Idempotent | Request Schema | Response Schema | Primary Bus Command / Action | Expected WS Events |
+|---|---|---|---|---|---|---|
+| `GET /api/v1/status` | Per mode | Yes | — | `StatusResponse` | Aggregated `AppStatus` + `GetHardwareStatus` | — |
+| `GET /api/v1/capabilities` | Per mode | Yes | — | `CapabilitiesResponse` | `GetCapabilities` + `ListPlugins` | — |
+| `GET /api/v1/config` | Per mode | Yes | — | `HardwareConfigResponse` | `GetHardwareStatus` / active config | — |
+| `PUT /api/v1/config` (`?dry_run=true`) | Per mode | With `expected_config_revision` | `UpdateHardwareConfigRequest` | `UpdateHardwareConfigResponse` | `ValidateHardwareConfig` / `ApplyHardwareConfig` | `hardware.config_applied` (when `!dry_run`) |
+| `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` |
+| `GET /api/v1/captures` | Per mode | Yes | — | `CaptureListResponse` | `ListCaptures` | — |
+| `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
+| `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `source=ui\|agent` | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
+| `GET /api/v1/captures/{id}/raw` | Per mode | Yes | Query: `part=bin\|json` (`RawDownloadQuery`) | `application/octet-stream` (`part=bin`) or `CaptureRawSidecar` (`part=json`) | `OpenCaptureRawStream` | — |
+| `POST /api/v1/analyze` | Per mode | Yes (pure stateless) | `AnalyzeRequest` | `AnalyzeResponse` | `RunAnalysis` | `analysis.completed` |
+| `GET /api/v1/lock` | Per mode | Yes | — | `LeaseStatus` | Query active `LeaseLock` | — |
+| `POST /api/v1/lock` | Per mode | No (`renew` is idempotent) | `LockRequest` | `LockResponse` | `AcquireLease` / `ReleaseLease` | `lease.changed` |
+| `POST /api/v1/lock/force-release` | UDS or Bearer token | Yes | `ForceReleaseLockRequest` | `LockResponse` | `ForceReleaseLease` | `lease.changed` |
+| `POST /api/v1/hardware/release` | Per mode | Yes | `HardwareLifecycleRequest` | `HardwareLifecycleResponse` | `ReleaseHardware` | `hardware.released`, `hardware.status_changed` |
+| `POST /api/v1/hardware/acquire` | Per mode | Yes | `HardwareLifecycleRequest` | `HardwareLifecycleResponse` | `AcquireHardware` | `hardware.acquired`, `hardware.status_changed` |
+| `GET /api/v1/ui-config` | Public (boot) | Yes | — | `UiConfigResponse` | `GetUiConfig` | — |
+| `POST /api/v1/auth/ws-ticket` | Bearer token (when auth enabled) | No | `{}` | `WsTicketResponse` | `AuthMiddleware::issue_ws_ticket` | — |
+
+### Timeout Guidance
+- Fast metadata/status/lock/config routes: client timeout `5 s`.
+- `POST /api/v1/capture`: set client HTTP timeout to `timeout_ms + 5000 ms` (server enforces `0 < timeout_ms <= capture_timeout_max_ms`, defaulting to `capture_timeout_default_ms = 5000 ms`).
+- `POST /api/v1/analyze` and `GET /api/v1/captures/{id}/envelope`: client timeout `15 s` (cancellable via `AbortController` on browser zoom/pan).
+
+---
+
+## 3. Idempotency, Revision Safety & Control Arbitration
+
+### 3.1 Capture `request_id` Deduplication
+- Callers may pass an optional `request_id` (1–128 chars) on `POST /api/v1/capture`.
+- `AcquisitionSystem` maintains a bounded LRU + TTL cache (`request_id_cache_size = 64`, `request_id_ttl_s = 300`).
+- If a flaky SSH/LAN/WAN retry arrives with the same `request_id`:
+  - **In-flight capture:** attaches to the existing capture instead of re-arming hardware, returning the same `CaptureResponse` once complete (`deduplicated: true`).
+  - **Completed within TTL:** immediately returns the cached `CaptureResponse` with `deduplicated: true`.
+  - **Failed capture:** not cached as a success; caller may retry with a fresh `request_id`.
+
+### 3.2 Optimistic Concurrency (`expected_config_revision`)
+- Every successful `PUT /api/v1/config` (non-dry-run) monotonically increments `config_revision`.
+- `PUT /api/v1/config` and `POST /api/v1/capture` accept optional `expected_config_revision`.
+- If supplied and unequal to the active `config_revision`, hardware is not touched and the daemon returns `409 Conflict` (`HardwareErrorCode::ConfigRevisionMismatch`).
+
+### 3.3 `Observe` / `Manual` Lease Arbitration
+- Default mode is `observe`: browser control rail is read-only; agent captures pause preview cleanly, capture a block, and resume preview.
+- Acquiring `manual` via `POST /api/v1/lock` (`action: "acquire"`) grants exclusive write control to `holder_id` (optionally tied to `ws_client_id`).
+- While `manual` is active, foreign mutating `PUT /api/v1/config` or `POST /api/v1/capture` requests fail fast with `409 Conflict` (`HardwareErrorCode::ManualLockActive`).
+- Automatic expiry reverts `manual` → `observe` after `manual_lock_idle_timeout_s` (`300 s`, CI `5 s`) of inactivity, or `ws_disconnect_grace_s` (`15 s`, CI `2 s`) after the lock-holding WS client disconnects.
+- `POST /api/v1/lock/force-release` allows admin recovery over UDS or with a valid `SCOPED_API_TOKEN`.
+
+---
+
+## 4. WebSocket `/ws/stream` Protocol
+
+### 4.1 Connection Lifecycle & Backpressure
+- **Snapshot-then-stream:** Clients fetch `/api/v1/ui-config`, `/api/v1/status`, `/api/v1/capabilities`, and `/api/v1/config` on initial load and after every reconnect, then apply `/ws/stream` updates.
+- **Heartbeats:** Server sends RFC 6455 Ping frames every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
+- **Preview mailbox:** Each WS client owns a strict **1-slot drop-oldest** binary preview mailbox so slow SSH/LAN clients never back-pressure `HardwareSystem` or `AcquisitionSystem`.
+
+### 4.2 JSON Text Event Envelope (`schemas/ws_events.schema.json`)
+Every server-to-client text frame conforms to `WsServerEvent`:
+
+```json
+{
+  "type": "agent.inspection_recorded",
+  "source": "acquisition",
+  "timestamp_ns": 1733900000000000000,
+  "correlation_id": "corr-0192...",
+  "payload": {
+    "capture_id": "cap-20261211-0001",
+    "t_start_ns": -50000,
+    "t_end_ns": 50000,
+    "channels": ["A", "PORT0"],
+    "bins": 1200,
+    "source_tool": "scope-cli slice"
+  }
+}
+```
+
+| Stream Topic (`type`) | Projected Bus Event(s) | Payload Definition (`ws_events.schema.json`) |
+|---|---|---|
+| `hello` | Connection established (`TransportSystem`) | `WsHelloPayload` |
+| `hardware.status_changed` | `HardwareStatusChanged` | `WsHardwareStatusChangedPayload` |
+| `hardware.config_applied` | `HardwareConfigApplied` | `WsHardwareConfigAppliedPayload` |
+| `hardware.released` | `HardwareReleased` | `WsHardwareReleasedPayload` |
+| `hardware.acquired` | `HardwareAcquired` | `WsHardwareAcquiredPayload` |
+| `lease.changed` | `LeaseChanged` | `WsLeaseChangedPayload` |
+| `capture.ready` | `CaptureReady` | `WsCaptureReadyPayload` |
+| `capture.persisted` | `CapturePersisted` | `WsCapturePersistedPayload` |
+| `capture.failed` | `CaptureFailed` / `BlockCaptureFailed` | `WsCaptureFailedPayload` |
+| `agent.inspection_recorded` | `AgentInspectionRecorded` | `WsAgentInspectionRecordedPayload` |
+| `analysis.completed` | `AnalysisCompleted` | `WsAnalysisCompletedPayload` |
+| `config.changed` | `ConfigChanged` / `UiConfigUpdated` | `WsConfigChangedPayload` |
+| `config.requires_restart` | `ConfigRequiresRestart` | `WsConfigRequiresRestartPayload` |
+| `config.rejected` | `ConfigRejected` | `WsConfigRejectedPayload` |
+| `error` | Stream-scoped `ApiError` | `WsErrorPayload` |
+
+### 4.3 Binary `int16_t` Envelope Frame Layout (Little-Endian)
+Binary WS frames deliver live preview (`frame_kind = 1`) and capture (`frame_kind = 2`) envelopes without JSON serialization overhead, structured for direct `DataView` / `Int16Array` / `Uint16Array` zero-copy decoding.
+
+#### Fixed Header (`40` bytes, offsets `0..39`)
+
+| Offset | Size (B) | Type (LE) | Field | Description |
+|---|---|---|---|---|
+| `0` | `4` | `uint32_t` | `magic` | ASCII `"SCPF"` (`[0x53, 0x43, 0x50, 0x46]`, uint32 LE `0x46504353`) |
+| `4` | `2` | `uint16_t` | `version` | Wire frame format version (`1`) |
+| `6` | `1` | `uint8_t` | `frame_kind` | `1` = `preview_envelope`, `2` = `capture_envelope` |
+| `7` | `1` | `uint8_t` | `analog_mask` | Enabled analog bitmask: bit 0 = `A`, bit 1 = `B`, bit 2 = `C`, bit 3 = `D` (`N_a = popcount(analog_mask) <= 4`) |
+| `8` | `2` | `uint16_t` | `digital_mask` | Enabled MSO digital pin bitmask (`D0..D15`). If `!= 0`, digital envelope payload follows analog payload. |
+| `10` | `2` | `uint16_t` | `flags` | Bit 0 = `clipped_any`, Bit 1 = `trigger_fired`, Bits 2..15 = `0` (reserved) |
+| `12` | `4` | `uint32_t` | `bin_count` | Number of bins `B` per enabled channel (`B >= 1`) |
+| `16` | `8` | `uint64_t` | `capture_id_hash` | FNV-1a 64-bit hash of `capture_id`, or `0` for live preview frames |
+| `24` | `8` | `int64_t` | `t_start_ns` | Window start timestamp in nanoseconds relative to trigger (`t = 0`) |
+| `32` | `8` | `int64_t` | `t_end_ns` | Window end timestamp in nanoseconds relative to trigger (`t = 0`) |
+
+#### Per-Channel Scale Table (`16 * N_a` bytes, starting at offset `40`)
+Emitted in ascending bit order of `analog_mask`. Each `ChannelScaleRecord` is `16` bytes (8-byte aligned):
+
+| Rel. Offset | Size (B) | Type (LE) | Field | Description |
+|---|---|---|---|---|
+| `+0` | `4` | `float32` | `volts_per_count` | Volts per ADC count (already multiplied by `probe_attenuation`) |
+| `+4` | `4` | `float32` | `offset_volts` | DC offset in volts (after attenuation) |
+| `+8` | `2` | `int16_t` | `clip_low` | Lower ADC clip threshold (e.g. `-32512`) |
+| `+10` | `2` | `int16_t` | `clip_high` | Upper ADC clip threshold (e.g. `32512`) |
+| `+12` | `1` | `uint8_t` | `channel_index` | `0 = A`, `1 = B`, `2 = C`, `3 = D` |
+| `+13` | `1` | `uint8_t` | `probe_attenuation` | `1`, `10`, or `100` (echoed for UI attenuation badge) |
+| `+14` | `1` | `uint8_t` | `channel_flags` | Bit 0 = `clipped`, Bit 1 = `ac_coupled`, Bits 2..7 = `0` |
+| `+15` | `1` | `uint8_t` | `reserved` | `0` |
+
+#### Analog Min/Max Payload (`4 * N_a * B` bytes, starting at offset `40 + 16 * N_a`)
+- Guaranteed 4-byte aligned for direct `new Int16Array(buffer, offset, 2 * B)` slicing.
+- Channels appear sequentially in ascending `analog_mask` bit order.
+- Each channel contains `B` interleaved `(min_raw: int16_t, max_raw: int16_t)` pairs (`2 * B` `int16_t` values).
+- Conversion to volts: `v = raw * volts_per_count + offset_volts`.
+
+#### Digital Envelope Payload (`6 * B` bytes when `digital_mask != 0`, starting at offset `40 + 16 * N_a + 4 * N_a * B`)
+- Guaranteed 2-byte aligned for direct `new Uint16Array(buffer, offset, 3 * B)` slicing.
+- Contains `B` consecutive triples `(low_mask: uint16_t, high_mask: uint16_t, toggle_mask: uint16_t)`.
+  - Bit `k` (`0..15`) corresponds to digital pin `Dk`.
+  - `low_mask` bit `k` = `1` if `Dk` sampled `0` in that bin; `high_mask` bit `k` = `1` if `Dk` sampled `1`; `toggle_mask` bit `k` = `1` if `Dk` transitioned at least once in that bin.
+
+#### Exact Total Byte Length Validation
+Decoders MUST reject frames whose byte length does not equal:
+
+```text
+expected_bytes = 40 + (16 * N_a) + (4 * N_a * B) + (digital_mask != 0 ? 6 * B : 0)
+```
+
+---
+
+## 5. Error Payload & Catalog
+
+All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/common.schema.json#/definitions/ApiError`):
+
+```json
+{
+  "code": "ManualLockActive",
+  "message": "Browser holds exclusive Manual write lease (holder: browser-1)",
+  "source": "hardware",
+  "correlation_id": "corr-0192...",
+  "recoverable": true
+}
+```
+
+### 5.1 App, System & Config Errors
+| Code | HTTP | Severity | Meaning | Typical Recovery |
+|---|---|---|---|---|
+| `ConfigNotFound` | — | Fatal | `config/app.config.json` missing | Fix `--config` path or restore default config |
+| `ConfigInvalid` (`app`) | — | Fatal | Top-level app config malformed | Fix JSON syntax/schema and restart `scoped` |
+| `SystemInitFailed` | — | Fatal | One or more systems failed `initialize()` | Inspect startup log `message`/`source`; fix offending system config |
+| `AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Caller lifecycle check |
+| `InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and daemon log |
+| `FileNotFound` / `ParseError` / `InvalidSchema` / `UnknownKey` / `NotWhitelisted` / `TypeMismatch` / `ValidationFailed` / `IoError` / `MissingRequired` / `EnumViolation` | `400` / `422` | Recoverable / Fatal | `ws-config-cpp23` validation or Tier-2 whitelist failure | Fix offending field named in `message`/`source` |
+
+### 5.2 `HardwareErrorCode` (`source: "hardware"`)
+| Code | HTTP | Severity | Meaning | Typical Recovery |
+|---|---|---|---|---|
+| `DeviceNotFound` | `503` | Degraded | No matching USB oscilloscope detected | Connect PicoScope 5444D MSO or start with `--driver mock` |
+| `DeviceBusy` | `503` | Degraded | USB handle owned by another process (e.g., PicoScope 7) | Close PicoScope 7, then call `POST /api/v1/hardware/acquire` |
+| `HardwareReleased` | `409` | Degraded | USB hardware intentionally released for external tool | Call `POST /api/v1/hardware/acquire` when ready |
+| `DriverError` | `502` | Degraded | Underlying SDK (`libps5000a`) returned an unexpected error | Inspect SDK code in `message`; re-acquire hardware if persistent |
+| `ManualLockActive` | `409` | Recoverable | Browser holds exclusive `Manual` write lease | Wait for `Observe` switch or idle timeout, or use `POST /api/v1/lock/force-release` |
+| `LeaseNotOwned` | `403` | Recoverable | Caller tried to release/renew another session's lease | Refresh `GET /api/v1/status`; do not mutate foreign lease |
+| `ConfigInvalid` | `400` | Recoverable | Requested channel/timebase/trigger exceeds device capabilities | Check `GET /api/v1/capabilities` or `PUT /api/v1/config?dry_run=true` |
+| `ConfigRevisionMismatch` | `409` | Recoverable | `expected_config_revision` does not match active revision | Re-read `GET /api/v1/config` and retry with updated revision |
+| `CaptureTimeout` | `408` | Recoverable | Trigger did not fire within `timeout_ms`; watchdog aborted | Check trigger source/threshold/auto-trigger or raise `timeout_ms` |
+| `CaptureAborted` | `499` | Recoverable | Capture cancelled by shutdown, `release`, or caller cancel | Re-issue capture once hardware is idle |
+| `ProfileLoadFailed` | `500` | Degraded | Static device profile JSON malformed or unreadable | Fix `config/profiles/*.json`; live hardware falls back with `profile_matched: false` |
+| `QueueFull` | `503` | Recoverable | Hardware command queue saturated | Back off and retry with a fresh correlation ID |
+
+### 5.3 `AcquisitionErrorCode` (`source: "acquisition"`)
+| Code | HTTP | Severity | Meaning | Typical Recovery |
+|---|---|---|---|---|
+| `SampleLimitExceeded` | `400` | Recoverable | Requested samples exceed `max_samples_per_capture` | Reduce sample count/duration or raise configured ceiling |
+| `TimeoutOutOfRange` | `400` | Recoverable | `timeout_ms <= 0` or `> capture_timeout_max_ms` | Supply `timeout_ms` in `(0, capture_timeout_max_ms]` |
+| `NoFreeSlab` | `503` | Recoverable | All capture slabs currently pinned by in-flight operations | Retry shortly once active analysis/persistence completes |
+| `CaptureNotFound` | `404` | Recoverable | `capture_id` not in RAM ring buffer or `data_dir` | Query `GET /api/v1/captures` or trigger a new capture |
+| `InvalidCaptureId` | `400` | Recoverable | `capture_id` contains disallowed characters (`/`, `\`, `..`, NUL) | Pass a valid daemon-issued `capture_id` |
+| `InvalidViewport` | `400` | Recoverable | `t_start_ns >= t_end_ns` or invalid `bins` count | Fix viewport bounds and retry |
+| `InvalidChannel` | `400` | Recoverable | Referenced analog/digital channel is disabled or out of range | Check capture metadata for enabled channels |
+| `PersistenceFailed` | `500` | Degraded | Disk write to `data_dir` failed (RAM copy remains valid) | Check disk space/permissions on `data_dir` |
+| `QueueFull` | `503` | Recoverable | Acquisition command queue saturated | Back off and retry |
+
+### 5.4 `AnalysisErrorCode` (`source: "analysis"`)
+| Code | HTTP | Severity | Meaning | Typical Recovery |
+|---|---|---|---|---|
+| `PluginNotFound` | `404` | Recoverable | Requested plugin ID is not compiled into `scoped` | Query `GET /api/v1/capabilities` or rebuild with `-DSCOPED_PLUGIN_<NAME>=ON` |
+| `PluginDisabled` | `403` | Recoverable | Plugin compiled in but excluded by runtime `enabled_plugins` | Enable plugin in `config/systems/analysis.json` or `config/user.config.json` |
+| `InvalidPluginParams` | `400` | Recoverable | Plugin parameter object missing required fields or out of range | Match plugin `params_schema` from `GET /api/v1/capabilities` |
+| `MissingInputChannel` | `400` | Recoverable | Required analog/digital channel absent from target capture | Re-capture with required channels enabled |
+| `PluginExecutionFailed` | `500` | Recoverable | Plugin returned an internal computation failure | Inspect `message`/`source`; verify capture data validity |
+| `QueueFull` | `503` | Recoverable | Analysis worker queue saturated | Back off and retry |
+
+### 5.5 `TransportErrorCode` (`source: "transport"`)
+| Code | HTTP | Severity | Meaning | Typical Recovery |
+|---|---|---|---|---|
+| `PortmapCollision` | — | Fatal | Requested port owned by another active `portmap` entry | Stop conflicting service or change `transport.http_port` |
+| `InvalidTransportConfig` | — | Fatal | `lan` mode missing `SCOPED_API_TOKEN`, TLS/`behind_tls_proxy`, or valid CIDR/cert | Fix `config/systems/transport.json` / env and restart |
+| `UnsupportedTransportMode` | — | Fatal | `relay_client` selected before post-MVP relay exists | Set `transport.mode` to `"local"` or `"lan"` |
+| `BindFailed` | — | Fatal | Failed to bind HTTP/HTTPS listener or UDS path | Check permissions/existing socket and restart |
+| `Unauthorized` | `401` | Recoverable | Missing or invalid `Authorization: Bearer` token | Set `SCOPED_TOKEN` / `--token` or sign in via browser auth modal |
+| `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` ticket | Request fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
+| `ForbiddenCidr` | `403` | Recoverable | Peer IP outside configured `allowed_cidrs` | Connect from allowed subnet or update `allowed_cidrs` |
+| `ForbiddenOrigin` | `403` | Recoverable | Disallowed `Host` or `Origin` header | Access via configured loopback/LAN origin |
+| `BadRequest` | `400` | Recoverable | Malformed JSON body, missing query param, or body too large | Fix request payload per `schemas/api.schema.json` |
+| `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation ID (or same `request_id` for capture) |
+| `NotFound` | `404` | Recoverable | Unknown API route | Check REST table in Section 2 |
+
+---
+
+## 6. UI Runtime Configuration (`config/ui.json`)
+
+- **Serving & watching:** `TransportSystem` serves `config/ui.json` at `GET /api/v1/ui-config`. `ConfigSystem` watches `config/ui.json` and publishes field-level `config.changed` events (`target: "ui"`) bridged onto `/ws/stream`.
+- **Tier-1 defaults:** `theme: "dark"`, `default_view_mode: "full"`, `activity_log_limit: 1000`, `stream_max_fps: 60`, `ruler_units: "auto"`, `activity_log_collapsed: false`.
+- **Tier-2 `localStorage` whitelist:** Only `theme`, `default_view_mode`, `ruler_units`, and `activity_log_collapsed` may be overridden by the browser user; unknown Tier-2 keys reject loudly and surface an error, and unknown Tier-1 keys display a persistent degraded-config banner while falling back to defaults.

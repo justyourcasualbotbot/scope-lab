@@ -1,0 +1,118 @@
+{
+  "schema_version": "0.1.0",
+  "profile_id": "ps5444d_mso",
+  "variant": "5444DMSO",
+  "display_name": "PicoScope 5444D MSO",
+  "vendor": "Pico Technology",
+  "driver_family": "ps5000a",
+  "usb_vid": "0x0CE9",
+  "bandwidth_mhz": 200,
+  "analog": {
+    "channel_count": 4,
+    "channels": ["A", "B", "C", "D"],
+    "couplings": ["DC", "AC"],
+    "voltage_ranges_mv": [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000],
+    "probe_attenuations": [1, 10, 100],
+    "bandwidth_limiters_mhz": [20],
+    "flexres_resolutions_bits": [8, 12, 14, 15, 16],
+    "resolution_modes": {
+      "8": {
+        "max_analog_channels": 4,
+        "digital_ports_allowed": true,
+        "max_sample_rate_hz_by_channels": {
+          "1": 1000000000,
+          "2": 500000000,
+          "3": 250000000,
+          "4": 250000000
+        },
+        "max_buffer_samples": 536870912,
+        "adc_count_min": -32512,
+        "adc_count_max": 32512
+      },
+      "12": {
+        "max_analog_channels": 4,
+        "digital_ports_allowed": true,
+        "max_sample_rate_hz_by_channels": {
+          "1": 500000000,
+          "2": 250000000,
+          "3": 125000000,
+          "4": 125000000
+        },
+        "max_buffer_samples": 268435456,
+        "adc_count_min": -32512,
+        "adc_count_max": 32512
+      },
+      "14": {
+        "max_analog_channels": 4,
+        "digital_ports_allowed": true,
+        "max_sample_rate_hz_by_channels": {
+          "1": 125000000,
+          "2": 125000000,
+          "3": 125000000,
+          "4": 125000000
+        },
+        "max_buffer_samples": 268435456,
+        "adc_count_min": -32512,
+        "adc_count_max": 32512
+      },
+      "15": {
+        "max_analog_channels": 2,
+        "digital_ports_allowed": true,
+        "max_sample_rate_hz_by_channels": {
+          "1": 125000000,
+          "2": 125000000
+        },
+        "max_buffer_samples": 268435456,
+        "adc_count_min": -32512,
+        "adc_count_max": 32512
+      },
+      "16": {
+        "max_analog_channels": 1,
+        "digital_ports_allowed": false,
+        "max_sample_rate_hz_by_channels": {
+          "1": 62500000
+        },
+        "max_buffer_samples": 268435456,
+        "adc_count_min": -32767,
+        "adc_count_max": 32767
+      }
+    }
+  },
+  "memory": {
+    "buffer_samples_8bit": 536870912,
+    "buffer_samples_12bit_plus": 268435456
+  },
+  "digital_mso": {
+    "supported": true,
+    "channel_count": 16,
+    "ports": [
+      {
+        "id": "PORT0",
+        "bit_offset": 0,
+        "pins": ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"]
+      },
+      {
+        "id": "PORT1",
+        "bit_offset": 8,
+        "pins": ["D8", "D9", "D10", "D11", "D12", "D13", "D14", "D15"]
+      }
+    ],
+    "logic_threshold_min_v": -5.0,
+    "logic_threshold_max_v": 5.0,
+    "logic_threshold_default_v": 1.5,
+    "max_sample_rate_hz": 500000000
+  },
+  "trigger": {
+    "sources": ["A", "B", "C", "D", "EXT", "PORT0", "PORT1"],
+    "modes": ["auto", "normal", "single", "none"],
+    "directions": ["rising", "falling", "either"],
+    "auto_trigger_ms_max": 60000
+  },
+  "awg": {
+    "present": true,
+    "bandwidth_mhz": 20,
+    "max_output_vpp": 4.0,
+    "buffer_size_samples": 32768,
+    "notes": "Hardware AWG present on PicoScope 5444D MSO; software AWG control API is out of MVP scope."
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "system": "hardware",
+  "schema_version": "0.1.0",
+  "values": {
+    "driver": "mock",
+    "mock_profile": "5444DMSO",
+    "profiles_dir": "config/profiles",
+    "capture_timeout_default_ms": 5000,
+    "capture_timeout_max_ms": 60000,
+    "manual_lock_idle_timeout_s": 300,
+    "ws_disconnect_grace_s": 15,
+    "preview_target_fps": 30
+  },
+  "fields": {
+    "driver": {
+      "type": "string",
+      "default": "mock",
+      "enum": ["mock", "pico"],
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Oscilloscope driver backend ('mock' for offline deterministic synthesis, 'pico' for libps5000a USB hardware)."
+    },
+    "mock_profile": {
+      "type": "string",
+      "default": "5444DMSO",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Hardware variant identifier emulated by MockDriver (matched against profiles_dir)."
+    },
+    "profiles_dir": {
+      "type": "string",
+      "default": "config/profiles",
+      "user_override": false,
+      "requires_restart": true,
+      "description": "Directory containing static device capability profile JSON files."
+    },
+    "capture_timeout_default_ms": {
+      "type": "integer",
+      "default": 5000,
+      "minimum": 100,
+      "maximum": 60000,
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Default hardware capture watchdog timeout in milliseconds when callers omit timeout_ms."
+    },
+    "capture_timeout_max_ms": {
+      "type": "integer",
+      "default": 60000,
+      "minimum": 1000,
+      "maximum": 300000,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Maximum permitted caller-requested capture timeout in milliseconds."
+    },
+    "manual_lock_idle_timeout_s": {
+      "type": "integer",
+      "default": 300,
+      "minimum": 1,
+      "maximum": 86400,
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Idle timeout in seconds before a Manual control lease automatically reverts to Observe mode."
+    },
+    "ws_disconnect_grace_s": {
+      "type": "integer",
+      "default": 15,
+      "minimum": 1,
+      "maximum": 300,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Grace window in seconds after the lock-holding browser WebSocket disconnects before reverting to Observe mode."
+    },
+    "preview_target_fps": {
+      "type": "integer",
+      "default": 30,
+      "minimum": 1,
+      "maximum": 60,
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Target live preview acquisition cadence in frames per second."
+    }
+  }
+}

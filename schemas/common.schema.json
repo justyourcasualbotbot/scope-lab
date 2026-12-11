@@ -1,0 +1,600 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "common.schema.json",
+  "title": "CommonWireCatalog",
+  "description": "Shared wire-level primitives, error payloads, hardware configuration types, and capture metadata types for scope-lab.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "error_domain": { "$ref": "#/definitions/ErrorDomain" },
+    "app_error_code": { "$ref": "#/definitions/AppErrorCode" },
+    "system_error_code": { "$ref": "#/definitions/SystemErrorCode" },
+    "config_error_code": { "$ref": "#/definitions/ConfigErrorCode" },
+    "hardware_error_code": { "$ref": "#/definitions/HardwareErrorCode" },
+    "acquisition_error_code": { "$ref": "#/definitions/AcquisitionErrorCode" },
+    "analysis_error_code": { "$ref": "#/definitions/AnalysisErrorCode" },
+    "transport_error_code": { "$ref": "#/definitions/TransportErrorCode" },
+    "api_error_code": { "$ref": "#/definitions/ApiErrorCode" },
+    "api_error": { "$ref": "#/definitions/ApiError" },
+    "health_state": { "$ref": "#/definitions/HealthState" },
+    "system_health_entry": { "$ref": "#/definitions/SystemHealthEntry" },
+    "hardware_state": { "$ref": "#/definitions/HardwareState" },
+    "control_mode": { "$ref": "#/definitions/ControlMode" },
+    "transport_mode": { "$ref": "#/definitions/TransportMode" },
+    "driver_kind": { "$ref": "#/definitions/DriverKind" },
+    "analog_channel_id": { "$ref": "#/definitions/AnalogChannelId" },
+    "digital_port_id": { "$ref": "#/definitions/DigitalPortId" },
+    "coupling": { "$ref": "#/definitions/Coupling" },
+    "probe_attenuation": { "$ref": "#/definitions/ProbeAttenuation" },
+    "flexres_bits": { "$ref": "#/definitions/FlexResBits" },
+    "trigger_source": { "$ref": "#/definitions/TriggerSource" },
+    "trigger_mode": { "$ref": "#/definitions/TriggerMode" },
+    "trigger_direction": { "$ref": "#/definitions/TriggerDirection" },
+    "channel_config": { "$ref": "#/definitions/ChannelConfig" },
+    "digital_port_config": { "$ref": "#/definitions/DigitalPortConfig" },
+    "trigger_config": { "$ref": "#/definitions/TriggerConfig" },
+    "acquisition_config": { "$ref": "#/definitions/AcquisitionConfig" },
+    "lease_status": { "$ref": "#/definitions/LeaseStatus" },
+    "channel_scale": { "$ref": "#/definitions/ChannelScale" },
+    "sample_metadata": { "$ref": "#/definitions/SampleMetadata" },
+    "analog_channel_stats": { "$ref": "#/definitions/AnalogChannelStats" },
+    "digital_port_summary": { "$ref": "#/definitions/DigitalPortSummary" },
+    "plugin_kind": { "$ref": "#/definitions/PluginKind" },
+    "plugin_descriptor": { "$ref": "#/definitions/PluginDescriptor" },
+    "decoded_packet": { "$ref": "#/definitions/DecodedPacket" },
+    "config_field_diff": { "$ref": "#/definitions/ConfigFieldDiff" }
+  },
+  "definitions": {
+    "ErrorDomain": {
+      "title": "ErrorDomain",
+      "type": "string",
+      "enum": [
+        "app",
+        "system",
+        "config",
+        "hardware",
+        "acquisition",
+        "analysis",
+        "transport"
+      ]
+    },
+    "AppErrorCode": {
+      "title": "AppErrorCode",
+      "type": "string",
+      "enum": [
+        "ConfigNotFound",
+        "ConfigInvalid",
+        "SystemInitFailed",
+        "AlreadyRunning",
+        "NotRunning"
+      ]
+    },
+    "SystemErrorCode": {
+      "title": "SystemErrorCode",
+      "type": "string",
+      "enum": [
+        "InitFailed",
+        "StartFailed",
+        "StopFailed",
+        "InvalidState"
+      ]
+    },
+    "ConfigErrorCode": {
+      "title": "ConfigErrorCode",
+      "type": "string",
+      "enum": [
+        "FileNotFound",
+        "ParseError",
+        "InvalidSchema",
+        "UnknownKey",
+        "NotWhitelisted",
+        "TypeMismatch",
+        "ValidationFailed",
+        "IoError",
+        "MissingRequired",
+        "EnumViolation"
+      ]
+    },
+    "HardwareErrorCode": {
+      "title": "HardwareErrorCode",
+      "type": "string",
+      "enum": [
+        "DeviceNotFound",
+        "DeviceBusy",
+        "HardwareReleased",
+        "DriverError",
+        "ManualLockActive",
+        "LeaseNotOwned",
+        "ConfigInvalid",
+        "ConfigRevisionMismatch",
+        "CaptureTimeout",
+        "CaptureAborted",
+        "ProfileLoadFailed",
+        "QueueFull"
+      ]
+    },
+    "AcquisitionErrorCode": {
+      "title": "AcquisitionErrorCode",
+      "type": "string",
+      "enum": [
+        "SampleLimitExceeded",
+        "TimeoutOutOfRange",
+        "NoFreeSlab",
+        "CaptureNotFound",
+        "InvalidCaptureId",
+        "InvalidViewport",
+        "InvalidChannel",
+        "PersistenceFailed",
+        "QueueFull"
+      ]
+    },
+    "AnalysisErrorCode": {
+      "title": "AnalysisErrorCode",
+      "type": "string",
+      "enum": [
+        "PluginNotFound",
+        "PluginDisabled",
+        "InvalidPluginParams",
+        "MissingInputChannel",
+        "PluginExecutionFailed",
+        "QueueFull"
+      ]
+    },
+    "TransportErrorCode": {
+      "title": "TransportErrorCode",
+      "type": "string",
+      "enum": [
+        "PortmapCollision",
+        "InvalidTransportConfig",
+        "UnsupportedTransportMode",
+        "BindFailed",
+        "Unauthorized",
+        "InvalidWsTicket",
+        "ForbiddenCidr",
+        "ForbiddenOrigin",
+        "BadRequest",
+        "RequestTimeout",
+        "NotFound"
+      ]
+    },
+    "ApiErrorCode": {
+      "title": "ApiErrorCode",
+      "description": "Unified deduplicated set of all backend wire error codes across systems.",
+      "type": "string",
+      "enum": [
+        "ConfigNotFound",
+        "ConfigInvalid",
+        "SystemInitFailed",
+        "AlreadyRunning",
+        "NotRunning",
+        "InitFailed",
+        "StartFailed",
+        "StopFailed",
+        "InvalidState",
+        "FileNotFound",
+        "ParseError",
+        "InvalidSchema",
+        "UnknownKey",
+        "NotWhitelisted",
+        "TypeMismatch",
+        "ValidationFailed",
+        "IoError",
+        "MissingRequired",
+        "EnumViolation",
+        "DeviceNotFound",
+        "DeviceBusy",
+        "HardwareReleased",
+        "DriverError",
+        "ManualLockActive",
+        "LeaseNotOwned",
+        "ConfigRevisionMismatch",
+        "CaptureTimeout",
+        "CaptureAborted",
+        "ProfileLoadFailed",
+        "QueueFull",
+        "SampleLimitExceeded",
+        "TimeoutOutOfRange",
+        "NoFreeSlab",
+        "CaptureNotFound",
+        "InvalidCaptureId",
+        "InvalidViewport",
+        "InvalidChannel",
+        "PersistenceFailed",
+        "PluginNotFound",
+        "PluginDisabled",
+        "InvalidPluginParams",
+        "MissingInputChannel",
+        "PluginExecutionFailed",
+        "PortmapCollision",
+        "InvalidTransportConfig",
+        "UnsupportedTransportMode",
+        "BindFailed",
+        "Unauthorized",
+        "InvalidWsTicket",
+        "ForbiddenCidr",
+        "ForbiddenOrigin",
+        "BadRequest",
+        "RequestTimeout",
+        "NotFound"
+      ]
+    },
+    "ApiError": {
+      "title": "ApiError",
+      "description": "Canonical structured wire error payload compatible with ws-error-typescript.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "source", "correlation_id", "recoverable"],
+      "properties": {
+        "code": { "$ref": "#/definitions/ApiErrorCode" },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "correlation_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recoverable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HealthState": {
+      "title": "HealthState",
+      "type": "string",
+      "enum": ["healthy", "degraded", "stopped", "failed"]
+    },
+    "SystemHealthEntry": {
+      "title": "SystemHealthEntry",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "state": { "$ref": "#/definitions/HealthState" },
+        "detail": { "type": "string" }
+      }
+    },
+    "HardwareState": {
+      "title": "HardwareState",
+      "type": "string",
+      "enum": [
+        "disconnected",
+        "released",
+        "idle",
+        "previewing",
+        "capturing",
+        "error"
+      ]
+    },
+    "ControlMode": {
+      "title": "ControlMode",
+      "type": "string",
+      "enum": ["observe", "manual"]
+    },
+    "TransportMode": {
+      "title": "TransportMode",
+      "type": "string",
+      "enum": ["local", "lan", "relay_client"]
+    },
+    "DriverKind": {
+      "title": "DriverKind",
+      "type": "string",
+      "enum": ["mock", "pico"]
+    },
+    "AnalogChannelId": {
+      "title": "AnalogChannelId",
+      "type": "string",
+      "enum": ["A", "B", "C", "D"]
+    },
+    "DigitalPortId": {
+      "title": "DigitalPortId",
+      "type": "string",
+      "enum": ["PORT0", "PORT1"]
+    },
+    "Coupling": {
+      "title": "Coupling",
+      "type": "string",
+      "enum": ["DC", "AC"]
+    },
+    "ProbeAttenuation": {
+      "title": "ProbeAttenuation",
+      "type": "integer",
+      "enum": [1, 10, 100]
+    },
+    "FlexResBits": {
+      "title": "FlexResBits",
+      "type": "integer",
+      "enum": [8, 12, 14, 15, 16]
+    },
+    "TriggerSource": {
+      "title": "TriggerSource",
+      "type": "string",
+      "enum": ["A", "B", "C", "D", "EXT", "PORT0", "PORT1"]
+    },
+    "TriggerMode": {
+      "title": "TriggerMode",
+      "type": "string",
+      "enum": ["auto", "normal", "single", "none"]
+    },
+    "TriggerDirection": {
+      "title": "TriggerDirection",
+      "type": "string",
+      "enum": ["rising", "falling", "either"]
+    },
+    "ChannelConfig": {
+      "title": "ChannelConfig",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "enabled",
+        "coupling",
+        "range_mv",
+        "offset_v",
+        "probe_attenuation"
+      ],
+      "properties": {
+        "channel": { "$ref": "#/definitions/AnalogChannelId" },
+        "enabled": { "type": "boolean" },
+        "coupling": { "$ref": "#/definitions/Coupling" },
+        "range_mv": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 20000
+        },
+        "offset_v": { "type": "number" },
+        "probe_attenuation": { "$ref": "#/definitions/ProbeAttenuation" },
+        "bandwidth_limit_mhz": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "DigitalPortConfig": {
+      "title": "DigitalPortConfig",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "enabled", "threshold_v"],
+      "properties": {
+        "port": { "$ref": "#/definitions/DigitalPortId" },
+        "enabled": { "type": "boolean" },
+        "threshold_v": {
+          "type": "number",
+          "minimum": -5.0,
+          "maximum": 5.0
+        }
+      }
+    },
+    "TriggerConfig": {
+      "title": "TriggerConfig",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "source", "direction", "threshold_v", "auto_trigger_ms"],
+      "properties": {
+        "mode": { "$ref": "#/definitions/TriggerMode" },
+        "source": { "$ref": "#/definitions/TriggerSource" },
+        "direction": { "$ref": "#/definitions/TriggerDirection" },
+        "threshold_v": { "type": "number" },
+        "auto_trigger_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "digital_pin": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 15
+        }
+      }
+    },
+    "AcquisitionConfig": {
+      "title": "AcquisitionConfig",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resolution_bits",
+        "sample_rate_hz",
+        "num_samples",
+        "pre_trigger_ratio",
+        "channels",
+        "digital_ports",
+        "trigger"
+      ],
+      "properties": {
+        "resolution_bits": { "$ref": "#/definitions/FlexResBits" },
+        "sample_rate_hz": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "num_samples": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pre_trigger_ratio": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0
+        },
+        "channels": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ChannelConfig" }
+        },
+        "digital_ports": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/DigitalPortConfig" }
+        },
+        "trigger": { "$ref": "#/definitions/TriggerConfig" }
+      }
+    },
+    "LeaseStatus": {
+      "title": "LeaseStatus",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "$ref": "#/definitions/ControlMode" },
+        "holder_id": { "type": "string" },
+        "ws_client_id": { "type": "string" },
+        "acquired_at_ns": { "type": "integer", "minimum": 0 },
+        "expires_at_ns": { "type": "integer", "minimum": 0 },
+        "remaining_s": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ChannelScale": {
+      "title": "ChannelScale",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "volts_per_count",
+        "offset_volts",
+        "range_mv",
+        "probe_attenuation",
+        "coupling",
+        "clip_low",
+        "clip_high"
+      ],
+      "properties": {
+        "channel": { "$ref": "#/definitions/AnalogChannelId" },
+        "volts_per_count": { "type": "number" },
+        "offset_volts": { "type": "number" },
+        "range_mv": { "type": "integer", "minimum": 10 },
+        "probe_attenuation": { "$ref": "#/definitions/ProbeAttenuation" },
+        "coupling": { "$ref": "#/definitions/Coupling" },
+        "clip_low": { "type": "integer" },
+        "clip_high": { "type": "integer" }
+      }
+    },
+    "SampleMetadata": {
+      "title": "SampleMetadata",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capture_id",
+        "captured_at_ns",
+        "sample_rate_hz",
+        "sample_interval_ns",
+        "num_samples",
+        "trigger_index",
+        "t_start_ns",
+        "t_end_ns",
+        "resolution_bits",
+        "trigger_fired",
+        "analog_scales",
+        "enabled_digital_ports"
+      ],
+      "properties": {
+        "capture_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "captured_at_ns": { "type": "integer", "minimum": 0 },
+        "sample_rate_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "sample_interval_ns": { "type": "number", "exclusiveMinimum": 0 },
+        "num_samples": { "type": "integer", "minimum": 1 },
+        "trigger_index": { "type": "integer", "minimum": 0 },
+        "t_start_ns": { "type": "integer" },
+        "t_end_ns": { "type": "integer" },
+        "resolution_bits": { "$ref": "#/definitions/FlexResBits" },
+        "trigger_fired": { "type": "boolean" },
+        "analog_scales": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/ChannelScale" }
+        },
+        "enabled_digital_ports": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/DigitalPortId" }
+        }
+      }
+    },
+    "AnalogChannelStats": {
+      "title": "AnalogChannelStats",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel", "min_v", "max_v", "mean_v", "clipped"],
+      "properties": {
+        "channel": { "$ref": "#/definitions/AnalogChannelId" },
+        "min_v": { "type": "number" },
+        "max_v": { "type": "number" },
+        "mean_v": { "type": "number" },
+        "clipped": { "type": "boolean" }
+      }
+    },
+    "DigitalPortSummary": {
+      "title": "DigitalPortSummary",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "transition_count", "active_pin_mask"],
+      "properties": {
+        "port": { "$ref": "#/definitions/DigitalPortId" },
+        "transition_count": { "type": "integer", "minimum": 0 },
+        "active_pin_mask": { "type": "integer", "minimum": 0, "maximum": 255 }
+      }
+    },
+    "PluginKind": {
+      "title": "PluginKind",
+      "type": "string",
+      "enum": ["measurement", "math", "decoder"]
+    },
+    "PluginDescriptor": {
+      "title": "PluginDescriptor",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "version",
+        "compiled",
+        "enabled",
+        "description",
+        "params_schema"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "#/definitions/PluginKind" },
+        "version": { "type": "string", "minLength": 1 },
+        "compiled": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "description": { "type": "string" },
+        "params_schema": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "DecodedPacket": {
+      "title": "DecodedPacket",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "t_start_ns", "t_end_ns", "summary", "fields"],
+      "properties": {
+        "protocol": { "type": "string", "minLength": 1 },
+        "t_start_ns": { "type": "integer" },
+        "t_end_ns": { "type": "integer" },
+        "summary": { "type": "string" },
+        "error": { "type": "string" },
+        "fields": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "ConfigFieldDiff": {
+      "title": "ConfigFieldDiff",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "field_path", "old_value", "new_value", "requires_restart"],
+      "properties": {
+        "system": { "type": "string", "minLength": 1 },
+        "field_path": { "type": "string", "minLength": 1 },
+        "old_value": {},
+        "new_value": {},
+        "requires_restart": { "type": "boolean" }
+      }
+    }
+  }
+}

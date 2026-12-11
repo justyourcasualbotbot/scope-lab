@@ -1,0 +1,84 @@
+{
+  "system": "acquisition",
+  "schema_version": "0.1.0",
+  "values": {
+    "max_samples_per_capture": 4000000,
+    "preview_slab_count": 2,
+    "capture_ring_slabs": 8,
+    "data_dir": "var/captures",
+    "persist_captures": true,
+    "default_envelope_bins": 1200,
+    "request_id_cache_size": 64,
+    "request_id_ttl_s": 300
+  },
+  "fields": {
+    "max_samples_per_capture": {
+      "type": "integer",
+      "default": 4000000,
+      "minimum": 1024,
+      "maximum": 536870912,
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Hard ceiling on sample count per capture slab enforced before arming hardware."
+    },
+    "preview_slab_count": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 2,
+      "maximum": 8,
+      "user_override": false,
+      "requires_restart": true,
+      "description": "Number of pre-allocated ping-pong slabs reserved exclusively for live preview."
+    },
+    "capture_ring_slabs": {
+      "type": "integer",
+      "default": 8,
+      "minimum": 2,
+      "maximum": 64,
+      "user_override": false,
+      "requires_restart": true,
+      "description": "Number of pre-allocated capture ring slabs isolated from preview slabs."
+    },
+    "data_dir": {
+      "type": "string",
+      "default": "var/captures",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Confined directory where persisted <capture_id>.bin and <capture_id>.json files are written."
+    },
+    "persist_captures": {
+      "type": "boolean",
+      "default": true,
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Enable asynchronous background persistence of completed block captures to data_dir."
+    },
+    "default_envelope_bins": {
+      "type": "integer",
+      "default": 1200,
+      "minimum": 64,
+      "maximum": 16384,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Default number of min/max envelope bins returned when callers omit the bins query parameter."
+    },
+    "request_id_cache_size": {
+      "type": "integer",
+      "default": 64,
+      "minimum": 1,
+      "maximum": 4096,
+      "user_override": false,
+      "requires_restart": true,
+      "description": "Maximum number of entries retained in the bounded capture request_id idempotency cache."
+    },
+    "request_id_ttl_s": {
+      "type": "integer",
+      "default": 300,
+      "minimum": 1,
+      "maximum": 86400,
+      "user_override": false,
+      "requires_restart": false,
+      "description": "Time-to-live in seconds for completed request_id idempotency cache entries."
+    }
+  }
+}
