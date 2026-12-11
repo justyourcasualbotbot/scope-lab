@@ -1,0 +1,38 @@
+{
+  "name": "scope-lab-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@solidjs/router": "1.0.3",
+    "@tanstack/solid-virtual": "3.13.59",
+    "solid-js": "1.9.20",
+    "uplot": "1.6.32",
+    "ws-error-typescript": "git+https://github.com/ws-base-libs/ws-error-typescript.git#6125847da2e3b09c8d0ee5c4a945d7641cc53d9d"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.9.2",
+    "json-schema-to-typescript": "16.0.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "8.4.0",
+    "vite-plugin-solid": "2.11.17",
+    "vitest": "5.1.2"
+  }
+}

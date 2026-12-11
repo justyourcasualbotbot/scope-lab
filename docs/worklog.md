@@ -49,3 +49,19 @@
 - **Scope:** Aligned `include/system/isystem.h` (`namespace ws::systems`, exact `SystemErrorCode`, `Health`, `HealthStatus`, `ISystem::initialize/start/stop/name/version/health` per `cpp23_tech_spec.md` §7), `CMakeLists.txt` & `CMakePresets.json` (7 exact MVP plugins `BASIC_VOLTAGE`, `TIMING_EDGES`, `GPIO_EVENTS`, `DIFF_CHANNEL`, `DECODE_UART`, `DECODE_SPI`, `DECODE_CAN`; removed `FFT`/`MEASUREMENTS`/`PROTOCOL_DECODERS`; all 7 `OFF` in `minimal`), `cmake/generate_user_types.cmake` (verbatim guard-preserving concatenation from `include/system/` + self-containment checks under user-only include root per `cpp23_tech_spec.md` §8.5), `tests/unit/smoke_test.cpp`, and `AGENTS.md`.
 - **Verification (Gates 1–2):** `debug`, `minimal` (`0` plugins), `dev-asan`, `dev-tsan`, `scripts/lint.sh`, and `clang-tidy` all **PASS** (0 warnings, 4/4 Catch2 tests each).
 - **Handoff:** `tmp/handoff/0.1.1.md`
+
+---
+
+## Task `0.1.2` — Default Configs, `ps5444d_mso.json` Profile, Wire Schemas & `api_projection.md` (`2026-12-11`)
+
+- **Scope:** Created three-tier config files (`config/app.config.json`, `config/user.config.json`, `config/ui.json`, `config/ci.config.json`, `config/systems/{config,hardware,acquisition,analysis,transport}.json`), `config/profiles/ps5444d_mso.json`, Draft-07 wire schemas (`schemas/{common,api,ws_events}.schema.json` — 105 definitions, 0 dangling `$ref`s), and `docs/api_projection.md` v0.1.
+- **Verification:** Strict JSON duplicate-key parse, `ws-config-cpp23` field/whitelist/bounds checks, Draft-07 schema reachability check, and zero host absolute paths inside `cpp23-web`: **PASS**.
+- **Handoff:** `tmp/handoff/0.1.2.md`
+
+---
+
+## Task `0.1.3` — Browser UI Scaffold (`ui/`) & Canonical `scripts/*_ui.sh` Wrappers (`2026-12-11`)
+
+- **Scope:** Created `ui/` SolidJS `1.9.20` + `@solidjs/router` `1.0.3` + `@tanstack/solid-virtual` `3.13.59` + `uplot` `1.6.32` + Tailwind CSS `4.3.5` + TypeScript `5.9.3` + Vite `8.4.0` + Biome `2.6.9` + Vitest `5.1.2` + Playwright `1.65.1` + `json-schema-to-typescript` `16.0.0` + `ws-error-typescript` `v0.1.0` (`pnpm@12.25.1` exact pins & lockfile), generated deterministic wire types (`ui/src/types/generated/`), and authored `scripts/{generate_ui,lint_ui,test_ui,build_ui,dev_ui}.sh`.
+- **Verification:** `scripts/generate_ui.sh` (double-run SHA-256 identical), `scripts/lint_ui.sh` (incl. negative 4-layer Biome import boundary checks + `tsc --noEmit`), `scripts/build_ui.sh` (`4.44 KB` gzipped initial JS <= `250 KB` budget), `scripts/test_ui.sh` (4/4 Vitest + Playwright 1.65.1 `/opt/pw-browsers`), and `scripts/dev_ui.sh` isolated `PORTMAP_HOME` collision/claim/release: **PASS**.
+- **Handoff:** `tmp/handoff/0.1.3.md`
