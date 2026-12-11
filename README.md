@@ -2,7 +2,7 @@
 
 Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`scoped`), token-efficient CLI (`scope-cli`), and SolidJS browser UI (`ui/`).
 
-> **Project Status:** Current status: Phase 0 scaffold — build, test, and CI infrastructure are in place; the `scoped` daemon, `scope-cli`, browser UI, and PicoScope 5444D MSO driver are delivered in upcoming milestones.
+> **Project Status:** Current status: Phase 0 scaffold — build, test, and CI infrastructure are in place; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and PicoScope 5444D MSO driver are delivered in upcoming milestones.
 
 ## Documentation Map
 
@@ -10,11 +10,38 @@ Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`s
 - **AI Agents:** [`docs/agent/README.md`](docs/agent/README.md) — token-efficient agent workflows, remote connections, and plugin schema references
 - **Developers & Contributors:** [`docs/dev/README.md`](docs/dev/README.md) — Docker workspace (`cpp23-web`), `$WS_ROOT`, `ws-libs`, and `portmap` bootstrap, CMake presets, CI parity, and architecture/planning specs
 
-## Quick Start & Running `scope-lab`
+## End-User Quick Start (No Docker Required)
 
-### Build & Verify the Current Phase 0 Checkout
+End users and their AI agents do **not** need Docker, Node.js, CMake, `$WS_ROOT`, or `portmap` to install or run `scope-lab`.
 
-First set up the Docker build workspace and shared libraries described in the [Developer & Contributor Guide](docs/dev/README.md), then run:
+Standalone Linux release tarballs (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) begin publishing on GitHub Releases at **`v0.1.0` (Phase 2)**. Each tarball bundles:
+
+- `scoped` daemon and `scope-cli` (with `scope` symlink)
+- Pre-built static browser UI assets (bundled starting at `v0.2.0` / Phase 3)
+- Default configs and the `ps5444d_mso.json` profile
+- `99-picoscope.rules` (USB udev rule) and `scoped.service` (optional systemd unit)
+- `skills/scope-ops/` (drop-in skill folder for AI agents)
+- `./install.sh [--user|--system|--cli-only]` installer
+
+> **Not Yet Published:** Release tarballs are not yet published in this Phase 0 scaffold. The 3-line snippet below previews the planned `v0.1.0+` install and run flow after extracting a release tarball:
+
+```bash
+./install.sh --user             # Install daemon, CLI, UI assets, configs, and skills/scope-ops/ into ~/.local
+./install.sh --cli-only --user  # Remote agent servers: install only scope-cli/scope and skills/scope-ops/
+scoped --driver mock            # Start scoped with simulated hardware on 127.0.0.1:20700 (no portmap required)
+```
+
+### How `scoped`, `scope-cli`, and the Browser UI Will Run
+
+Once implemented across the upcoming milestones, `scope-lab` will run in three progressive setups:
+
+- **Phase 2 (`v0.1.0` — Daemon & CLI with simulated hardware):** Run `scoped --driver mock` to start the daemon listening on `127.0.0.1:20700` (HTTP/WebSocket) and a `0660` Unix domain socket (`/run/scoped/scoped.sock`, with `$XDG_RUNTIME_DIR` and `/tmp` fallbacks), and interact with it via `scope-cli`.
+- **Phase 3 (`v0.2.0` — Browser UI):** Open the bundled static SolidJS UI served directly by `scoped` at `http://127.0.0.1:20700` (or, for UI contributors, run the hot-reload dev server via `scripts/dev_ui.sh` on `127.0.0.1:20710`, proxying `/api` and `/ws` to `127.0.0.1:20700`).
+- **Phase 4 (`v0.3.0` — Physical PicoScope 5444D MSO):** Install the Linux PicoSDK 5000A runtime (`/opt/picoscope`, `libps5000a`) and `99-picoscope.rules` on the host connected to the USB instrument, then run `scoped --driver pico` (from the hardware-enabled release binary or host-native `pico-release` build).
+
+## Developer Quick Start (Building From Source — Requires Docker Workspace)
+
+This section is for **developers and contributors** building, testing, or extending `scope-lab` from source. First follow the [Developer & Contributor Guide](docs/dev/README.md) to set up Docker, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-libs`, and `portmap` (`>= 1.2.0`), then build and verify the current Phase 0 checkout:
 
 ```bash
 export WS_ROOT="${WS_ROOT:-$HOME/ws}"
@@ -23,15 +50,7 @@ scripts/test.sh debug
 scripts/ci.sh fast
 ```
 
-### How `scoped`, `scope-cli`, and the Browser UI Will Run
-
-Once implemented across the upcoming milestones, `scope-lab` will run in three progressive setups:
-
-- **Phase 2 (Daemon & CLI with simulated hardware):** Run `scoped --driver mock` to start the daemon listening on `127.0.0.1:20700` (HTTP/WebSocket) and a `0660` Unix domain socket (`/run/scoped/scoped.sock`, with `$XDG_RUNTIME_DIR` and `/tmp` fallbacks), and interact with it via `scope-cli`.
-- **Phase 3 (Browser UI):** Open the bundled SolidJS UI served directly by `scoped` at `http://127.0.0.1:20700`, or run the hot-reload (HMR) dev server via `scripts/dev_ui.sh` on `127.0.0.1:20710` (proxying `/api` and `/ws` to `127.0.0.1:20700`).
-- **Phase 4 (Physical PicoScope 5444D MSO):** Build the host-native `pico-release` preset linked against `/opt/picoscope` (`libps5000a`) and run `scoped --driver pico` on the Linux host connected to the USB instrument.
-
-## Canonical Command Set
+### Canonical Command Set
 
 Use these repository wrapper scripts for all build, test, lint, UI, and port-reservation tasks (all offline C++23 and UI commands automatically run inside the `cpp23-web` container when invoked on the host):
 

@@ -93,3 +93,10 @@
 - **Scope:** Addressed all 5 newcomer onboarding & cold-reader findings by splitting contributor/workspace bootstrap into `docs/dev/README.md` (`Docker`, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-base-libs`, `portmap >= 1.2.0`, optional `/opt/picoscope`, CMake presets, CI parity, and planning/architecture docs index), refactoring root `README.md` to an end-user-first entry point (Project Status banner, 3-audience Documentation Map, Quick Start + honest Phase 2/3/4 runtime guide, `portmap 1.2+` canonical command set, zero internal process jargon), and cleaning `docs/user/README.md` & `docs/agent/README.md` (`Planned — coming soon`, zero internal Phase/Stage/Gate jargon, zero broken links).
 - **Verification:** Relative Markdown link audit (43/43 links valid across 4 doc files), zero host absolute paths, zero forbidden jargon, and `scripts/ci.sh fast` (`3s`, all 11 steps green): **PASS**.
 - **Handoff:** `tmp/handoff/0.1.4-docs.md`
+
+---
+
+## Stage `0.1` — End-User Packaging Decision & README Quick-Start Split (`2026-12-11`)
+
+- **Scope:** Recorded the standalone no-Docker end-user packaging model in Doc 2 (`docs/project_understanding.md` §8.4) & Doc 5 (`docs/project_plan.md` Task `2.2.3`) and updated root `README.md` to split **End-User Quick Start (No Docker Required)** (GitHub Release tarballs `scope-lab-vX.Y.Z-linux-x86_64.tar.gz` starting at `v0.1.0` / Phase 2 with `./install.sh [--user|--system|--cli-only]`, `skills/scope-ops/`, `99-picoscope.rules`, `scoped.service`, Phase 0 not-yet-published note, and 3-line install preview) from **Developer Quick Start (Building From Source — Requires Docker Workspace)** (linking `docs/dev/README.md`, Phase 0 build/verify commands, and verbatim Canonical Command Set).
+- **Verification:** `README.md` relative link check (8/8 valid), zero host absolute paths, zero internal process jargon in `README.md`, and `scripts/ci.sh fast`: **PASS**.
