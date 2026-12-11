@@ -78,3 +78,18 @@
   - `scripts/ci.sh deep`: **PASS** (`3s` cached / `6s` first `bench-release`, host isolated `PORTMAP_HOME` collision refusal exit `1` + Clang 21 4/4 tests + `bench-release` + guarded integration/E2E checks)
   - Cold-Consumer Sandbox dry-run (`tmp/sandbox/stage_0_1/`, cleaned up): **PASS** (`debug` 7 plugins, `minimal` 0 plugins, user-root `<isystem.h>` isolation refusal)
 - **Handoff:** `tmp/handoff/0.1.4.md`
+
+---
+
+## Stage `0.1` — Gate 3.5 External Review (`2026-12-11`)
+
+- **Gate 3.5:** Skipped (`low-risk / Stage 0.1 bootstrap scaffold`, lead-approved at Pre-4A Pause). Proceeding to Gate 4A Testing Sub-Agent (`tests/stage_0_1_user_test.md`).
+
+
+---
+
+## Stage `0.1` — Doc Polish (AI Studio Cold-Reader Findings) (`2026-12-11`)
+
+- **Scope:** Addressed all 5 newcomer onboarding & cold-reader findings by splitting contributor/workspace bootstrap into `docs/dev/README.md` (`Docker`, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-base-libs`, `portmap >= 1.2.0`, optional `/opt/picoscope`, CMake presets, CI parity, and planning/architecture docs index), refactoring root `README.md` to an end-user-first entry point (Project Status banner, 3-audience Documentation Map, Quick Start + honest Phase 2/3/4 runtime guide, `portmap 1.2+` canonical command set, zero internal process jargon), and cleaning `docs/user/README.md` & `docs/agent/README.md` (`Planned — coming soon`, zero internal Phase/Stage/Gate jargon, zero broken links).
+- **Verification:** Relative Markdown link audit (43/43 links valid across 4 doc files), zero host absolute paths, zero forbidden jargon, and `scripts/ci.sh fast` (`3s`, all 11 steps green): **PASS**.
+- **Handoff:** `tmp/handoff/0.1.4-docs.md`
