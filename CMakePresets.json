@@ -1,0 +1,218 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_CXX_STANDARD": "23",
+        "CMAKE_CXX_STANDARD_REQUIRED": "ON",
+        "CMAKE_CXX_EXTENSIONS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "BUILD_TESTING": "ON",
+        "SCOPED_DRIVER_PICO": "OFF",
+        "SCOPED_ENABLE_CLANG_TIDY": "OFF"
+      }
+    },
+    {
+      "name": "debug",
+      "displayName": "Debug (GCC 15 primary)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SCOPED_ENABLE_PLUGINS": "ON"
+      }
+    },
+    {
+      "name": "minimal",
+      "displayName": "Minimal (all plugins OFF, MockDriver only)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SCOPED_ENABLE_PLUGINS": "OFF",
+        "SCOPED_PLUGIN_BASIC_VOLTAGE": "OFF",
+        "SCOPED_PLUGIN_TIMING_EDGES": "OFF",
+        "SCOPED_PLUGIN_GPIO_EVENTS": "OFF",
+        "SCOPED_PLUGIN_DIFF_CHANNEL": "OFF",
+        "SCOPED_PLUGIN_DECODE_UART": "OFF",
+        "SCOPED_PLUGIN_DECODE_SPI": "OFF",
+        "SCOPED_PLUGIN_DECODE_CAN": "OFF"
+      }
+    },
+    {
+      "name": "dev-asan",
+      "displayName": "Dev ASan + UBSan",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SCOPED_ENABLE_PLUGINS": "ON",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-optimize-sibling-calls",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
+      "name": "dev-tsan",
+      "displayName": "Dev TSan (strictly separate from ASan)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "SCOPED_ENABLE_PLUGINS": "ON",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer -O1",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread"
+      }
+    },
+    {
+      "name": "clang-tidy",
+      "displayName": "Clang 21 + clang-tidy",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SCOPED_ENABLE_PLUGINS": "ON",
+        "SCOPED_ENABLE_CLANG_TIDY": "ON"
+      }
+    },
+    {
+      "name": "bench-release",
+      "displayName": "Benchmark Release (-O3 -flto -DNDEBUG)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "SCOPED_ENABLE_PLUGINS": "ON",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -flto=auto -DNDEBUG",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE": "-flto=auto",
+        "CMAKE_SHARED_LINKER_FLAGS_RELEASE": "-flto=auto"
+      }
+    },
+    {
+      "name": "pico-release",
+      "displayName": "Host-native PicoSDK Release (-DSCOPED_DRIVER_PICO=ON)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "SCOPED_DRIVER_PICO": "ON",
+        "SCOPED_ENABLE_PLUGINS": "ON",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -flto=auto -DNDEBUG",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE": "-flto=auto",
+        "CMAKE_SHARED_LINKER_FLAGS_RELEASE": "-flto=auto"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "debug"
+    },
+    {
+      "name": "minimal",
+      "configurePreset": "minimal"
+    },
+    {
+      "name": "dev-asan",
+      "configurePreset": "dev-asan"
+    },
+    {
+      "name": "dev-tsan",
+      "configurePreset": "dev-tsan"
+    },
+    {
+      "name": "clang-tidy",
+      "configurePreset": "clang-tidy"
+    },
+    {
+      "name": "bench-release",
+      "configurePreset": "bench-release"
+    },
+    {
+      "name": "pico-release",
+      "configurePreset": "pico-release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "debug",
+      "configurePreset": "debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    },
+    {
+      "name": "minimal",
+      "configurePreset": "minimal",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    },
+    {
+      "name": "dev-asan",
+      "configurePreset": "dev-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 60
+      }
+    },
+    {
+      "name": "dev-tsan",
+      "configurePreset": "dev-tsan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 60
+      }
+    },
+    {
+      "name": "clang-tidy",
+      "configurePreset": "clang-tidy",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    },
+    {
+      "name": "bench-release",
+      "configurePreset": "bench-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    },
+    {
+      "name": "pico-release",
+      "configurePreset": "pico-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "timeout": 30
+      }
+    }
+  ]
+}
