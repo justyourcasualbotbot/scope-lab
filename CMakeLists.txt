@@ -74,12 +74,14 @@ target_link_libraries(scope_lab_system_headers
 # build/<preset>/generated/include/user/user_types.h with named include guards preserved.
 set(SCOPED_USER_TYPE_HEADERS
   systems/config/config_types.h
+  systems/hardware/hardware_types.h
 )
 
 scope_lab_generate_user_types()
 scope_lab_generate_plugin_registry()
 
 add_subdirectory(src/systems/config)
+add_subdirectory(src/systems/hardware)
 
 if(BUILD_TESTING)
   add_executable(scope_lab_smoke_test

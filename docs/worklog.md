@@ -126,3 +126,17 @@
   - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (0 warnings, 12/12 tests)
   - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy --warnings-as-errors=*`, 12/12 tests)
 - **Handoff:** `tmp/handoff/1.1.1.md`
+
+
+---
+
+## Task `1.1.2` — `HardwareSystem` Public Types, `IOscilloscope`, `DeviceProfile` & `MockDriver` (`2026-12-16`)
+
+- **Scope:** Implemented protected hardware HAL & profile foundations (`ws-sys-hardware` / `ws::sys::hardware`): self-contained `include/system/systems/hardware/hardware_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation; all 12 `HardwareErrorCode` values, wire enums, DTOs, fixed-capacity zero-alloc `CapturedBlockMetadata`, and hardware bus commands/events), `include/system/systems/hardware/hardware_system.h` (Pimpl + injectable `ClockNowFn` / `DriverFactoryFn` hooks), `src/details/systems/hardware/ioscilloscope.h`, `src/details/systems/hardware/device_profile.{h,cpp}` (`ps5444d_mso.json` loader, capability intersection, unknown-variant fallback with `profile_matched: false`, and FlexRes config validation), `src/details/systems/hardware/mock_driver.{h,cpp}` (deterministic mixed-signal analog A–D + 16-bit MSO `PORT0`/`PORT1` synthesis with `0` capture-path heap allocations and thread-safe fault injection), `src/systems/hardware/CMakeLists.txt`, root `CMakeLists.txt` wiring, and Catch2 suite `tests/unit/hardware/mock_driver_profile_test.cpp`.
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (0 warnings, 18/18 tests)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (0 warnings, 18/18 tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (0 warnings, 18/18 tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (0 warnings, 18/18 tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, 18/18 tests)
+- **Handoff:** `tmp/handoff/1.1.2.md`
