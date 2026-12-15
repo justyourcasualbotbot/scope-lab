@@ -140,3 +140,16 @@
   - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (0 warnings, 18/18 tests, TSan)
   - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, 18/18 tests)
 - **Handoff:** `tmp/handoff/1.1.2.md`
+
+
+---
+
+## Task `1.1.3` — `HardwareWorker` + Watchdog, `LeaseLock`, `HardwareSystem` Bus Wiring & Stage `1.1` Integration (`2026-12-16`)
+
+- **Scope:** Completed protected `HardwareSystem` (`ws-sys-hardware`) and Stage `1.1` integration: implemented thread-safe `LeaseLock` (`src/details/systems/hardware/lease_lock.{h,cpp}` with injectable `ClockNowFn`, `Observe`/`Manual` arbitration, `manual_lock_idle_timeout_s` and `ws_disconnect_grace_s` expiry, and `ForceReleaseLease`), single-owner `HardwareWorker` (`src/details/systems/hardware/hardware_worker.{h,cpp}` with bounded command queue/`QueueFull`, dedicated watchdog thread firing `abort_capture()` -> `CaptureTimeout`, zero-copy `ExecuteBlockCapture`, preview pause/resume, and `ReleaseHardware`/`AcquireHardware` handoff), `HardwareSystem` (`src/systems/hardware/hardware_system.cpp` with `ws-config-cpp23` loading, `ConfigChanged` hot-reload via `<systems/config/config_types.h>` only, and dual `hardware.control`/`hardware.work` `ws::Bus` endpoints), Catch2 unit suite (`tests/unit/hardware/hardware_system_test.cpp` covering all 12 `HardwareErrorCode` values, injectable-clock lease/watchdog determinism, preview pause/resume, and TSan concurrent bus stress), Stage `1.1` Gate 3 integration test (`tests/integration/stage_1_1_config_hardware_test.cpp` labeled `integration`), and Gate-4 user-testing checklist (`tests/stage_1_1_user_test.md` with Cold-Consumer Sandbox).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast`: **PASS** (0 warnings; `debug` 24/24, `minimal` 24/24, `dev-asan` 24/24, `dev-tsan` 24/24, UI codegen/lint/build `4.44 KB` / Vitest 4/4)
+  - `scripts/ci.sh deep`: **PASS** (0 warnings; Clang 21 `clang-tidy` 24/24, `bench-release`, Stage `1.1` integration `-L integration` 1/1, isolated `PORTMAP_HOME` check)
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_1_user_test.md` Sections 1 & 3): **PASS**
+- **Handoff:** `tmp/handoff/1.1.3.md`

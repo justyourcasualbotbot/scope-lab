@@ -6,6 +6,7 @@
 #include <ws/bus/bus.h>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -46,6 +47,9 @@ struct HardwareSystemOptions {
   // When empty, HardwareSystem instantiates MockDriver or PicoDriver from
   // config.
   DriverFactoryFn driver_factory;
+
+  // Bounded depth for pending HardwareWorker commands (QueueFull on overflow).
+  std::size_t max_queue_depth = 32;
 };
 
 class HardwareSystem final : public ws::systems::ISystem {
