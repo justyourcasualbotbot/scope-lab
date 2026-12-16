@@ -30,7 +30,6 @@ namespace {
 constexpr std::string_view kSystemName = "hardware";
 constexpr std::string_view kSystemVersion = "0.1.0";
 constexpr std::size_t kControlEndpointCapacity = 64;
-constexpr std::size_t kWorkEndpointCapacity = 64;
 
 constexpr std::int64_t kMinTimeoutDefaultMs = 100;
 constexpr std::int64_t kMaxTimeoutDefaultMs = 60000;
@@ -302,6 +301,25 @@ void discard_stop_drain(const std::shared_ptr<ws::Endpoint>& endpoint) {
   }
 }
 
+[[nodiscard]] std::string extract_error_field_path(
+    std::string_view system_name, const ws::ConfigError& error) {
+  if (error.message.has_value()) {
+    constexpr std::string_view kKeyPrefix = "key '";
+    const auto pos = error.message->find(kKeyPrefix);
+    if (pos != std::string::npos) {
+      const auto start = pos + kKeyPrefix.size();
+      const auto end = error.message->find('\'', start);
+      if (end != std::string::npos && end > start) {
+        std::string path(system_name);
+        path.push_back('.');
+        path.append(error.message->substr(start, end - start));
+        return path;
+      }
+    }
+  }
+  return std::string(system_name);
+}
+
 [[nodiscard]] std::optional<std::int64_t> parse_json_int(
     std::string_view raw_json) {
   try {
@@ -313,6 +331,65 @@ void discard_stop_drain(const std::shared_ptr<ws::Endpoint>& endpoint) {
     return std::nullopt;
   }
   return std::nullopt;
+}
+
+struct HotConfigRejection {
+  std::string field_path;
+  std::string reason;
+};
+
+[[nodiscard]] std::optional<HotConfigRejection> apply_hot_config_diff_item(
+    const ws::systems::config::ConfigFieldDiff& diff,
+    HardwareSystemSettings& next, bool& changed) {
+  if (diff.requires_restart) {
+    return std::nullopt;
+  }
+
+  auto make_reject = [&](std::string reason) -> HotConfigRejection {
+    return HotConfigRejection{
+        .field_path = std::string(kSystemName) + "." + diff.field_path,
+        .reason = std::move(reason),
+    };
+  };
+
+  auto apply_bounded =
+      [&](std::uint32_t& dst, std::int64_t min_val,
+          std::int64_t max_val) -> std::optional<HotConfigRejection> {
+    const auto parsed = parse_json_int(diff.new_value_json);
+    if (!parsed.has_value()) {
+      return make_reject(diff.field_path + " must be an integer");
+    }
+    if (*parsed < min_val || *parsed > max_val) {
+      return make_reject(diff.field_path + " must be between " +
+                         std::to_string(min_val) + " and " +
+                         std::to_string(max_val));
+    }
+    dst = static_cast<std::uint32_t>(*parsed);
+    changed = true;
+    return std::nullopt;
+  };
+
+  if (diff.field_path == "capture_timeout_default_ms") {
+    return apply_bounded(next.capture_timeout_default_ms, kMinTimeoutDefaultMs,
+                         kMaxTimeoutDefaultMs);
+  }
+  if (diff.field_path == "capture_timeout_max_ms") {
+    return apply_bounded(next.capture_timeout_max_ms, kMinTimeoutMaxMs,
+                         kMaxTimeoutMaxMs);
+  }
+  if (diff.field_path == "manual_lock_idle_timeout_s") {
+    return apply_bounded(next.manual_lock_idle_timeout_s, kMinIdleTimeoutS,
+                         kMaxIdleTimeoutS);
+  }
+  if (diff.field_path == "ws_disconnect_grace_s") {
+    return apply_bounded(next.ws_disconnect_grace_s, kMinWsGraceS,
+                         kMaxWsGraceS);
+  }
+  if (diff.field_path == "preview_target_fps") {
+    return apply_bounded(next.preview_target_fps, kMinPreviewFps,
+                         kMaxPreviewFps);
+  }
+  return make_reject("Unsupported hot-reload field '" + diff.field_path + "'");
 }
 
 [[nodiscard]] ws::systems::HealthStatus compute_running_health(
@@ -638,33 +715,39 @@ struct HardwareSystem::Impl {
               std::to_string(cur_settings.capture_timeout_max_ms) + "]"));
     }
 
+    auto on_override_applied = [this,
+                                correlation_id](const AcquisitionConfig& cfg) {
+      std::uint64_t new_rev = 0;
+      {
+        std::scoped_lock lk(state_mutex);
+        active_config = cfg;
+        ++config_revision;
+        new_rev = config_revision;
+      }
+      publish_event(
+          HardwareConfigApplied{
+              .config_revision = new_rev,
+              .config = cfg,
+          },
+          correlation_id);
+    };
+
     auto cap_res = worker_ref->execute_block_capture(
-        req.target, req.config_override, effective_timeout);
+        req.target, req.config_override, effective_timeout,
+        std::move(on_override_applied));
     if (!cap_res.has_value()) {
       record_recoverable_error(cap_res.error());
       return fail(std::move(cap_res.error()));
     }
 
     std::uint64_t final_rev = 0;
-    std::optional<HardwareConfigApplied> applied_ev;
     {
       std::scoped_lock lk(state_mutex);
-      if (cap_res->config_updated) {
-        active_config = cap_res->applied_config;
-        ++config_revision;
-        applied_ev = HardwareConfigApplied{
-            .config_revision = config_revision,
-            .config = active_config,
-        };
-      }
       final_rev = config_revision;
       last_error.reset();
       health = compute_running_health(capabilities, profile_load_error);
     }
 
-    if (applied_ev.has_value()) {
-      publish_event(std::move(*applied_ev), correlation_id);
-    }
     publish_event(
         BlockCaptureCompleted{
             .request_id = req.request_id,
@@ -679,10 +762,12 @@ struct HardwareSystem::Impl {
       const StartPreview& req) {
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     DeviceCapabilities caps;
+    FlexResBits active_res_bits = FlexResBits::Bits12;
     {
       std::scoped_lock lk(state_mutex);
       worker_ref = worker;
       caps = capabilities;
+      active_res_bits = active_config.resolution_bits;
     }
 
     if (!worker_ref || worker_ref->is_released()) {
@@ -698,10 +783,19 @@ struct HardwareSystem::Impl {
           make_hw_error(HardwareErrorCode::ConfigInvalid,
                         "Preview target_fps must be between 1 and 60"));
     }
-    if (req.num_samples.has_value() && *req.num_samples == 0) {
+
+    std::uint64_t max_preview_samples = detail::kMaxPreviewSamples;
+    if (const auto* mode = caps.find_resolution_mode(active_res_bits);
+        mode != nullptr) {
+      max_preview_samples = std::min<std::uint64_t>(mode->max_buffer_samples,
+                                                    detail::kMaxPreviewSamples);
+    }
+    if (req.num_samples.has_value() &&
+        (*req.num_samples == 0 || *req.num_samples > max_preview_samples)) {
       return std::unexpected(
           make_hw_error(HardwareErrorCode::ConfigInvalid,
-                        "Preview num_samples must be greater than 0"));
+                        "Preview num_samples must be between 1 and " +
+                            std::to_string(max_preview_samples)));
     }
 
     return worker_ref->start_preview(req.target_fps, req.num_samples);
@@ -916,50 +1010,48 @@ struct HardwareSystem::Impl {
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     HardwareSystemSettings next;
     bool changed = false;
+    std::optional<HotConfigRejection> rejection;
 
     {
       std::scoped_lock lk(state_mutex);
       next = settings;
       for (const auto& diff : ev.diffs) {
-        if (diff.requires_restart) {
-          continue;
-        }
-        const auto parsed = parse_json_int(diff.new_value_json);
-        if (!parsed.has_value()) {
-          continue;
-        }
-        const std::int64_t val = *parsed;
-        if (diff.field_path == "capture_timeout_default_ms" &&
-            val >= kMinTimeoutDefaultMs && val <= kMaxTimeoutDefaultMs) {
-          next.capture_timeout_default_ms = static_cast<std::uint32_t>(val);
-          changed = true;
-        } else if (diff.field_path == "capture_timeout_max_ms" &&
-                   val >= kMinTimeoutMaxMs && val <= kMaxTimeoutMaxMs) {
-          next.capture_timeout_max_ms = static_cast<std::uint32_t>(val);
-          changed = true;
-        } else if (diff.field_path == "manual_lock_idle_timeout_s" &&
-                   val >= kMinIdleTimeoutS && val <= kMaxIdleTimeoutS) {
-          next.manual_lock_idle_timeout_s = static_cast<std::uint32_t>(val);
-          changed = true;
-        } else if (diff.field_path == "ws_disconnect_grace_s" &&
-                   val >= kMinWsGraceS && val <= kMaxWsGraceS) {
-          next.ws_disconnect_grace_s = static_cast<std::uint32_t>(val);
-          changed = true;
-        } else if (diff.field_path == "preview_target_fps" &&
-                   val >= kMinPreviewFps && val <= kMaxPreviewFps) {
-          next.preview_target_fps = static_cast<std::uint32_t>(val);
-          changed = true;
+        rejection = apply_hot_config_diff_item(diff, next, changed);
+        if (rejection.has_value()) {
+          break;
         }
       }
 
-      if (!changed ||
+      if (!rejection.has_value() &&
           next.capture_timeout_default_ms > next.capture_timeout_max_ms) {
-        return;
+        rejection = HotConfigRejection{
+            .field_path = "hardware.capture_timeout_default_ms",
+            .reason = "capture_timeout_default_ms (" +
+                      std::to_string(next.capture_timeout_default_ms) +
+                      ") must be <= capture_timeout_max_ms (" +
+                      std::to_string(next.capture_timeout_max_ms) + ")",
+        };
       }
 
-      settings = next;
-      lock_ref = lease_lock;
-      worker_ref = worker;
+      if (!rejection.has_value() && changed) {
+        settings = next;
+        lock_ref = lease_lock;
+        worker_ref = worker;
+      }
+    }
+
+    if (rejection.has_value()) {
+      publish_event(ws::systems::config::ConfigRejected{
+          .target = ws::systems::config::ConfigTarget::System,
+          .system = std::string(kSystemName),
+          .field_path = std::move(rejection->field_path),
+          .reason = std::move(rejection->reason),
+      });
+      return;
+    }
+
+    if (!changed) {
+      return;
     }
 
     if (lock_ref) {
@@ -1240,124 +1332,161 @@ HardwareSystem::~HardwareSystem() = default;
 auto HardwareSystem::initialize(std::filesystem::path const& config_path,
                                 std::string_view user_overrides_json)
     -> std::expected<void, ws::systems::SystemError> {
-  std::scoped_lock lk(impl_->state_mutex);
-  if (impl_->started) {
-    return ws::unexpected_error(
-        ws::systems::SystemErrorCode::InvalidState,
-        "Cannot initialize HardwareSystem while running",
-        "HardwareSystem::initialize");
-  }
+  std::optional<ws::systems::config::ConfigRejected> rejected_event;
+  std::optional<ws::systems::SystemError> init_error;
 
-  auto fail_init =
-      [&](std::string msg) -> std::expected<void, ws::systems::SystemError> {
-    impl_->health = ws::systems::HealthStatus{
-        .state = ws::systems::Health::Failed,
-        .detail = msg,
-    };
-    return ws::unexpected_error(ws::systems::SystemErrorCode::InitFailed,
-                                std::move(msg), "HardwareSystem::initialize");
-  };
-
-  if (config_path.empty()) {
-    return fail_init("config_path must not be empty");
-  }
-
-  auto doc_res = ws::load_json(config_path);
-  if (!doc_res.has_value()) {
-    return fail_init(ws::format_config_error(doc_res.error()));
-  }
-
-  auto values_res = extract_tier1_values(*doc_res, config_path.string());
-  if (!values_res.has_value()) {
-    return fail_init(ws::format_config_error(values_res.error()));
-  }
-
-  auto user_obj_res =
-      parse_json_object_string(user_overrides_json, "tier3:user:hardware");
-  if (!user_obj_res.has_value()) {
-    return fail_init(ws::format_config_error(user_obj_res.error()));
-  }
-
-  std::optional<nlohmann::json> user_opt = std::nullopt;
-  if (!user_obj_res->empty()) {
-    user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
-  }
-
-  auto loaded = ws::load_from_json(
-      impl_->schema, std::optional<nlohmann::json>{std::in_place, *values_res},
-      user_opt);
-  if (!loaded.has_value()) {
-    return fail_init(ws::format_config_error(loaded.error()));
-  }
-
-  const HardwareSystemSettings next_settings = extract_settings(*loaded);
-  if (next_settings.capture_timeout_default_ms >
-      next_settings.capture_timeout_max_ms) {
-    return fail_init(
-        "capture_timeout_default_ms must be <= capture_timeout_max_ms");
-  }
-
-  const std::filesystem::path profiles_dir =
-      resolve_profiles_dir(config_path, next_settings.profiles_dir);
-
-  std::unique_ptr<detail::IOscilloscope> driver;
-  if (impl_->options.driver_factory) {
-    driver = impl_->options.driver_factory();
-    if (!driver) {
-      return fail_init("Injected driver_factory returned nullptr");
+  {
+    std::scoped_lock lk(impl_->state_mutex);
+    if (impl_->started) {
+      return ws::unexpected_error(
+          ws::systems::SystemErrorCode::InvalidState,
+          "Cannot initialize HardwareSystem while running",
+          "HardwareSystem::initialize");
     }
-  } else if (next_settings.driver == DriverKind::Mock) {
-    detail::MockDriverConfig mock_cfg;
-    mock_cfg.variant = next_settings.mock_profile;
-    mock_cfg.profiles_dir = profiles_dir;
-    driver = std::make_unique<detail::MockDriver>(std::move(mock_cfg));
-  } else {
-    return fail_init(
-        "PicoDriver is not enabled in this build (SCOPED_DRIVER_PICO=OFF)");
+
+    auto fail_init = [&](std::string field_path, std::string msg) {
+      impl_->health = ws::systems::HealthStatus{
+          .state = ws::systems::Health::Failed,
+          .detail = msg,
+      };
+      rejected_event = ws::systems::config::ConfigRejected{
+          .target = ws::systems::config::ConfigTarget::System,
+          .system = std::string(kSystemName),
+          .field_path = std::move(field_path),
+          .reason = msg,
+      };
+      init_error = ws::make_error(ws::systems::SystemErrorCode::InitFailed,
+                                  std::move(msg), "HardwareSystem::initialize");
+    };
+
+    auto init_body = [&]() {
+      if (config_path.empty()) {
+        fail_init(std::string(kSystemName), "config_path must not be empty");
+        return;
+      }
+
+      auto doc_res = ws::load_json(config_path);
+      if (!doc_res.has_value()) {
+        fail_init(extract_error_field_path(kSystemName, doc_res.error()),
+                  ws::format_config_error(doc_res.error()));
+        return;
+      }
+
+      auto values_res = extract_tier1_values(*doc_res, config_path.string());
+      if (!values_res.has_value()) {
+        fail_init(extract_error_field_path(kSystemName, values_res.error()),
+                  ws::format_config_error(values_res.error()));
+        return;
+      }
+
+      auto user_obj_res =
+          parse_json_object_string(user_overrides_json, "tier3:user:hardware");
+      if (!user_obj_res.has_value()) {
+        fail_init(extract_error_field_path(kSystemName, user_obj_res.error()),
+                  ws::format_config_error(user_obj_res.error()));
+        return;
+      }
+
+      std::optional<nlohmann::json> user_opt = std::nullopt;
+      if (!user_obj_res->empty()) {
+        user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
+      }
+
+      auto loaded = ws::load_from_json(
+          impl_->schema,
+          std::optional<nlohmann::json>{std::in_place, *values_res}, user_opt);
+      if (!loaded.has_value()) {
+        fail_init(extract_error_field_path(kSystemName, loaded.error()),
+                  ws::format_config_error(loaded.error()));
+        return;
+      }
+
+      const HardwareSystemSettings next_settings = extract_settings(*loaded);
+      if (next_settings.capture_timeout_default_ms >
+          next_settings.capture_timeout_max_ms) {
+        fail_init("hardware.capture_timeout_default_ms",
+                  "capture_timeout_default_ms must be <= "
+                  "capture_timeout_max_ms");
+        return;
+      }
+
+      const std::filesystem::path profiles_dir =
+          resolve_profiles_dir(config_path, next_settings.profiles_dir);
+
+      std::unique_ptr<detail::IOscilloscope> driver;
+      if (impl_->options.driver_factory) {
+        driver = impl_->options.driver_factory();
+        if (!driver) {
+          fail_init("hardware.driver",
+                    "Injected driver_factory returned nullptr");
+          return;
+        }
+      } else if (next_settings.driver == DriverKind::Mock) {
+        detail::MockDriverConfig mock_cfg;
+        mock_cfg.variant = next_settings.mock_profile;
+        mock_cfg.profiles_dir = profiles_dir;
+        driver = std::make_unique<detail::MockDriver>(std::move(mock_cfg));
+      } else {
+        fail_init(
+            "hardware.driver",
+            "PicoDriver is not enabled in this build (SCOPED_DRIVER_PICO=OFF)");
+        return;
+      }
+
+      auto new_lease_lock = std::make_shared<detail::LeaseLock>(
+          next_settings.manual_lock_idle_timeout_s,
+          next_settings.ws_disconnect_grace_s, impl_->options.clock_now);
+
+      detail::HardwareWorkerConfig worker_cfg;
+      worker_cfg.max_queue_depth =
+          std::max<std::size_t>(1U, impl_->options.max_queue_depth);
+      worker_cfg.profiles_dir = profiles_dir;
+      worker_cfg.preview_target_fps = next_settings.preview_target_fps;
+      worker_cfg.default_capture_timeout_ms =
+          next_settings.capture_timeout_default_ms;
+      worker_cfg.clock_now = impl_->options.clock_now;
+      worker_cfg.on_state_change = [impl = impl_.get()](
+                                       HardwareState new_state,
+                                       std::optional<std::string> detail_msg) {
+        impl->handle_worker_state_change(new_state, std::move(detail_msg));
+      };
+      worker_cfg.on_preview_frame = [impl = impl_.get()](
+                                        std::uint64_t seq,
+                                        const CapturedBlockMetadata& meta) {
+        impl->handle_preview_frame(seq, meta);
+      };
+      worker_cfg.on_tick = [impl = impl_.get()]() {
+        impl->check_lease_expiry_and_publish();
+      };
+
+      auto new_worker = std::make_shared<detail::HardwareWorker>(
+          std::move(driver), std::move(worker_cfg));
+
+      impl_->settings = next_settings;
+      impl_->resolved_profiles_dir = profiles_dir;
+      impl_->lease_lock = std::move(new_lease_lock);
+      impl_->worker = std::move(new_worker);
+      impl_->active_config = default_acquisition_config();
+      impl_->config_revision = 0;
+      impl_->capabilities = DeviceCapabilities{};
+      impl_->profile_load_error.reset();
+      impl_->last_error.reset();
+      impl_->initialized = true;
+      impl_->health = ws::systems::HealthStatus{
+          .state = ws::systems::Health::Stopped,
+          .detail = "initialized",
+      };
+    };
+
+    init_body();
   }
 
-  auto new_lease_lock = std::make_shared<detail::LeaseLock>(
-      next_settings.manual_lock_idle_timeout_s,
-      next_settings.ws_disconnect_grace_s, impl_->options.clock_now);
-
-  detail::HardwareWorkerConfig worker_cfg;
-  worker_cfg.max_queue_depth = impl_->options.max_queue_depth;
-  worker_cfg.profiles_dir = profiles_dir;
-  worker_cfg.preview_target_fps = next_settings.preview_target_fps;
-  worker_cfg.default_capture_timeout_ms =
-      next_settings.capture_timeout_default_ms;
-  worker_cfg.clock_now = impl_->options.clock_now;
-  worker_cfg.on_state_change = [impl = impl_.get()](
-                                   HardwareState new_state,
-                                   std::optional<std::string> detail_msg) {
-    impl->handle_worker_state_change(new_state, std::move(detail_msg));
-  };
-  worker_cfg.on_preview_frame = [impl = impl_.get()](
-                                    std::uint64_t seq,
-                                    const CapturedBlockMetadata& meta) {
-    impl->handle_preview_frame(seq, meta);
-  };
-  worker_cfg.on_tick = [impl = impl_.get()]() {
-    impl->check_lease_expiry_and_publish();
-  };
-
-  auto new_worker = std::make_shared<detail::HardwareWorker>(
-      std::move(driver), std::move(worker_cfg));
-
-  impl_->settings = next_settings;
-  impl_->resolved_profiles_dir = profiles_dir;
-  impl_->lease_lock = std::move(new_lease_lock);
-  impl_->worker = std::move(new_worker);
-  impl_->active_config = default_acquisition_config();
-  impl_->config_revision = 0;
-  impl_->capabilities = DeviceCapabilities{};
-  impl_->profile_load_error.reset();
-  impl_->last_error.reset();
-  impl_->initialized = true;
-  impl_->health = ws::systems::HealthStatus{
-      .state = ws::systems::Health::Stopped,
-      .detail = "initialized",
-  };
+  if (rejected_event.has_value()) {
+    impl_->publish_event(std::move(*rejected_event));
+  }
+  if (init_error.has_value()) {
+    return std::unexpected(std::move(*init_error));
+  }
   return {};
 }
 
@@ -1409,9 +1538,11 @@ auto HardwareSystem::start() -> std::expected<void, ws::systems::SystemError> {
                                 "HardwareSystem::start");
   }
 
+  const std::size_t work_capacity =
+      std::max<std::size_t>(1U, impl_->options.max_queue_depth);
   auto wrk_ep_res = impl_->bus.create_endpoint(ws::EndpointConfig{
       .name = "hardware.work",
-      .queue_capacity = kWorkEndpointCapacity,
+      .queue_capacity = work_capacity,
       .overflow_policy = ws::OverflowPolicy::Reject,
   });
   if (!wrk_ep_res.has_value()) {

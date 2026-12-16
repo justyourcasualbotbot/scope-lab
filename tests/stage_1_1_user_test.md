@@ -403,13 +403,22 @@ else
   echo "PASS: zero #pragma once; named include guards enforced"
 fi
 
-# Confirm CODEOWNERS protects hardware paths
-grep -E "hardware" CODEOWNERS && echo "PASS: CODEOWNERS protects hardware paths"
+# Confirm CODEOWNERS protects all 3 exact systems/hardware paths
+for path in \
+  "/include/system/systems/hardware/" \
+  "/src/systems/hardware/" \
+  "/src/details/systems/hardware/"; do
+  if ! grep -Fq "$path" CODEOWNERS; then
+    echo "FAIL: CODEOWNERS missing protected path $path" >&2
+    exit 1
+  fi
+done
+echo "PASS: CODEOWNERS protects all 3 systems/hardware paths"
 ```
 
 - [ ] `HardwareSystem` includes `<systems/config/config_types.h>` only (zero references to `config_system.h`).
 - [ ] Zero `#pragma once` occurrences across `include/` and `src/`.
-- [ ] `CODEOWNERS` protects `hardware` paths.
+- [ ] `CODEOWNERS` protects `/include/system/systems/hardware/`, `/src/systems/hardware/`, and `/src/details/systems/hardware/`.
 
 ---
 

@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <user_types.h>
 #include <ws/bus/bus.h>
+#include <ws/config/config_loader.h>
 
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -802,4 +803,398 @@ TEST_CASE("ConfigSystem concurrent watcher, ReloadConfig, GetUiConfig and stop",
       observer.ui_updated.wait_for_count(1, std::chrono::milliseconds{1000}));
   REQUIRE(sys.stop().has_value());
   REQUIRE(sys.health().state == Health::Stopped);
+}
+
+TEST_CASE(
+    "ConfigSystem returns explicit ConfigErrorCode on startup helper errors",
+    "[config][errors][gate3_5]") {
+  using ws::systems::config::ConfigErrorCode;
+
+  TempDir tmp;
+  const auto valid_hw = tmp.write_file("config/systems/hardware.json",
+                                       kDefaultHardwareSystemJson);
+  const auto valid_cfg =
+      tmp.write_file("config/systems/config.json", kDefaultConfigSystemJson);
+  (void)tmp.write_file("config/ui.json", kDefaultUiJson);
+
+  ws::Bus bus;
+  TestBusObserver observer(bus);
+  ConfigSystem sys(bus);
+
+  // load_app_config: FileNotFound, ParseError, InvalidSchema, TypeMismatch.
+  {
+    const auto missing =
+        sys.load_app_config(tmp.path() / "config/does_not_exist.json");
+    REQUIRE_FALSE(missing.has_value());
+    REQUIRE(missing.error().code == ConfigErrorCode::FileNotFound);
+
+    const auto bad_json =
+        tmp.write_file("config/bad_app.json", "{ malformed json");
+    const auto parse_err = sys.load_app_config(bad_json);
+    REQUIRE_FALSE(parse_err.has_value());
+    REQUIRE(parse_err.error().code == ConfigErrorCode::ParseError);
+
+    const auto missing_sections =
+        tmp.write_file("config/missing_sections.json", R"({"app": {}})");
+    const auto schema_err = sys.load_app_config(missing_sections);
+    REQUIRE_FALSE(schema_err.has_value());
+    REQUIRE(schema_err.error().code == ConfigErrorCode::InvalidSchema);
+
+    const auto bad_sys_entry = tmp.write_file("config/bad_sys.json", R"({
+      "app": {"name": "scoped"},
+      "systems": {"hardware": {"overrides": {}}}
+    })");
+    const auto sys_schema_err = sys.load_app_config(bad_sys_entry);
+    REQUIRE_FALSE(sys_schema_err.has_value());
+    REQUIRE(sys_schema_err.error().code == ConfigErrorCode::InvalidSchema);
+
+    const auto bad_overrides = tmp.write_file("config/bad_overrides.json", R"({
+      "app": {"name": "scoped"},
+      "systems": {
+        "hardware": {
+          "config": "config/systems/hardware.json",
+          "overrides": [1, 2, 3]
+        }
+      }
+    })");
+    const auto type_err = sys.load_app_config(bad_overrides);
+    REQUIRE_FALSE(type_err.has_value());
+    REQUIRE(type_err.error().code == ConfigErrorCode::TypeMismatch);
+  }
+
+  // set_user_config_path: ParseError, TypeMismatch, and happy path.
+  {
+    const auto bad_user = tmp.write_file("config/bad_user.json", "{ broken");
+    const auto parse_err = sys.set_user_config_path(bad_user);
+    REQUIRE_FALSE(parse_err.has_value());
+    REQUIRE(parse_err.error().code == ConfigErrorCode::ParseError);
+
+    const auto array_user = tmp.write_file("config/array_user.json", "[1, 2]");
+    const auto root_type_err = sys.set_user_config_path(array_user);
+    REQUIRE_FALSE(root_type_err.has_value());
+    REQUIRE(root_type_err.error().code == ConfigErrorCode::TypeMismatch);
+
+    const auto bad_sec =
+        tmp.write_file("config/bad_sec_user.json", R"({"hardware": 123})");
+    const auto sec_type_err = sys.set_user_config_path(bad_sec);
+    REQUIRE_FALSE(sec_type_err.has_value());
+    REQUIRE(sec_type_err.error().code == ConfigErrorCode::TypeMismatch);
+
+    const auto good_user =
+        tmp.write_file("config/custom_user.json",
+                       R"({"hardware": {"preview_target_fps": 22}})");
+    REQUIRE(sys.set_user_config_path(good_user).has_value());
+    const auto extracted =
+        nlohmann::json::parse(sys.extract_system_overrides("hardware"));
+    REQUIRE(extracted.at("preview_target_fps") == 22);
+  }
+
+  // register_system_config: InvalidSchema, ParseError, TypeMismatch,
+  // FileNotFound, and happy path + hot-reload.
+  {
+    const auto empty_name = sys.register_system_config("", valid_hw);
+    REQUIRE_FALSE(empty_name.has_value());
+    REQUIRE(empty_name.error().code == ConfigErrorCode::InvalidSchema);
+
+    const auto self_name = sys.register_system_config("config", valid_cfg);
+    REQUIRE_FALSE(self_name.has_value());
+    REQUIRE(self_name.error().code == ConfigErrorCode::InvalidSchema);
+
+    const auto ui_name = sys.register_system_config("ui", valid_hw);
+    REQUIRE_FALSE(ui_name.has_value());
+    REQUIRE(ui_name.error().code == ConfigErrorCode::InvalidSchema);
+
+    const auto bad_ov_json =
+        sys.register_system_config("hardware", valid_hw, "{ bad");
+    REQUIRE_FALSE(bad_ov_json.has_value());
+    REQUIRE(bad_ov_json.error().code == ConfigErrorCode::ParseError);
+
+    const auto bad_ov_type =
+        sys.register_system_config("hardware", valid_hw, "[1, 2]");
+    REQUIRE_FALSE(bad_ov_type.has_value());
+    REQUIRE(bad_ov_type.error().code == ConfigErrorCode::TypeMismatch);
+
+    const auto missing_sys = sys.register_system_config(
+        "hardware", tmp.path() / "config/systems/missing.json");
+    REQUIRE_FALSE(missing_sys.has_value());
+    REQUIRE(missing_sys.error().code == ConfigErrorCode::FileNotFound);
+
+    REQUIRE(sys.register_system_config("hardware", valid_hw,
+                                       R"({"capture_timeout_max_ms": 50000})")
+                .has_value());
+    const auto tier1 =
+        nlohmann::json::parse(sys.extract_tier1_overrides("hardware"));
+    REQUIRE(tier1.at("capture_timeout_max_ms") == 50000);
+  }
+
+  // Direct ws-config schema checks for NotWhitelisted, UnknownKey,
+  // ValidationFailed, and EnumViolation error codes.
+  {
+    ws::ConfigSchema s;
+    s.add_field(ws::FieldSpec{
+        .key = "watch_poll_ms",
+        .type = ws::ValueType::Int,
+        .default_value = 500,
+        .user_whitelisted = false,
+        .requires_restart = false,
+        .validator = [](const nlohmann::json& v) -> std::optional<std::string> {
+          const auto n = v.get<std::int64_t>();
+          return (n >= 50 && n <= 60000) ? std::nullopt
+                                         : std::optional<std::string>("range");
+        },
+    });
+    const auto not_wl = ws::load_from_json(
+        s, std::nullopt, nlohmann::json{{"watch_poll_ms", 200}});
+    REQUIRE_FALSE(not_wl.has_value());
+    REQUIRE(not_wl.error().code == ConfigErrorCode::NotWhitelisted);
+
+    const auto unk =
+        ws::load_from_json(s, nlohmann::json{{"no_such_key", 1}}, std::nullopt);
+    REQUIRE_FALSE(unk.has_value());
+    REQUIRE(unk.error().code == ConfigErrorCode::UnknownKey);
+
+    const auto range_fail = ws::load_from_json(
+        s, nlohmann::json{{"watch_poll_ms", 10}}, std::nullopt);
+    REQUIRE_FALSE(range_fail.has_value());
+    REQUIRE(range_fail.error().code == ConfigErrorCode::ValidationFailed);
+
+    nlohmann::json enum_doc = {{"driver", "invalid"}};
+    const nlohmann::json enum_schema = {
+        {"type", "object"},
+        {"properties",
+         {{"driver", {{"type", "string"}, {"enum", {"mock", "pico"}}}}}},
+    };
+    const auto enum_res = ws::validate_json_schema(enum_doc, enum_schema);
+    REQUIRE_FALSE(enum_res.has_value());
+    REQUIRE(enum_res.error().code == ConfigErrorCode::EnumViolation);
+  }
+
+  REQUIRE(sys.initialize(valid_cfg, "{}").has_value());
+  REQUIRE(sys.start().has_value());
+  REQUIRE(sys.stop().has_value());
+}
+
+TEST_CASE(
+    "ConfigSystem rejects out-of-range and invalid-enum values on config.json, "
+    "ui.json, watched systems, and unknown ReloadConfig targets",
+    "[config][validation][gate3_5]") {
+  TempDir tmp;
+  const auto cfg_path =
+      tmp.write_file("config/systems/config.json", kDefaultConfigSystemJson);
+  (void)tmp.write_file("config/ui.json", kDefaultUiJson);
+  constexpr std::string_view hw_with_bounds = R"({
+    "system": "hardware",
+    "schema_version": "0.1.0",
+    "values": {
+      "driver": "mock",
+      "mock_profile": "5444DMSO",
+      "profiles_dir": "config/profiles",
+      "capture_timeout_default_ms": 5000,
+      "capture_timeout_max_ms": 60000,
+      "preview_target_fps": 30
+    },
+    "fields": {
+      "driver": {
+        "type": "string",
+        "default": "mock",
+        "enum": ["mock", "pico"],
+        "user_override": true,
+        "requires_restart": true
+      },
+      "mock_profile": {
+        "type": "string",
+        "default": "5444DMSO",
+        "user_override": true,
+        "requires_restart": true
+      },
+      "profiles_dir": {
+        "type": "string",
+        "default": "config/profiles",
+        "user_override": false,
+        "requires_restart": true
+      },
+      "capture_timeout_default_ms": {
+        "type": "integer",
+        "default": 5000,
+        "minimum": 100,
+        "maximum": 60000,
+        "user_override": true,
+        "requires_restart": false
+      },
+      "capture_timeout_max_ms": {
+        "type": "integer",
+        "default": 60000,
+        "minimum": 1000,
+        "maximum": 300000,
+        "user_override": false,
+        "requires_restart": false
+      },
+      "preview_target_fps": {
+        "type": "integer",
+        "default": 30,
+        "minimum": 1,
+        "maximum": 60,
+        "user_override": true,
+        "requires_restart": false
+      }
+    }
+  })";
+  (void)tmp.write_file("config/systems/hardware.json", hw_with_bounds);
+  (void)tmp.write_file("config/user.config.json", "{}");
+  const auto app_path = tmp.write_file("config/app.config.json", R"({
+    "app": {
+      "name": "scoped",
+      "version": "0.1.0",
+      "user_config": "config/user.config.json"
+    },
+    "systems": {
+      "config": { "config": "config/systems/config.json" },
+      "hardware": { "config": "config/systems/hardware.json" }
+    }
+  })");
+
+  ws::Bus bus;
+  TestBusObserver observer(bus);
+  ConfigSystem sys(bus);
+
+  // Startup out-of-range watch_poll_ms in config.json must fail loud + emit
+  // ConfigRejected.
+  {
+    const auto bad_self = tmp.write_file("config/systems/bad_config.json", R"({
+      "system": "config",
+      "schema_version": "0.1.0",
+      "values": {
+        "watch_enabled": true,
+        "watch_poll_ms": 10,
+        "ui_config_path": "config/ui.json"
+      }
+    })");
+    const auto res = sys.initialize(bad_self, "{}");
+    REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().code == SystemErrorCode::InitFailed);
+    REQUIRE(
+        observer.rejected.wait_for_count(1, std::chrono::milliseconds{1000}));
+    REQUIRE(observer.rejected.snapshot().back().field_path ==
+            "config.watch_poll_ms");
+  }
+
+  REQUIRE(sys.load_app_config(app_path).has_value());
+  REQUIRE(sys.initialize(cfg_path, "{}").has_value());
+  REQUIRE(sys.start().has_value());
+
+  // 1. Out-of-range hot-reload on config/systems/config.json.
+  (void)tmp.write_file("config/systems/config.json", R"({
+    "system": "config",
+    "schema_version": "0.1.0",
+    "values": {
+      "watch_enabled": true,
+      "watch_poll_ms": 99999,
+      "ui_config_path": "config/ui.json"
+    }
+  })");
+  REQUIRE(sys.poll_watched_files() >= 1U);
+  REQUIRE(observer.rejected.wait_for_count(2, std::chrono::milliseconds{1000}));
+  REQUIRE(observer.rejected.snapshot().back().field_path ==
+          "config.watch_poll_ms");
+  REQUIRE(sys.settings().watch_poll_ms == 500);
+  REQUIRE(observer.changed.count() == 0U);
+  // Restore valid config.json before subsequent user.config.json reloads.
+  (void)tmp.write_file("config/systems/config.json", kDefaultConfigSystemJson);
+  REQUIRE(sys.poll_watched_files() >= 1U);
+
+  // 2. Out-of-range & invalid-enum hot-reloads on config/ui.json.
+  (void)tmp.write_file("config/ui.json", R"({
+    "schema_version": "0.1.0",
+    "theme": "neon",
+    "default_view_mode": "full",
+    "activity_log_limit": 1000,
+    "stream_max_fps": 60,
+    "ruler_units": "auto",
+    "activity_log_collapsed": false
+  })");
+  REQUIRE(sys.poll_watched_files() >= 1U);
+  REQUIRE(observer.rejected.wait_for_count(3, std::chrono::milliseconds{1000}));
+  REQUIRE(observer.rejected.snapshot().back().target == ConfigTarget::Ui);
+  REQUIRE(observer.rejected.snapshot().back().field_path == "ui.theme");
+  REQUIRE(sys.ui_config_snapshot().theme == "dark");
+
+  (void)tmp.write_file("config/ui.json", R"({
+    "schema_version": "0.1.0",
+    "theme": "dark",
+    "default_view_mode": "full",
+    "activity_log_limit": 5,
+    "stream_max_fps": 60,
+    "ruler_units": "auto",
+    "activity_log_collapsed": false
+  })");
+  REQUIRE(sys.poll_watched_files() >= 1U);
+  REQUIRE(observer.rejected.wait_for_count(4, std::chrono::milliseconds{1000}));
+  REQUIRE(observer.rejected.snapshot().back().field_path ==
+          "ui.activity_log_limit");
+  REQUIRE(sys.ui_config_snapshot().activity_log_limit == 1000);
+  (void)tmp.write_file("config/ui.json", kDefaultUiJson);
+  REQUIRE(sys.poll_watched_files() >= 1U);
+
+  // 3. Out-of-range hot-reload on watched system hardware.json must be
+  // rejected atomically by ConfigSystem without mutating cached state.
+  (void)tmp.write_file("config/systems/hardware.json", R"({
+    "system": "hardware",
+    "schema_version": "0.1.0",
+    "values": {
+      "driver": "mock",
+      "mock_profile": "5444DMSO",
+      "profiles_dir": "config/profiles",
+      "capture_timeout_default_ms": 2500,
+      "capture_timeout_max_ms": 60000,
+      "preview_target_fps": 999
+    }
+  })");
+  REQUIRE(sys.poll_watched_files() >= 1U);
+  REQUIRE(observer.rejected.wait_for_count(5, std::chrono::milliseconds{1000}));
+  REQUIRE(observer.rejected.snapshot().back().system == "hardware");
+  REQUIRE(observer.rejected.snapshot().back().field_path ==
+          "hardware.preview_target_fps");
+  REQUIRE(observer.changed.count() == 0U);
+
+  // 4. Invalid enum on watched system hardware.json via user.config.json.
+  (void)tmp.write_file("config/systems/hardware.json", hw_with_bounds);
+  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)tmp.write_file("config/user.config.json", R"({
+    "hardware": {
+      "driver": "unknown_backend"
+    }
+  })");
+  REQUIRE(sys.poll_watched_files() >= 1U);
+  REQUIRE(observer.rejected.wait_for_count(6, std::chrono::milliseconds{1000}));
+  REQUIRE(observer.rejected.snapshot().back().system == "hardware");
+  REQUIRE(observer.rejected.snapshot().back().field_path == "hardware.driver");
+  REQUIRE(observer.changed.count() == 0U);
+
+  // Confirm cached effective_config for hardware was NOT mutated by earlier
+  // rejections: a subsequent valid edit diffs from original value 30 -> 25.
+  (void)tmp.write_file("config/user.config.json", R"({
+    "hardware": {
+      "preview_target_fps": 25
+    }
+  })");
+  REQUIRE(sys.poll_watched_files() >= 1U);
+  REQUIRE(observer.changed.wait_for_count(1, std::chrono::milliseconds{1000}));
+  {
+    const auto ev = observer.changed.snapshot().back();
+    REQUIRE(ev.system == "hardware");
+    REQUIRE(ev.diffs.size() == 1U);
+    REQUIRE(ev.diffs[0].field_path == "preview_target_fps");
+    REQUIRE(ev.diffs[0].old_value_json == "30");
+    REQUIRE(ev.diffs[0].new_value_json == "25");
+  }
+
+  // 5. Unknown ReloadConfig::target_system emits ConfigRejected.
+  REQUIRE(bus.send_command(
+                 ReloadConfig{.target_system = "nonexistent", .reason = "test"})
+              .has_value());
+  REQUIRE(observer.rejected.wait_for_count(7, std::chrono::milliseconds{1000}));
+  REQUIRE(observer.rejected.snapshot().back().system == "nonexistent");
+  REQUIRE(observer.rejected.snapshot().back().field_path == "nonexistent");
+
+  REQUIRE(sys.stop().has_value());
 }

@@ -153,3 +153,22 @@
   - `scripts/ci.sh deep`: **PASS** (0 warnings; Clang 21 `clang-tidy` 24/24, `bench-release`, Stage `1.1` integration `-L integration` 1/1, isolated `PORTMAP_HOME` check)
   - Cold-Consumer Sandbox dry-run (`tests/stage_1_1_user_test.md` Sections 1 & 3): **PASS**
 - **Handoff:** `tmp/handoff/1.1.3.md`
+
+
+---
+
+## Stage `1.1` — Gate 3.5 External Review Fixes (`2026-12-17`)
+
+- **Scope:** Resolved all 9 verified `ACCEPT` findings (7 `MAJOR`, 2 `MINOR`) from `tmp/handoff/gate3_5_stage_1_1_triage.md`:
+  - **#1 & #8 (`hardware_worker.{h,cpp}`):** Enforced strict `queue_mutex_ -> watchdog_mutex_` lock ordering; serialized all `driver_->abort_capture()` and `driver_->close()` calls under `watchdog_mutex_` (invoking `abort_capture()` only while `active_capture_stop_ != nullptr`); added `pending_release_requests_` to abort freshly dequeued `BlockCaptureTask`s immediately with `CaptureAborted`.
+  - **#2 (`hardware_worker.{h,cpp}`):** Serialized all `HardwareWorker::state_` mutations under `queue_mutex_` via `set_state_locked()` (dispatching `on_state_change` outside locks) and re-checked `preview_enabled_`/`released_`/`stopping_` at frame/task completion so `StopPreview` reliably restores `HardwareState::Idle`.
+  - **#3 (`hardware_worker.{h,cpp}`, `hardware_system.cpp`):** Added per-capture `on_config_applied` callback so `ExecuteBlockCapture` with `config_override` immediately commits `active_config`, increments `config_revision`, and publishes `HardwareConfigApplied` upon `driver_->apply_config()` success—staying consistent even if capture subsequently fails.
+  - **#4 (`config_system.cpp`, `hardware_system.cpp`):** Parsed `minimum`/`maximum`/`enum` constraints in `build_schema_from_fields_metadata()` for atomic hot-reload rejection + `ConfigRejected`; validated entire `HardwareSystem::handle_config_changed()` diff batches atomically (including `capture_timeout_default_ms <= capture_timeout_max_ms`) emitting `ConfigRejected`; published `ConfigRejected` from `HardwareSystem::initialize()` on startup config/override rejection.
+  - **#5 (`hardware_worker.cpp`):** Validated configs against intersected `worker_capabilities_` before `driver_->apply_config()` in `open_and_configure_driver()`, `handle_apply_config_task()`, and `handle_block_capture_task()`.
+  - **#6 (`CODEOWNERS`, `tests/stage_1_1_user_test.md`):** Fixed `CODEOWNERS` to protect all six exact `systems/{hardware,acquisition}/` paths from `docs/git_workflow.md` §2 and tightened `tests/stage_1_1_user_test.md` §3.2 to assert all three `systems/hardware/` entries explicitly.
+  - **#7 & #9 (`hardware_system.{h,cpp}`, `hardware_worker.{h,cpp}`, unit tests):** Aligned `HardwareSystemOptions::max_queue_depth` default to `64` and wired it to `hardware.work` `queue_capacity` (`OverflowPolicy::Reject`); bounded `StartPreview::num_samples` against `min(mode->max_buffer_samples, 4'000'000)` and hardened `prepare_preview_buffers()` against over-allocation/`std::bad_alloc`; added 8 regression Catch2 test cases covering all 9 findings (24 -> 32 total C++ tests).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (0 warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast`: **PASS** (0 warnings; `debug` 32/32, `minimal` 32/32, `dev-asan` 32/32, `dev-tsan` 32/32, UI codegen/lint/build `4.44 KB` / Vitest 4/4)
+  - `scripts/ci.sh deep`: **PASS** (0 warnings; Clang 21 `clang-tidy` 32/32, `bench-release`, Stage `1.1` integration `-L integration` 1/1, isolated `PORTMAP_HOME` check)
+- **Handoff:** `tmp/handoff/1.1.3-gate3_5-fixes.md`

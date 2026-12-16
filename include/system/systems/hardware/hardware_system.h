@@ -48,8 +48,9 @@ struct HardwareSystemOptions {
   // config.
   DriverFactoryFn driver_factory;
 
-  // Bounded depth for pending HardwareWorker commands (QueueFull on overflow).
-  std::size_t max_queue_depth = 32;
+  // Bounded depth for HardwareSystem work admission (`hardware.work` bus
+  // endpoint and HardwareWorker command queue; bounded rejection on overflow).
+  std::size_t max_queue_depth = 64;
 };
 
 class HardwareSystem final : public ws::systems::ISystem {

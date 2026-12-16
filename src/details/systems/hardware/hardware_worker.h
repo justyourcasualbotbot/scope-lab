@@ -27,6 +27,8 @@
 
 namespace ws::systems::hardware::detail {
 
+inline constexpr std::uint64_t kMaxPreviewSamples = 4'000'000ULL;
+
 struct WorkerStartResult {
   DeviceCapabilities capabilities;
   AcquisitionConfig active_config;
@@ -46,7 +48,7 @@ struct WorkerBlockCaptureResult {
 };
 
 struct HardwareWorkerConfig {
-  std::size_t max_queue_depth = 32;
+  std::size_t max_queue_depth = 64;
   std::filesystem::path profiles_dir;
   std::uint32_t preview_target_fps = 30;
   std::uint32_t default_capture_timeout_ms = 5000;
@@ -96,7 +98,9 @@ class HardwareWorker {
       std::future<HardwareResult<WorkerBlockCaptureResult>>>
   enqueue_block_capture(CaptureBufferTarget target,
                         std::optional<AcquisitionConfig> config_override,
-                        std::uint32_t timeout_ms);
+                        std::uint32_t timeout_ms,
+                        std::function<void(const AcquisitionConfig&)>
+                            on_config_applied = nullptr);
 
   // Synchronous convenience wrappers over enqueue_*.
   [[nodiscard]] HardwareResult<AcquisitionConfig> apply_config(
@@ -105,7 +109,9 @@ class HardwareWorker {
   [[nodiscard]] HardwareResult<WorkerBlockCaptureResult> execute_block_capture(
       CaptureBufferTarget target,
       std::optional<AcquisitionConfig> config_override,
-      std::uint32_t timeout_ms);
+      std::uint32_t timeout_ms,
+      std::function<void(const AcquisitionConfig&)> on_config_applied =
+          nullptr);
 
   // Preview control.
   [[nodiscard]] HardwareResult<void> start_preview(
@@ -143,6 +149,7 @@ class HardwareWorker {
     CaptureBufferTarget target;
     std::optional<AcquisitionConfig> config_override;
     std::uint32_t timeout_ms = 5000;
+    std::function<void(const AcquisitionConfig&)> on_config_applied;
     std::promise<HardwareResult<WorkerBlockCaptureResult>> promise;
   };
 
@@ -172,8 +179,13 @@ class HardwareWorker {
   void handle_acquire_task(AcquireTask& task);
 
   void run_preview_frame(const std::stop_token& stop_token);
-  void prepare_preview_buffers();
+  [[nodiscard]] bool prepare_preview_buffers();
   void fail_pending_tasks(HardwareErrorCode code, std::string_view message);
+  [[nodiscard]] bool set_state_locked(HardwareState next_state) noexcept;
+  void notify_state_change(
+      HardwareState next_state,
+      std::optional<std::string> detail = std::nullopt) const;
+  void abort_active_capture_locked() noexcept;
   void transition_state(HardwareState next_state,
                         std::optional<std::string> detail = std::nullopt);
 
@@ -187,12 +199,14 @@ class HardwareWorker {
   std::unique_ptr<IOscilloscope> driver_;
   HardwareWorkerConfig config_;
 
-  // Worker queue & lifecycle synchronization.
+  // Worker queue, state transitions & lifecycle synchronization.
+  // Strict lock order: queue_mutex_ -> watchdog_mutex_.
   mutable std::mutex queue_mutex_;
   std::condition_variable_any queue_cv_;
   std::deque<WorkerTask> queue_;
 
-  // Watchdog state (lock order: never acquired while holding queue_mutex_).
+  // Watchdog & driver abort/close serialization (never acquire queue_mutex_
+  // while holding watchdog_mutex_).
   std::mutex watchdog_mutex_;
   std::condition_variable_any watchdog_cv_;
   std::chrono::steady_clock::time_point watchdog_deadline_;
@@ -205,7 +219,7 @@ class HardwareWorker {
       preview_analog_buffers_;
   std::array<std::vector<std::int16_t>, kDigitalPortCount>
       preview_digital_buffers_;
-  std::optional<std::uint64_t> preview_num_samples_ = std::nullopt;
+  std::size_t pending_release_requests_ = 0;
   std::uint64_t preview_sequence_ = 0;
   std::chrono::steady_clock::time_point next_preview_at_;
 

@@ -408,6 +408,106 @@ struct ChangedTargets {
   return std::nullopt;
 }
 
+struct FieldConstraints {
+  std::string key;
+  ws::ValueType value_type = ws::ValueType::String;
+  std::optional<std::int64_t> min_int;
+  std::optional<std::int64_t> max_int;
+  std::optional<double> min_double;
+  std::optional<double> max_double;
+  std::vector<nlohmann::json> allowed_enum;
+
+  [[nodiscard]] bool empty() const noexcept {
+    return !min_int.has_value() && !max_int.has_value() &&
+           !min_double.has_value() && !max_double.has_value() &&
+           allowed_enum.empty();
+  }
+};
+
+[[nodiscard]] std::optional<std::string> validate_numeric_bounds(
+    const FieldConstraints& c, const nlohmann::json& val) {
+  if (c.value_type == ws::ValueType::Int) {
+    const auto n = val.get<std::int64_t>();
+    if (c.min_int.has_value() && n < *c.min_int) {
+      return c.key + " must be >= " + std::to_string(*c.min_int);
+    }
+    if (c.max_int.has_value() && n > *c.max_int) {
+      return c.key + " must be <= " + std::to_string(*c.max_int);
+    }
+    if (c.min_double.has_value() && static_cast<double>(n) < *c.min_double) {
+      return c.key + " must be >= " + std::to_string(*c.min_double);
+    }
+    if (c.max_double.has_value() && static_cast<double>(n) > *c.max_double) {
+      return c.key + " must be <= " + std::to_string(*c.max_double);
+    }
+    return std::nullopt;
+  }
+  if (c.value_type == ws::ValueType::Double) {
+    const auto d = val.get<double>();
+    if (c.min_double.has_value() && d < *c.min_double) {
+      return c.key + " must be >= " + std::to_string(*c.min_double);
+    }
+    if (c.max_double.has_value() && d > *c.max_double) {
+      return c.key + " must be <= " + std::to_string(*c.max_double);
+    }
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] bool parse_bound_metadata(const nlohmann::json& meta,
+                                        std::string_view bound_key,
+                                        ws::ValueType value_type,
+                                        std::optional<std::int64_t>& out_int,
+                                        std::optional<double>& out_double) {
+  const auto it = meta.find(std::string(bound_key));
+  if (it == meta.end()) {
+    return true;
+  }
+  if (!it->is_number()) {
+    return false;
+  }
+  if (value_type == ws::ValueType::Int && it->is_number_integer()) {
+    out_int = it->get<std::int64_t>();
+  } else if (value_type == ws::ValueType::Double ||
+             value_type == ws::ValueType::Int) {
+    out_double = it->get<double>();
+  }
+  return true;
+}
+
+[[nodiscard]] std::optional<ws::FieldValidator>
+build_validator_from_field_metadata(const std::string& key,
+                                    ws::ValueType value_type,
+                                    const nlohmann::json& meta) {
+  FieldConstraints constraints;
+  constraints.key = key;
+  constraints.value_type = value_type;
+  if (!parse_bound_metadata(meta, "minimum", value_type, constraints.min_int,
+                            constraints.min_double) ||
+      !parse_bound_metadata(meta, "maximum", value_type, constraints.max_int,
+                            constraints.max_double)) {
+    return std::nullopt;
+  }
+  if (const auto it = meta.find("enum"); it != meta.end()) {
+    if (!it->is_array() || it->empty()) {
+      return std::nullopt;
+    }
+    constraints.allowed_enum.assign(it->begin(), it->end());
+  }
+  if (constraints.empty()) {
+    return ws::FieldValidator{nullptr};
+  }
+  return ws::FieldValidator{
+      [c = std::move(constraints)](
+          const nlohmann::json& val) -> std::optional<std::string> {
+        if (!c.allowed_enum.empty() &&
+            std::ranges::find(c.allowed_enum, val) == c.allowed_enum.end()) {
+          return c.key + " value " + val.dump() + " is not in allowed enum";
+        }
+        return validate_numeric_bounds(c, val);
+      }};
+}
+
 [[nodiscard]] std::optional<ws::ConfigSchema> build_schema_from_fields_metadata(
     const nlohmann::json& doc) {
   if (!doc.is_object()) {
@@ -429,6 +529,11 @@ struct ChangedTargets {
     if (!value_type.has_value()) {
       return std::nullopt;
     }
+    auto validator =
+        build_validator_from_field_metadata(key, *value_type, meta);
+    if (!validator.has_value()) {
+      return std::nullopt;
+    }
     const bool user_override =
         meta.contains("user_override") && meta.at("user_override").is_boolean()
             ? meta.at("user_override").get<bool>()
@@ -444,6 +549,7 @@ struct ChangedTargets {
         .default_value = meta.at("default"),
         .user_whitelisted = user_override,
         .requires_restart = requires_restart,
+        .validator = std::move(*validator),
     });
   }
 
