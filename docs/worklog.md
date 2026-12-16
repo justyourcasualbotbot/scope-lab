@@ -210,3 +210,18 @@
   - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `39/39` tests, TSan)
   - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `39/39` tests)
 - **Handoff:** `tmp/handoff/1.2.1.md`
+
+
+---
+
+## Task `1.2.2` — SIMD Analog Min/Max Decimator with Fused Stats & Digital RLE / Envelope Compressor (`2026-12-17`)
+
+- **Scope:** Implemented protected `AcquisitionSystem` decimation & digital compression kernels (`ws-sys-acquisition`): single-pass, zero-alloc, SIMD-friendly `analog_decimator.{h,cpp}` (`decimate_analog_minmax_with_stats`, raw-only `decimate_analog_raw_minmax_with_stats`, and `compute_analog_stats` using division-free overflow-safe `floor(b * N / B)` partitioning, 32,768-sample chunked `int32_t` -> `int64_t` sum accumulation, inverted-gain `min_v <= max_v` ordering, and clip detection), `digital_compressor.{h,cpp}` (`compress_digital_rle` combining `PORT0`/`PORT1` with 32-sample SIMD fast-skip and zero-alloc truncation tail counting; `decimate_digital_envelope` computing `(low_mask, high_mask, toggle_mask)` and fused per-port `DigitalPortSummary` in a single SIMD pass), `src/systems/acquisition/CMakeLists.txt` wiring, and Catch2 suite `tests/unit/acquisition/decimator_compressor_test.cpp` (6 test cases incl. 1-sample glitch preservation, `1x`/`10x`/`100x`/inverted-gain fused stats, RLE round-trip/truncation, digital envelope semantics, and `0`-alloc proofs on 64B-aligned `SlabPool` buffers).
+- **Verification (Gates 1–2 + `bench-release` SIMD probe):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `45/45` tests, `0` hot-path allocs verified)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `45/45` tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `45/45` tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `45/45` tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `45/45` tests)
+  - `bench-release` (`-O3 -flto=auto`, 4 MS -> 1200 bins): analog `~10,574 MS/s`, digital envelope dual-port `~8,603 MS/s`, digital RLE dual-port `~4,326 MS/s` (all well above `400 MS/s` target).
+- **Handoff:** `tmp/handoff/1.2.2.md`

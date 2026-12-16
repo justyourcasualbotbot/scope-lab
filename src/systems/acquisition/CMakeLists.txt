@@ -3,6 +3,8 @@
 add_library(ws-sys-acquisition STATIC
   "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/slab_pool.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/logic_source.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/analog_decimator.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/digital_compressor.cpp"
 )
 add_library(ws::sys::acquisition ALIAS ws-sys-acquisition)
 
@@ -39,6 +41,27 @@ if(BUILD_TESTING)
   scope_lab_apply_warnings(scope_lab_slab_pool_logic_test)
 
   catch_discover_tests(scope_lab_slab_pool_logic_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      TIMEOUT 30
+  )
+
+  add_executable(scope_lab_decimator_compressor_test
+    "${CMAKE_SOURCE_DIR}/tests/unit/acquisition/decimator_compressor_test.cpp"
+  )
+  target_include_directories(scope_lab_decimator_compressor_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_decimator_compressor_test
+    PRIVATE
+      ws-sys-acquisition
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_decimator_compressor_test)
+
+  catch_discover_tests(scope_lab_decimator_compressor_test
     DISCOVERY_MODE PRE_TEST
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     PROPERTIES
