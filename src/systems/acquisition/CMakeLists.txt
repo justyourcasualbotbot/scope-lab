@@ -1,0 +1,47 @@
+# AcquisitionSystem library (ws-sys-acquisition) and unit tests.
+
+add_library(ws-sys-acquisition STATIC
+  "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/slab_pool.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/logic_source.cpp"
+)
+add_library(ws::sys::acquisition ALIAS ws-sys-acquisition)
+
+target_include_directories(ws-sys-acquisition
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}/src"
+)
+
+target_link_libraries(ws-sys-acquisition
+  PUBLIC
+    scope_lab::system_headers
+    ws::error
+    ws::config
+    ws::bus
+  PRIVATE
+    Threads::Threads
+)
+
+scope_lab_apply_warnings(ws-sys-acquisition)
+
+if(BUILD_TESTING)
+  add_executable(scope_lab_slab_pool_logic_test
+    "${CMAKE_SOURCE_DIR}/tests/unit/acquisition/slab_pool_logic_test.cpp"
+  )
+  target_include_directories(scope_lab_slab_pool_logic_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_slab_pool_logic_test
+    PRIVATE
+      ws-sys-acquisition
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_slab_pool_logic_test)
+
+  catch_discover_tests(scope_lab_slab_pool_logic_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      TIMEOUT 30
+  )
+endif()

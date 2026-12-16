@@ -197,3 +197,16 @@
   - Expanded Stage `5.2` with 10,000-packet decode table scroll/search/filter + click-to-jump alignment, corrupted UART/CAN error visuals in Dark & Light themes, and a concrete `[Human / Gate 4B — Optional Bench]` MCU/differential (`diff_channel`) wiring section.
 
 
+
+---
+
+## Task `1.2.1` — `acquisition_types.h`, `acquisition_system.h`, 64B-Aligned `SlabPool` & Zero-Copy `LogicSource` (`2026-12-17`)
+
+- **Scope:** Implemented protected `AcquisitionSystem` foundations (`ws-sys-acquisition` / `ws::sys::acquisition`): self-contained `include/system/systems/acquisition/acquisition_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation; all 9 `AcquisitionErrorCode` values, strict `is_valid_capture_id`, wire DTOs, zero-alloc atomic-ref-counted `SlabHandle`, read-only `CaptureViewRef`, and all 7 bus requests with explicit `::Response` aliases + 5 events), `include/system/systems/acquisition/acquisition_system.h` (Pimpl `ISystem` declaration + `AcquisitionSystemSettings`/`AcquisitionSystemOptions`), 64-byte-aligned SoA `SlabPool` (`src/details/systems/acquisition/slab_pool.{h,cpp}` with isolated preview/capture pools, per-plane 64B stride padding, and `0` post-construction allocations), zero-copy `LogicSource` (`src/details/systems/acquisition/logic_source.{h,cpp}` supporting `PORT0`/`PORT1` `D0..D15` and software Schmitt-triggered `int16_t`/`float` channels with bit-exact precomputed `int32_t` thresholds and NaN immunity), `src/systems/acquisition/CMakeLists.txt`, root `CMakeLists.txt` wiring, and Catch2 unit suite `tests/unit/acquisition/slab_pool_logic_test.cpp`.
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `39/39` tests, `0` hot-path allocs verified)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `39/39` tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `39/39` tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `39/39` tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `39/39` tests)
+- **Handoff:** `tmp/handoff/1.2.1.md`
