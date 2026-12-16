@@ -5,6 +5,7 @@ add_library(ws-sys-acquisition STATIC
   "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/logic_source.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/analog_decimator.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/digital_compressor.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/acquisition/capture_store.cpp"
 )
 add_library(ws::sys::acquisition ALIAS ws-sys-acquisition)
 
@@ -20,6 +21,7 @@ target_link_libraries(ws-sys-acquisition
     ws::config
     ws::bus
   PRIVATE
+    nlohmann_json::nlohmann_json
     Threads::Threads
 )
 
@@ -62,6 +64,28 @@ if(BUILD_TESTING)
   scope_lab_apply_warnings(scope_lab_decimator_compressor_test)
 
   catch_discover_tests(scope_lab_decimator_compressor_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      TIMEOUT 30
+  )
+
+  add_executable(scope_lab_capture_store_test
+    "${CMAKE_SOURCE_DIR}/tests/unit/acquisition/capture_store_test.cpp"
+  )
+  target_include_directories(scope_lab_capture_store_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_capture_store_test
+    PRIVATE
+      ws-sys-acquisition
+      nlohmann_json::nlohmann_json
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_capture_store_test)
+
+  catch_discover_tests(scope_lab_capture_store_test
     DISCOVERY_MODE PRE_TEST
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     PROPERTIES

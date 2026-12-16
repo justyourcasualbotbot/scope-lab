@@ -225,3 +225,17 @@
   - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `45/45` tests)
   - `bench-release` (`-O3 -flto=auto`, 4 MS -> 1200 bins): analog `~10,574 MS/s`, digital envelope dual-port `~8,603 MS/s`, digital RLE dual-port `~4,326 MS/s` (all well above `400 MS/s` target).
 - **Handoff:** `tmp/handoff/1.2.2.md`
+
+
+---
+
+## Task `1.2.3` — `CaptureStore` (RAM Ring, Async Atomic Persistence, Confined `mmap` Reload, Raw Streams) & `RequestIdCache` (`2026-12-17`)
+
+- **Scope:** Implemented protected `AcquisitionSystem` persistence, storage, and request idempotency components (`ws-sys-acquisition`): bounded LRU + TTL `RequestIdCache` (`src/details/systems/acquisition/request_id_cache.h` with injectable `ClockNowFn`, concurrent in-flight `std::shared_future` deduplication, generation-checked RAII `OwnerGuard`, non-cached failures, hot `set_ttl_s()`, and shutdown `cancel_all()`), `CaptureStore` (`src/details/systems/acquisition/capture_store.{h,cpp}` with 64-byte naturally-aligned `SoaBinHeader` `soa_int16_le_v1` binary format, canonical `CaptureRawSidecar` JSON serialization/validation matching `schemas/api.schema.json`, strict `is_valid_capture_id` + `openat`/`O_NOFOLLOW`/`renameat` path confinement rejecting traversal and symlinks, bounded RAM ring with slab pinning during async `std::jthread` atomic `.bin.tmp`/`.json.tmp` persistence, graceful `PersistenceFailed` RAM degradation, read-only 64B-aligned `mmap` cold reload with RAII `munmap` owner, and chunked `Bin`/`Json` raw-stream reader supporting both disk and RAM-only fallback), `src/systems/acquisition/CMakeLists.txt` wiring, and isolated `mkdtemp` Catch2 suite `tests/unit/acquisition/capture_store_test.cpp` (6 test cases).
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `51/51` tests)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `51/51` tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `51/51` tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `51/51` tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `51/51` tests)
+- **Handoff:** `tmp/handoff/1.2.3.md`
