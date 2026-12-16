@@ -184,3 +184,16 @@
 - **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-17`).
 - **Status:** Stage `1.1` (`ConfigSystem` & Protected `HardwareSystem`) **CLOSED** on `dev`. Ready for **Stage `1.2`** (`AcquisitionSystem`: 64B-aligned `SlabPool`, SIMD decimator + fused stats, digital RLE/envelope compressor, `CaptureStore`, `LogicSource` & throughput benchmarks).
 
+---
+
+## Planning Doc Tightening — Gate 4 Interactive, Real-Wire & UX Verification (`2026-12-17`)
+
+- **Scope:** Tightened Gate-4 user-testing rules strictly forward from Stage `1.2`+ across `docs/testing_spec.md` (§9.2–§9.5) and `docs/project_plan.md` (Stages `1.2`–`5.2`); Stage `1.1` (`tests/stage_1_1_user_test.md`) left untouched since Stage `1.1` Gate 4A/4B is already signed off (`c3fdcc8`).
+- **Key Updates:**
+  - Enforced strict **No Gate-3 Redundancy** rule (`tests/stage_<phase>_<stage>_user_test.md` must not repeat `scripts/ci.sh deep` or build/unit suites already proven in Gates 1–3).
+  - Required Phase 1 (`Stages 1.2–1.3`) cold-consumer sandboxes (`tmp/sandbox/stage_1_{2,3}/`) to support both scripted `--demo` and `--interactive` exploration.
+  - Added Stage `2.1` live socket/wire (`curl` + real WS `SCPF` frames, `ws-ticket` replay `401`, live `403`), Stage `2.2` real `ssh -R` drop/recovery + `scope-cli export` + out-of-repo no-Docker tarball `--user` install, Stage `3.1` browser kill/restart stale-banner & DevTools zero-`localStorage`/`?ticket=`/`ui.json` live-edit checks, and Stage `3.2` Chromium+Firefox keyboard/WCAG 2.2 AA, two-tab + CLI lock contention, DevTools Slow 3G backpressure, ruler drag/wheel-zoom, and error recovery UX walkthroughs.
+  - Expanded Phase 4 HIL (`docs/testing_spec.md` §9.4 & Stage `4.1`) from 6 to **9 checks** (adding #7 unreachable-trigger `ps5000aStop` watchdog abort, #8 real analog clipping CLI+UI indicator, and #9 live USB preview + `scope-cli capture`/`slice` ghost-overlay interleaving UX).
+  - Expanded Stage `5.2` with 10,000-packet decode table scroll/search/filter + click-to-jump alignment, corrupted UART/CAN error visuals in Dark & Light themes, and a concrete `[Human / Gate 4B — Optional Bench]` MCU/differential (`diff_channel`) wiring section.
+
+
