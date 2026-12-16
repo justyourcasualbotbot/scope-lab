@@ -172,3 +172,15 @@
   - `scripts/ci.sh fast`: **PASS** (0 warnings; `debug` 32/32, `minimal` 32/32, `dev-asan` 32/32, `dev-tsan` 32/32, UI codegen/lint/build `4.44 KB` / Vitest 4/4)
   - `scripts/ci.sh deep`: **PASS** (0 warnings; Clang 21 `clang-tidy` 32/32, `bench-release`, Stage `1.1` integration `-L integration` 1/1, isolated `PORTMAP_HOME` check)
 - **Handoff:** `tmp/handoff/1.1.3-gate3_5-fixes.md`
+
+---
+
+## Stage `1.1` — Closed (`2026-12-17`)
+
+- **Gate 3.5 (External AI Studio Review + Read-Only Review-Triage):**
+  - Initial pass (`1495191..e099cd3`, lenses `code-concurrency`, `test-gap-spec-drift`): `ACCEPT=9 (BLOCKER=0, MAJOR=7, MINOR=2) | DEFER=0 | REJECT=0 | SPEC_GAP=0` (`tmp/handoff/gate3_5_stage_1_1_triage.md`).
+  - All 9 findings fixed and committed (`2a2b4e1`); same-thread AI Studio re-check (`e099cd3..2a2b4e1`) returned **`NO FINDINGS`**.
+- **Gate 4A (Cold-Consumer Sandbox — Testing Sub-Agent):** **PASS** (`8/8` verification blocks, `0` blockers, `5` non-blocking ergonomics notes; `scripts/ci.sh deep` `6.67 s`, `32/32` C++ tests across all 5 presets, `1/1` Stage `1.1` integration test, UI `4.44 KB` / `250 KB` gzipped, `4/4` Vitest, `~/.portmap/registry.json` SHA-256 unchanged; `tmp/handoff/gate4_stage_1_1.md`).
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-17`).
+- **Status:** Stage `1.1` (`ConfigSystem` & Protected `HardwareSystem`) **CLOSED** on `dev`. Ready for **Stage `1.2`** (`AcquisitionSystem`: 64B-aligned `SlabPool`, SIMD decimator + fused stats, digital RLE/envelope compressor, `CaptureStore`, `LogicSource` & throughput benchmarks).
+
