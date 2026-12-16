@@ -239,3 +239,16 @@
   - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `51/51` tests, TSan)
   - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `51/51` tests)
 - **Handoff:** `tmp/handoff/1.2.3.md`
+
+
+---
+
+## Task `1.2.4` — `AcquisitionSystem` Bus Wiring, Stage `1.2` Integration, `acquisition_bench` & Gate-4 Checklist (`2026-12-17`)
+
+- **Scope:** Completed protected `AcquisitionSystem` (`ws-sys-acquisition`) and Stage `1.2` verification: implemented `src/systems/acquisition/acquisition_system.cpp` (`ws-config-cpp23` validation & whitelist enforcement with `ConfigRejected`, atomic `ConfigChanged` hot-reload, dual `acquisition.control` / `acquisition.work` `ws::Bus` endpoints, zero-copy `SlabHandle` -> `HardwareSystem::ExecuteBlockCapture` orchestration, `RequestIdCache` dedup, fused `AnalogStats`/`DigitalPortSummary`, viewport re-decimation + `AgentInspectionRecorded`, strict `SlabPool`-before-`CaptureStore` destruction order, and strict `*_types.h`-only system isolation), added backwards-compatible `AcquisitionSystem::flush_persistence()`, wired `src/systems/acquisition/CMakeLists.txt` and root `CMakeLists.txt` (`scope_lab_acquisition_system_test`, `scope_lab_stage_1_2_integration_test` labeled `integration`, and `acquisition_bench` under `build/<preset>/bench/`), authored unit (`tests/unit/acquisition/acquisition_system_test.cpp`), integration (`tests/integration/stage_1_2_hardware_acquisition_test.cpp`), benchmark (`tests/bench/acquisition_bench.cpp`), and Gate-4 user-testing checklist (`tests/stage_1_2_user_test.md` with no Gate-3 CI duplication and Cold-Consumer Sandbox supporting both `--demo` and `--interactive` modes).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast`: **PASS** (`0` warnings; `debug` `56/56`, `minimal` `56/56`, `dev-asan` `56/56`, `dev-tsan` `56/56`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `56/56`, `scripts/bench.sh` `acquisition_bench` `0` hot-path allocs & `10,201.3 MS/s` analog / `9,322.6 MS/s` analog raw / `8,932.3 MS/s` digital envelope / `4,268.4 MS/s` digital RLE — all well above `200 MS/s` CI floor and `400 MS/s` target, `-L integration` `2/2` Stage `1.1` + Stage `1.2`, isolated `PORTMAP_HOME` check)
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_2_user_test.md` `--demo` + piped `--interactive` + include-root + `CODEOWNERS`): **PASS** (`tmp/sandbox/stage_1_2/` cleaned up)
+- **Handoff:** `tmp/handoff/1.2.4.md`

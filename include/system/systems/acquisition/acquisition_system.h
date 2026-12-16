@@ -69,6 +69,11 @@ class AcquisitionSystem final : public ws::systems::ISystem {
   // Thread-safe active state queries.
   [[nodiscard]] AcquisitionSystemSettings settings() const;
 
+  // Blocks until all queued and in-flight background persistence jobs complete
+  // (or until timeout expires). Returns true when fully drained.
+  bool flush_persistence(
+      std::chrono::milliseconds timeout = std::chrono::seconds(30));
+
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

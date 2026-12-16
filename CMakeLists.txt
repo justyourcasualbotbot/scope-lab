@@ -128,4 +128,46 @@ if(BUILD_TESTING)
       LABELS "integration"
       TIMEOUT 30
   )
+
+  add_executable(scope_lab_stage_1_2_integration_test
+    tests/integration/stage_1_2_hardware_acquisition_test.cpp
+  )
+  target_include_directories(scope_lab_stage_1_2_integration_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_stage_1_2_integration_test
+    PRIVATE
+      ws::sys::config
+      ws::sys::hardware
+      ws::sys::acquisition
+      nlohmann_json::nlohmann_json
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_stage_1_2_integration_test)
+
+  catch_discover_tests(scope_lab_stage_1_2_integration_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      LABELS "integration"
+      TIMEOUT 30
+  )
 endif()
+
+add_executable(acquisition_bench
+  tests/bench/acquisition_bench.cpp
+)
+target_include_directories(acquisition_bench
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}/src"
+)
+target_link_libraries(acquisition_bench
+  PRIVATE
+    ws::sys::acquisition
+)
+set_target_properties(acquisition_bench
+  PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bench"
+)
+scope_lab_apply_warnings(acquisition_bench)
