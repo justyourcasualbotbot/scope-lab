@@ -287,3 +287,15 @@
   - `scripts/ci.sh fast`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy`, `debug` `63/63`, `minimal` `63/63`, `dev-asan` `63/63`, `dev-tsan` `63/63`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
   - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `63/63`, `acquisition_bench` `0` hot-path allocs & `10,176.8 MS/s` analog / `10,260.8 MS/s` analog raw / `8,912.4 MS/s` digital envelope / `4,024.8 MS/s` digital RLE, `-L integration` `3/3`, isolated `PORTMAP_HOME` check)
   - Refreshed Gate 4B Sandbox (`./tmp/sandbox/stage_1_2/run_sandbox.sh --demo` `[1/8]–[8/8]` + piped `--interactive` incl. `p` + Section 2.1/2.2 checks): **PASS** (`tmp/sandbox/stage_1_2/` preserved ready for Gate 4B lead sign-off)
+
+---
+
+## Stage `1.2` — Closed (`2026-12-17`)
+
+- **Gate 3.5 (External AI Studio Review + Read-Only Review-Triage):**
+  - Initial pass (`0033c72..3f3a8b7`, lenses `code-concurrency`, `test-gap-spec-drift`): `ACCEPT=6 (BLOCKER=0, MAJOR=5, MINOR=1) | DEFER=1 | REJECT=0 | SPEC_GAP=1` (`tmp/handoff/gate3_5_stage_1_2_triage.md`).
+  - All 8 items resolved (including folded `#7` and Option A zero-copy 2-slab `PreviewEnvelopeReady` wiring `#8`, commit `764c034`); AI Studio re-check (`3f3a8b7..764c034`) returned **`NO FINDINGS`**.
+- **Gate 4A (Cold-Consumer Sandbox — Testing Sub-Agent):** **PASS** (`9/9` checks, `0` blockers, zero Gate-3 CI duplication; `tmp/handoff/gate4_stage_1_2.md`). All 4 non-blocking audit notes polished (`246f12c`) and re-verified across `scripts/ci.sh deep` (`63/63` CTest, `3/3` integration, DCE-proof `acquisition_bench` `10.2 GS/s` analog / `8.9 GS/s` digital with `0` hot-path allocs) + refreshed `--demo`/`--interactive` sandbox.
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-17`).
+- **Status:** Stage `1.2` (Protected `AcquisitionSystem`) **CLOSED** on `dev`. Ready for **Stage `1.3`** (`AnalysisSystem`, two-level `PluginRegistry`, Tier-1 plugins `basic_voltage`/`timing_edges`/`gpio_events`, golden fixtures, and mandatory dual User & Agent plugin docs — final stage of Phase 1).
+
