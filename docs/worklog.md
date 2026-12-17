@@ -312,3 +312,15 @@
   - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `70/70` tests, TSan concurrent `ListPlugins`/`RunAnalysis`/`ConfigChanged` stress)
   - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `70/70` tests)
 - **Handoff:** `tmp/handoff/1.3.1.md`
+
+
+---
+
+## Task `1.3.2` — Tier-1 Plugins (`basic_voltage`, `timing_edges`, `gpio_events`), Golden Fixtures & Phase 1 4-System Integration (`2026-12-18`)
+
+- **Scope:** Implemented all three stateless Tier-1 `IMeasurementPlugin` implementations (`src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp`) wired strictly behind `SCOPED_ENABLE_PLUGINS` + `SCOPED_PLUGIN_<NAME>` in `src/plugins/CMakeLists.txt` (zero static-init registration; `0` compiled plugins in `minimal`), committed three compact deterministic `soa_int16_le_v1` + `CaptureRawSidecar` golden fixtures (`tests/fixtures/{analog_sine_clipped,pwm_dual_ch,gpio_burst}.{bin,json}` loadable directly via `CaptureStore` 64B-aligned `mmap`), authored the Tier-1 plugin unit suite (`tests/unit/analysis/tier1_plugins_test.cpp`), and implemented the full Phase 1 4-system integration test (`tests/integration/stage_1_3_phase1_pipeline_test.cpp` wiring `ConfigSystem` + `HardwareSystem` [`MockDriver`] + `AcquisitionSystem` + `AnalysisSystem` over RAM, evicted cold `mmap`, `ConfigSystem::poll_watched_files()` hot-reload disable/restore, and reverse-order teardown).
+- **Verification (Gates 1–3):**
+  - `scripts/ci.sh fast`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `debug` `76/76`, `minimal` `73/73` [`0` built-in plugins], UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - Rebuilt sanitizer presets: `dev-asan` `76/76` (ASan+UBSan+LSan) & `dev-tsan` `76/76` (TSan): **PASS** (`0` warnings)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; `debug` `76/76`, `minimal` `73/73`, `dev-asan` `76/76`, `dev-tsan` `76/76`, Clang 21 `clang-tidy` `76/76`, `bench-release` `0` hot-path allocs & `10,435.2 MS/s` analog / `9,118.2 MS/s` digital envelope / `4,253.6 MS/s` digital RLE, `-L integration` `4/4` [Stages `1.1`, `1.2`, `1.3`], UI checks, isolated `PORTMAP_HOME` check)
+- **Handoff:** `tmp/handoff/1.3.2.md`

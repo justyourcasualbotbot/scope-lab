@@ -47,4 +47,27 @@ if(BUILD_TESTING)
     PROPERTIES
       TIMEOUT 30
   )
+
+  add_executable(scope_lab_tier1_plugins_test
+    "${CMAKE_SOURCE_DIR}/tests/unit/analysis/tier1_plugins_test.cpp"
+  )
+  target_include_directories(scope_lab_tier1_plugins_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_tier1_plugins_test
+    PRIVATE
+      ws-sys-analysis
+      ws::sys::acquisition
+      nlohmann_json::nlohmann_json
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_tier1_plugins_test)
+
+  catch_discover_tests(scope_lab_tier1_plugins_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      TIMEOUT 30
+  )
 endif()

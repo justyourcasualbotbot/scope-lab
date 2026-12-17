@@ -1,0 +1,58 @@
+{
+  "schema_version": "0.1.0",
+  "capture_id": "pwm_dual_ch",
+  "config_revision": 1,
+  "bin_format": "soa_int16_le_v1",
+  "metadata": {
+    "capture_id": "pwm_dual_ch",
+    "captured_at_ns": 1700000002000000000,
+    "sample_rate_hz": 10000000.0,
+    "sample_interval_ns": 100.0,
+    "num_samples": 4096,
+    "trigger_index": 0,
+    "t_start_ns": 0,
+    "t_end_ns": 409500,
+    "resolution_bits": 12,
+    "trigger_fired": true,
+    "analog_scales": [
+      {
+        "channel": "A",
+        "volts_per_count": 0.00015378937007874016,
+        "offset_volts": 0.0,
+        "range_mv": 5000,
+        "probe_attenuation": 1,
+        "coupling": "DC",
+        "clip_low": -32512,
+        "clip_high": 32512
+      },
+      {
+        "channel": "B",
+        "volts_per_count": 0.00015378937007874016,
+        "offset_volts": 0.0,
+        "range_mv": 5000,
+        "probe_attenuation": 1,
+        "coupling": "DC",
+        "clip_low": -32512,
+        "clip_high": 32512
+      }
+    ],
+    "enabled_digital_ports": []
+  },
+  "analog_stats": [
+    {
+      "channel": "A",
+      "min_v": 0.0,
+      "max_v": 3.3000123031496065,
+      "mean_v": 1.003458330950399,
+      "clipped": false
+    },
+    {
+      "channel": "B",
+      "min_v": 0.0,
+      "max_v": 3.3000123031496065,
+      "mean_v": 0.9833166542954332,
+      "clipped": false
+    }
+  ],
+  "digital_summary": []
+}
