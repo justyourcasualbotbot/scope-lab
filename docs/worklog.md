@@ -324,3 +324,15 @@
   - Rebuilt sanitizer presets: `dev-asan` `76/76` (ASan+UBSan+LSan) & `dev-tsan` `76/76` (TSan): **PASS** (`0` warnings)
   - `scripts/ci.sh deep`: **PASS** (`0` warnings; `debug` `76/76`, `minimal` `73/73`, `dev-asan` `76/76`, `dev-tsan` `76/76`, Clang 21 `clang-tidy` `76/76`, `bench-release` `0` hot-path allocs & `10,435.2 MS/s` analog / `9,118.2 MS/s` digital envelope / `4,253.6 MS/s` digital RLE, `-L integration` `4/4` [Stages `1.1`, `1.2`, `1.3`], UI checks, isolated `PORTMAP_HOME` check)
 - **Handoff:** `tmp/handoff/1.3.2.md`
+
+
+---
+
+## Task `1.3.3` — Mandatory Dual Tier-1 Plugin Docs, Doc Indexes & Stage `1.3` Gate-4 Checklist (`2026-12-18`)
+
+- **Scope:** Authored mandatory dual Tier-1 plugin documentation across `docs/user/plugins/{overview,basic_voltage,timing_edges,gpio_events}.md` (task-oriented human guides with zero internal process jargon) and `docs/agent/plugins/{authoring-guide,basic_voltage,timing_edges,gpio_events}.md` (compact schema references with verbatim Draft-07 `params_schema`, CLI/REST examples, exact output fields/units, warnings, and error codes), updated `docs/user/README.md` and `docs/agent/README.md` indexes converting the 4 newly authored Tier-1 plugin rows to live relative links (**Available**) while leaving upcoming rows in code formatting, and created `tests/stage_1_3_user_test.md` (strict No-Gate-3-Redundancy per `docs/testing_spec.md` §9.2–§9.3, Cold-Consumer Sandbox with `--demo`, `--interactive`, and `--dump-schemas` modes, `minimal` zero-plugin probe, include-root/system isolation checks, and automated dual-doc cold-reader + live Draft-07 schema parity audit).
+- **Verification (Gates 1–3 & Sandbox Dry-Run):**
+  - Doc hygiene & link check across all 11 touched docs (`docs/user/`, `docs/agent/`, `tests/stage_1_3_user_test.md`): **PASS** (`60/60` relative links valid, `0` host absolute paths, `0` internal process jargon in `docs/user/`, `3/3` live `ListPlugins` Draft-07 `params_schema` exact matches).
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_3_user_test.md` `--demo`, piped `--interactive`, `minimal` zero-plugin probe, include-root/system isolation, `#pragma once` ban, live schema parity; `tmp/sandbox/stage_1_3*` cleaned up): **PASS** (`0` warnings).
+  - `scripts/ci.sh fast`: **PASS** (`9s`, `0` warnings; `lint.sh`, `debug` `76/76`, `minimal` `73/73`, `dev-asan` `76/76`, `dev-tsan` `76/76`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`).
+- **Handoff:** `tmp/handoff/1.3.3.md`

@@ -31,10 +31,10 @@ Every plugin ships with both a human user guide here and a matching AI agent ref
 
 | Guide | Category | Status | Scope |
 |---|---|---|---|
-| `plugins/overview.md` | Core | Planned — coming soon | Enabling/disabling plugins at build (`SCOPED_PLUGIN_*`) and runtime (`enabled_plugins`) |
-| `plugins/basic_voltage.md` | Measurement | Planned — coming soon | Analog rail measurements (`v_min`, `v_max`, `v_pp`, `v_mean`, `v_rms`, clipping) |
-| `plugins/timing_edges.md` | Measurement | Planned — coming soon | Frequency, period, duty cycle, rise/fall times, and 2-channel `delta_t_ns` phase/skew |
-| `plugins/gpio_events.md` | Measurement | Planned — coming soon | 16-channel MSO & analog Schmitt edge counts, pulse widths, and RLE summaries |
+| [`plugins/overview.md`](plugins/overview.md) | Core | **Available** | Enabling/disabling plugins at build (`SCOPED_PLUGIN_*`) and runtime (`enabled_plugins`) |
+| [`plugins/basic_voltage.md`](plugins/basic_voltage.md) | Measurement | **Available** | Analog rail measurements (`v_min`, `v_max`, `v_pp`, `v_mean`, `v_rms`, `v_ac_rms`, clipping) |
+| [`plugins/timing_edges.md`](plugins/timing_edges.md) | Measurement | **Available** | Frequency, period, duty cycle, rise/fall times, and 2-channel `delta_t_ns` phase/skew |
+| [`plugins/gpio_events.md`](plugins/gpio_events.md) | Measurement | **Available** | 16-channel MSO & analog Schmitt edge counts, pulse widths, and RLE summaries |
 | `plugins/diff_channel.md` | Math | Planned — coming soon | Differential math channel (`A - B`) for CAN, RS-485, and floating signals |
 | `plugins/decode_uart.md` | Protocol Decoder | Planned — coming soon | UART serial protocol decoder (baud, data/parity/stop bits, framing & parity errors) |
 | `plugins/decode_spi.md` | Protocol Decoder | Planned — coming soon | SPI Modes 0–3 multi-byte decoder (`CS`, `CLK`, `MOSI`, `MISO`) |

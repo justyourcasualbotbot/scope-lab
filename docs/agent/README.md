@@ -21,10 +21,10 @@ Every plugin delivers both a human guide under `docs/user/plugins/<name>.md` and
 
 | Reference | Category | Status | Scope |
 |---|---|---|---|
-| `plugins/authoring-guide.md` | Core | Planned — coming soon | Stateless C++23 plugin interfaces (`IMeasurementPlugin`, `IMathPlugin`, `IDecoderPlugin`), `SCOPED_PLUGIN_*` CMake registration, golden fixtures, and dual-doc checklist |
-| `plugins/basic_voltage.md` | Measurement | Planned — coming soon | Exact JSON params, `scope-cli analyze` invocation, and output schema for `basic_voltage` |
-| `plugins/timing_edges.md` | Measurement | Planned — coming soon | Exact JSON params, `scope-cli analyze` invocation, and output schema for `timing_edges` |
-| `plugins/gpio_events.md` | Measurement | Planned — coming soon | Exact JSON params, `scope-cli analyze` invocation, and output schema for `gpio_events` |
+| [`plugins/authoring-guide.md`](plugins/authoring-guide.md) | Core | **Available** | Stateless C++23 plugin interfaces (`IMeasurementPlugin`, `IMathPlugin`, `IDecoderPlugin`), `SCOPED_PLUGIN_*` CMake registration, golden fixtures, and dual-doc checklist |
+| [`plugins/basic_voltage.md`](plugins/basic_voltage.md) | Measurement | **Available** | Exact JSON params, `scope-cli analyze` invocation, and output schema for `basic_voltage` |
+| [`plugins/timing_edges.md`](plugins/timing_edges.md) | Measurement | **Available** | Exact JSON params, `scope-cli analyze` invocation, and output schema for `timing_edges` |
+| [`plugins/gpio_events.md`](plugins/gpio_events.md) | Measurement | **Available** | Exact JSON params, `scope-cli analyze` invocation, and output schema for `gpio_events` |
 | `plugins/diff_channel.md` | Math | Planned — coming soon | Exact JSON params, `scope-cli analyze` invocation, and output schema for `diff_channel` |
 | `plugins/decode_uart.md` | Protocol Decoder | Planned — coming soon | Exact JSON params, `scope-cli analyze` invocation, and output schema for `decode_uart` |
 | `plugins/decode_spi.md` | Protocol Decoder | Planned — coming soon | Exact JSON params, `scope-cli analyze` invocation, and output schema for `decode_spi` |
