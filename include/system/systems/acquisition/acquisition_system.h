@@ -41,10 +41,6 @@ struct AcquisitionSystemOptions {
   // Bounded depth for AcquisitionSystem work admission (bounded rejection with
   // AcquisitionErrorCode::QueueFull on overflow).
   std::size_t max_queue_depth = 64;
-
-  // Optional test hook invoked on the preview decimator thread immediately
-  // before decimating a preview slab from the 1-slot drop-oldest mailbox.
-  std::function<void()> on_preview_decimate_hook;
 };
 
 class AcquisitionSystem final : public ws::systems::ISystem {
@@ -91,6 +87,11 @@ class AcquisitionSystem final : public ws::systems::ISystem {
 // admission to acquisition.work (preserving concurrent in-flight RequestIdCache
 // deduplication and immediate CachedHit responses) and awaits the returned
 // CaptureSubmission future on the caller's thread.
+//
+// On bus, timeout, or upstream hardware failures, returns a CaptureError with
+// is_upstream_error() == true: callers must treat wire_domain() and wire_code()
+// as the canonical machine-readable identifiers and only switch on error.code
+// when !is_upstream_error().
 [[nodiscard]] inline CaptureResult request_capture_sync(
     ws::Bus& bus, RequestCapture req,
     std::chrono::milliseconds timeout = std::chrono::seconds{65},
@@ -98,30 +99,32 @@ class AcquisitionSystem final : public ws::systems::ISystem {
   auto sub_res = bus.send_request<RequestCapture::Response>(
       std::move(req), std::move(opts), timeout);
   if (!sub_res.has_value()) {
-    if (sub_res.error().code == ws::BusErrorCode::QueueFull) {
+    const auto& bus_err = sub_res.error();
+    const auto bus_source =
+        (bus_err.source.has_value() && !bus_err.source->empty())
+            ? bus_err.source
+            : std::optional<std::string>(std::string("bus"));
+    if (bus_err.code == ws::BusErrorCode::QueueFull) {
       return std::unexpected(CaptureError{
           .error = ws::make_error(AcquisitionErrorCode::QueueFull,
-                                  ws::format_bus_error(sub_res.error()),
-                                  std::string("acquisition")),
+                                  bus_err.message, bus_source, bus_err.context),
           .upstream_domain = std::string("bus"),
           .upstream_code = std::string("QueueFull"),
       });
     }
-    if (sub_res.error().code == ws::BusErrorCode::Timeout) {
+    if (bus_err.code == ws::BusErrorCode::Timeout) {
       return std::unexpected(CaptureError{
           .error = ws::make_error(AcquisitionErrorCode::CaptureNotFound,
-                                  ws::format_bus_error(sub_res.error()),
-                                  std::string("acquisition")),
+                                  bus_err.message, bus_source, bus_err.context),
           .upstream_domain = std::string("hardware"),
           .upstream_code = std::string("CaptureTimeout"),
       });
     }
     return std::unexpected(CaptureError{
         .error = ws::make_error(AcquisitionErrorCode::CaptureNotFound,
-                                ws::format_bus_error(sub_res.error()),
-                                std::string("acquisition")),
+                                bus_err.message, bus_source, bus_err.context),
         .upstream_domain = std::string("bus"),
-        .upstream_code = std::string(ws::to_string(sub_res.error().code)),
+        .upstream_code = std::string(ws::to_string(bus_err.code)),
     });
   }
   if (!sub_res->has_value()) {

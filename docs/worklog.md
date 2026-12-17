@@ -272,3 +272,18 @@
   - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `63/63`, DCE-hardened `acquisition_bench` `0` hot-path allocs & `10,518.4 MS/s` analog raw / `10,169.0 MS/s` analog / `8,699.4 MS/s` digital envelope / `3,969.3 MS/s` digital RLE, `-L integration` `3/3` Stage `1.1` + Stage `1.2`, isolated `PORTMAP_HOME` check)
   - Cold-Consumer Sandbox dry-run (`tests/stage_1_2_user_test.md` `--demo` + piped `--interactive`, structured `wire_code() == "ManualLockActive"`): **PASS** (`tmp/sandbox/stage_1_2/` cleaned up)
 - **Handoff:** `tmp/handoff/1.2.4-gate3_5-fixes.md`
+
+
+---
+
+## Stage `1.2` Gate 4A Polish — Non-Blocking Audit Notes `#1–#4` (`2026-12-17`)
+
+- **Scope:** Addressed all 4 non-blocking Cold-Consumer Audit notes from `tmp/handoff/gate4_stage_1_2.md`:
+  1. **Clean `format_capture_error()` aligned with `ws::format_error`:** Preserved raw unprefixed `message`, `source`, and `context` when wrapping upstream `HardwareError` / `BusError` into `CaptureError` (`src/systems/acquisition/acquisition_system.cpp`, `include/system/systems/acquisition/acquisition_system.h`), and updated `format_capture_error()` (`include/system/systems/acquisition/acquisition_types.h`) to delegate to `ws::format_error` (`"<wire_code>: <message> [<source>]"` with `<wire_domain>` fallback and zero duplicated prefix). Verified non-duplication across all 12 `HardwareErrorCode` values in `tests/unit/acquisition/acquisition_system_test.cpp`.
+  2. **`CaptureError::is_upstream_error()` & canonical wire-code contract:** Added `is_upstream_error()` on `CaptureError` and `CaptureFailed` and documented on `CaptureError`, `CaptureSubmission::wait_for()`, and `request_capture_sync()` that `wire_domain()`/`wire_code()` are canonical whenever `is_upstream_error()` is true and `error.code` should only be switched on when `!is_upstream_error()`.
+  3. **Removed test-only hook from public `AcquisitionSystemOptions`:** Removed `on_preview_decimate_hook` from `include/system/systems/acquisition/acquisition_system.h` and replaced it with an internal-only seam (`src/details/systems/acquisition/preview_decimator_hook.h` + `ScopedPreviewDecimateHook`) used solely by `tests/unit/acquisition/acquisition_system_test.cpp` so the 1-slot drop-oldest preview decimation test remains 100% deterministic and TSan-clean with zero public-API test hooks.
+  4. **Aligned `tests/stage_1_2_user_test.md` & refreshed Gate 4B sandbox:** Added `[8/8]` 2-slab `PreviewEnvelopeReady` pinned-capture isolation (`--demo` and interactive option `p`), added the negative `<isystem.h>` user-only include-root check in Section 2.1, updated expected `format_capture_error()` formatting, and rebuilt/re-verified `tmp/sandbox/stage_1_2/run_sandbox.sh` against the fresh `build/debug` archives.
+- **Verification (Gates 1–3 & Gate 4B Sandbox):**
+  - `scripts/ci.sh fast`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy`, `debug` `63/63`, `minimal` `63/63`, `dev-asan` `63/63`, `dev-tsan` `63/63`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `63/63`, `acquisition_bench` `0` hot-path allocs & `10,176.8 MS/s` analog / `10,260.8 MS/s` analog raw / `8,912.4 MS/s` digital envelope / `4,024.8 MS/s` digital RLE, `-L integration` `3/3`, isolated `PORTMAP_HOME` check)
+  - Refreshed Gate 4B Sandbox (`./tmp/sandbox/stage_1_2/run_sandbox.sh --demo` `[1/8]–[8/8]` + piped `--interactive` incl. `p` + Section 2.1/2.2 checks): **PASS** (`tmp/sandbox/stage_1_2/` preserved ready for Gate 4B lead sign-off)

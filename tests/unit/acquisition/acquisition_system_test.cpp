@@ -28,6 +28,8 @@
 #include <utility>
 #include <vector>
 
+#include "details/systems/acquisition/preview_decimator_hook.h"
+
 namespace {
 
 using ws::systems::Health;
@@ -48,6 +50,8 @@ using ws::systems::acquisition::CaptureSubmission;
 using ws::systems::acquisition::CaptureSummary;
 using ws::systems::acquisition::CaptureViewRef;
 using ws::systems::acquisition::EnvelopePayload;
+using ws::systems::acquisition::format_acquisition_error;
+using ws::systems::acquisition::format_capture_error;
 using ws::systems::acquisition::GetCaptureEnvelope;
 using ws::systems::acquisition::GetCaptureMetadata;
 using ws::systems::acquisition::GetCaptureSlice;
@@ -719,9 +723,12 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
         request_capture_sync(bus, RequestCapture{.num_samples = 2049U},
                              std::chrono::milliseconds{5000});
     REQUIRE_FALSE(res.has_value());
+    REQUIRE_FALSE(res.error().is_upstream_error());
     REQUIRE(res.error().error.code ==
             AcquisitionErrorCode::SampleLimitExceeded);
     REQUIRE(res.error().wire_code() == "SampleLimitExceeded");
+    REQUIRE(format_capture_error(res.error()) ==
+            format_acquisition_error(res.error().error));
     REQUIRE(mock_hw.capture_calls() == 0U);
   }
 
@@ -880,9 +887,12 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
     auto hw_qf = request_capture_sync(bus, RequestCapture{.persist = false},
                                       std::chrono::milliseconds{5000});
     REQUIRE_FALSE(hw_qf.has_value());
+    REQUIRE(hw_qf.error().is_upstream_error());
     REQUIRE(hw_qf.error().error.code == AcquisitionErrorCode::QueueFull);
     REQUIRE(hw_qf.error().wire_domain() == "hardware");
     REQUIRE(hw_qf.error().wire_code() == "QueueFull");
+    REQUIRE(format_capture_error(hw_qf.error()) ==
+            "QueueFull: Injected mock hardware error [mock_hw]");
     mock_hw.set_inject_error(std::nullopt);
 
     // Saturate capture worker queue (1 in-flight + 2 queued = capacity 2).
@@ -1257,16 +1267,35 @@ TEST_CASE(
         bus, RequestCapture{.request_id = req_id, .persist = false},
         std::chrono::milliseconds{5000});
     REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().is_upstream_error());
     REQUIRE(res.error().upstream_domain.value_or("") == "hardware");
     REQUIRE(res.error().upstream_code.value_or("") == expected_name);
     REQUIRE(res.error().wire_domain() == "hardware");
     REQUIRE(res.error().wire_code() == expected_name);
+    REQUIRE(res.error().error.message.value_or("") ==
+            "Injected mock hardware error");
+    REQUIRE(res.error().error.source.value_or("") == "mock_hw");
+
+    const std::string formatted = format_capture_error(res.error());
+    REQUIRE(formatted == std::string(expected_name) +
+                             ": Injected mock hardware error [mock_hw]");
+    REQUIRE(formatted.find(expected_name) == 0U);
+    REQUIRE(formatted.find(expected_name, expected_name.size()) ==
+            std::string::npos);
+
+    // Empty error.source falls back to wire_domain() without duplication.
+    CaptureError no_source_err = res.error();
+    no_source_err.error.source = std::nullopt;
+    REQUIRE(format_capture_error(no_source_err) ==
+            std::string(expected_name) +
+                ": Injected mock hardware error [hardware]");
 
     ++expected_events;
     REQUIRE(observer.capture_failed.wait_for_count(
         expected_events, std::chrono::milliseconds{2000}));
     const auto ev = observer.capture_failed.snapshot().back();
     REQUIRE(ev.request_id == req_id);
+    REQUIRE(ev.is_upstream_error());
     REQUIRE(ev.wire_domain() == "hardware");
     REQUIRE(ev.wire_code() == expected_name);
   }
@@ -1390,18 +1419,31 @@ TEST_CASE(
   std::condition_variable hook_cv;
   bool block_decimator = false;
   bool decimator_blocked = false;
-  AcquisitionSystemOptions opts;
-  opts.on_preview_decimate_hook = [&]() {
-    std::unique_lock lk(hook_mutex);
-    if (block_decimator) {
-      decimator_blocked = true;
-      hook_cv.notify_all();
-      hook_cv.wait(lk, [&]() { return !block_decimator; });
-      decimator_blocked = false;
-    }
-  };
 
-  AcquisitionSystem acq(bus, std::move(opts));
+  AcquisitionSystem acq(bus);
+  ws::systems::acquisition::detail::ScopedPreviewDecimateHook preview_hook(
+      acq, [&]() {
+        std::unique_lock lk(hook_mutex);
+        if (block_decimator) {
+          decimator_blocked = true;
+          hook_cv.notify_all();
+          hook_cv.wait(lk, [&]() { return !block_decimator; });
+          decimator_blocked = false;
+        }
+      });
+  struct UnblockGuard {
+    std::mutex& mu;
+    std::condition_variable& cv;
+    bool& block;
+    ~UnblockGuard() {
+      {
+        std::scoped_lock lk(mu);
+        block = false;
+      }
+      cv.notify_all();
+    }
+  } unblock_guard{.mu = hook_mutex, .cv = hook_cv, .block = block_decimator};
+
   REQUIRE(acq.initialize(cfg_path, "{}").has_value());
   REQUIRE(acq.start().has_value());
 

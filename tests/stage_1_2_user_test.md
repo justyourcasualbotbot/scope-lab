@@ -46,8 +46,8 @@ test -f build/debug/generated/include/user/user_types.h && echo "OK: user_types.
 ## 1. Cold-Consumer Sandbox (`tmp/sandbox/stage_1_2/` — `--demo` & `--interactive`)
 
 This sandbox compiles **strictly** against public headers (`<user_types.h>`, `<isystem.h>`, `<systems/config/config_system.h>`, `<systems/hardware/hardware_system.h>`, `<systems/acquisition/acquisition_system.h>`) and built `.a` archives — with **zero `src/` include paths** — and provides both:
-- **`--demo`**: deterministic end-to-end scripted walkthrough for Gate 4A (mixed-signal capture, viewport zoom/slice + `AgentInspectionRecorded`, RAM eviction -> cold 64B-aligned `mmap` reload, `request_id` dedup, `.bin`/`.json` raw stream export, Stage `1.1` config hot-reload carry-forward, and 4 fault triggers: analog clipping, `InvalidCaptureId`, `SampleLimitExceeded`, `ManualLockActive`).
-- **`--interactive`**: hands-on stdin menu/REPL for Gate 4B interactive exploration.
+- **`--demo`**: deterministic end-to-end scripted walkthrough for Gate 4A (`[1/8]`–`[8/8]`: mixed-signal capture, viewport zoom/slice + `AgentInspectionRecorded`, `request_id` dedup, RAM eviction -> cold 64B-aligned `mmap` reload, `.bin`/`.json` raw stream export, Stage `1.1` config hot-reload carry-forward, 4 fault triggers — analog clipping, `InvalidCaptureId`, `SampleLimitExceeded`, `ManualLockActive` — with clean `ws::format_error`-aligned formatting, and 2-slab `PreviewEnvelopeReady` pinned-capture isolation).
+- **`--interactive`**: hands-on stdin menu/REPL for Gate 4B interactive exploration (options `1`–`9`, `p` for 2-slab preview isolation probe, `0` to quit).
 
 ### 1.1 Build the Cold-Consumer Sandbox
 
@@ -183,6 +183,35 @@ struct InspectionTracker {
   }
 };
 
+struct PreviewTracker {
+  std::mutex mu;
+  std::condition_variable cv;
+  std::vector<PreviewEnvelopeReady> events;
+
+  void push(const PreviewEnvelopeReady& ev) {
+    {
+      std::scoped_lock lk(mu);
+      events.push_back(ev);
+    }
+    cv.notify_all();
+  }
+
+  std::size_t count() {
+    std::scoped_lock lk(mu);
+    return events.size();
+  }
+
+  bool wait_for(std::size_t target, std::chrono::milliseconds timeout) {
+    std::unique_lock lk(mu);
+    return cv.wait_for(lk, timeout, [&]() { return events.size() >= target; });
+  }
+
+  std::vector<PreviewEnvelopeReady> snapshot() {
+    std::scoped_lock lk(mu);
+    return events;
+  }
+};
+
 const std::string kMixedSignalOverride = R"({
   "num_samples": 4096,
   "sample_rate_hz": 10000000.0,
@@ -307,13 +336,106 @@ int fail(const std::string& msg) {
   return 1;
 }
 
+bool run_preview_isolation_probe(ws::Bus& bus, AcquisitionSystem& acq_sys,
+                                 PreviewTracker& previews) {
+  const std::uint32_t ring_slabs = acq_sys.settings().capture_ring_slabs;
+  std::vector<CaptureViewRef> pinned;
+  pinned.reserve(ring_slabs);
+
+  for (std::uint32_t i = 0; i < ring_slabs; ++i) {
+    auto cap = request_capture_sync(bus, RequestCapture{.persist = false},
+                                    std::chrono::milliseconds{5000});
+    if (!cap.has_value()) {
+      std::cerr << "  Pin setup capture " << i
+                << " failed: " << format_capture_error(cap.error()) << '\n';
+      return false;
+    }
+    auto view = bus.send_request<AcquisitionResult<CaptureViewRef>>(
+        GetCaptureView{.capture_id = cap->capture_id}, {},
+        std::chrono::milliseconds{2000});
+    if (!view.has_value() || !view->has_value() || !(*view)->is_in_ram()) {
+      std::cerr << "  Pin setup GetCaptureView " << i << " failed\n";
+      return false;
+    }
+    pinned.push_back(std::move(**view));
+  }
+
+  // With all capture_ring_slabs pinned, another RequestCapture must fail fast
+  // with native AcquisitionErrorCode::NoFreeSlab.
+  auto blocked_cap = request_capture_sync(bus, RequestCapture{.persist = false},
+                                          std::chrono::milliseconds{2000});
+  if (blocked_cap.has_value() || blocked_cap.error().is_upstream_error() ||
+      blocked_cap.error().error.code != AcquisitionErrorCode::NoFreeSlab) {
+    std::cerr << "  Expected NoFreeSlab while all " << ring_slabs
+              << " capture slabs are pinned\n";
+    return false;
+  }
+  std::cout << "  Pinned all " << ring_slabs
+            << " capture slabs -> RequestCapture rejected: "
+            << format_capture_error(blocked_cap.error()) << '\n';
+
+  // Isolated 2-slab preview pool must still serve single-frame and streaming
+  // PreviewEnvelopeReady while every capture slab remains pinned.
+  const std::size_t before_single = previews.count();
+  auto single_prv = bus.send_request<AcquisitionResult<PreviewEnvelopeReady>>(
+      CapturePreviewFrame{.bins = 64U}, {}, std::chrono::milliseconds{2000});
+  if (!single_prv.has_value() || !single_prv->has_value() ||
+      (*single_prv)->envelope.bin_count != 64U ||
+      (*single_prv)->envelope.analog.empty() ||
+      !previews.wait_for(before_single + 1U, std::chrono::milliseconds{2000})) {
+    std::cerr << "  CapturePreviewFrame failed while capture slabs pinned\n";
+    return false;
+  }
+  std::cout << "  CapturePreviewFrame OK while pinned: seq="
+            << (*single_prv)->sequence
+            << " bins=" << (*single_prv)->envelope.bin_count
+            << " analog_series=" << (*single_prv)->envelope.analog.size()
+            << '\n';
+
+  const std::size_t before_stream = previews.count();
+  auto start_res = bus.send_request<AcquisitionResult<void>>(
+      StartPreviewStream{.target_fps = 30U, .bins = 64U}, {},
+      std::chrono::milliseconds{2000});
+  if (!start_res.has_value() || !start_res->has_value()) {
+    std::cerr << "  StartPreviewStream failed\n";
+    return false;
+  }
+  const bool got_stream =
+      previews.wait_for(before_stream + 2U, std::chrono::milliseconds{2000});
+  auto stop_res = bus.send_request<AcquisitionResult<void>>(
+      StopPreviewStream{}, {}, std::chrono::milliseconds{2000});
+  if (!got_stream || !stop_res.has_value() || !stop_res->has_value()) {
+    std::cerr << "  StartPreviewStream / StopPreviewStream failed\n";
+    return false;
+  }
+  const auto snap = previews.snapshot();
+  const std::size_t delivered = snap.size() - before_stream;
+  std::cout << "  StartPreviewStream OK while pinned: delivered=" << delivered
+            << " seq=" << snap[before_stream].sequence << ".."
+            << snap.back().sequence
+            << " dropped=" << acq_sys.preview_frames_dropped() << '\n';
+
+  // Unpinning capture slabs restores normal RequestCapture admission.
+  pinned.clear();
+  auto restored = request_capture_sync(bus, RequestCapture{.persist = false},
+                                       std::chrono::milliseconds{5000});
+  if (!restored.has_value()) {
+    std::cerr << "  RequestCapture after unpin failed: "
+              << format_capture_error(restored.error()) << '\n';
+    return false;
+  }
+  std::cout << "  Unpinned capture slabs -> RequestCapture restored: "
+            << restored->capture_id << '\n';
+  return true;
+}
+
 int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
-             InspectionTracker& inspections,
+             InspectionTracker& inspections, PreviewTracker& previews,
              const std::filesystem::path& acq_cfg_path) {
   std::cout << "=== Stage 1.2 Cold-Consumer Sandbox (--demo) ===\n";
 
   // 1. Mixed-signal MockDriver capture
-  std::cout << "\n[1/7] Mixed-signal MockDriver capture (A, B, PORT0, PORT1)\n";
+  std::cout << "\n[1/8] Mixed-signal MockDriver capture (A, B, PORT0, PORT1)\n";
   auto cap1 = request_capture_sync(
       bus,
       RequestCapture{
@@ -329,7 +451,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
   const std::string first_id = cap1->capture_id;
 
   // 2. Viewport zoom & agent slice (+ AgentInspectionRecorded)
-  std::cout << "\n[2/7] Zoomed GetCaptureEnvelope & GetCaptureSlice "
+  std::cout << "\n[2/8] Zoomed GetCaptureEnvelope & GetCaptureSlice "
                "(is_agent_inspection=true)\n";
   const std::int64_t t0 = cap1->metadata.t_start_ns / 2;
   const std::int64_t t1 = cap1->metadata.t_end_ns / 2;
@@ -357,7 +479,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
             << " AgentInspectionRecorded=YES\n";
 
   // 3. request_id idempotency deduplication
-  std::cout << "\n[3/7] request_id deduplication check\n";
+  std::cout << "\n[3/8] request_id deduplication check\n";
   auto dedup = request_capture_sync(
       bus, RequestCapture{.request_id = std::string("demo-req-1")},
       std::chrono::milliseconds{2000});
@@ -369,7 +491,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
             << " deduplicated=true\n";
 
   // 4. RAM eviction -> cold 64B-aligned mmap reload
-  std::cout << "\n[4/7] RAM ring eviction -> cold 64B-aligned mmap reload\n";
+  std::cout << "\n[4/8] RAM ring eviction -> cold 64B-aligned mmap reload\n";
   const std::uint32_t extra = acq_sys.settings().capture_ring_slabs + 1U;
   for (std::uint32_t i = 0; i < extra; ++i) {
     auto c = request_capture_sync(bus, RequestCapture{.persist = true},
@@ -401,7 +523,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
             << " in_ram=false persisted=true 64B-aligned=true\n";
 
   // 5. Raw .bin / .json stream export
-  std::cout << "\n[5/7] OpenCaptureRawStream (.bin + .json sidecar)\n";
+  std::cout << "\n[5/8] OpenCaptureRawStream (.bin + .json sidecar)\n";
   auto bin_s = bus.send_request<AcquisitionResult<RawCaptureStreamInfo>>(
       OpenCaptureRawStream{.capture_id = first_id, .part = RawCapturePart::Bin},
       {}, std::chrono::milliseconds{2000});
@@ -425,7 +547,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
             << '\n';
 
   // 6. Stage 1.1 carry-forward: ConfigSystem live hot-reload -> AcquisitionSystem
-  std::cout << "\n[6/7] Stage 1.1 carry-forward: ConfigSystem hot-reload\n";
+  std::cout << "\n[6/8] Stage 1.1 carry-forward: ConfigSystem hot-reload\n";
   {
     std::ifstream in(acq_cfg_path);
     auto doc = nlohmann::json::parse(in);
@@ -446,7 +568,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
 
   // 7. Fault triggers: analog clipping, InvalidCaptureId, SampleLimitExceeded,
   //    ManualLockActive
-  std::cout << "\n[7/7] Fault triggers & formatted errors\n";
+  std::cout << "\n[7/8] Fault triggers & formatted errors\n";
   if (!run_clipping_fault_probe(acq_cfg_path)) {
     return fail("Analog clipping fault probe failed");
   }
@@ -466,10 +588,10 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
       RequestCapture{.num_samples =
                          acq_sys.settings().max_samples_per_capture + 1U},
       std::chrono::milliseconds{2000});
-  if (over_limit.has_value() ||
+  if (over_limit.has_value() || over_limit.error().is_upstream_error() ||
       over_limit.error().error.code !=
           AcquisitionErrorCode::SampleLimitExceeded) {
-    return fail("Expected SampleLimitExceeded");
+    return fail("Expected native SampleLimitExceeded");
   }
   std::cout << "  [FAULT: SampleLimitExceeded] "
             << format_capture_error(over_limit.error()) << '\n';
@@ -483,7 +605,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
   auto locked_cap = request_capture_sync(bus, RequestCapture{.persist = false},
                                          std::chrono::milliseconds{2000});
   const bool saw_manual_lock =
-      !locked_cap.has_value() &&
+      !locked_cap.has_value() && locked_cap.error().is_upstream_error() &&
       locked_cap.error().wire_domain() == "hardware" &&
       locked_cap.error().wire_code() == "ManualLockActive";
   (void)bus.send_request<HardwareResult<LeaseOperationResult>>(
@@ -492,8 +614,19 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
   if (!saw_manual_lock) {
     return fail("Expected ManualLockActive while Manual lease active");
   }
-  std::cout << "  [FAULT: ManualLockActive] "
-            << format_capture_error(locked_cap.error()) << '\n';
+  const std::string formatted_lock = format_capture_error(locked_cap.error());
+  if (formatted_lock.find("ManualLockActive") != 0U ||
+      formatted_lock.find("ManualLockActive", 16U) != std::string::npos) {
+    return fail("Unexpected duplicated prefix in format_capture_error: " +
+                formatted_lock);
+  }
+  std::cout << "  [FAULT: ManualLockActive] " << formatted_lock << '\n';
+
+  // 8. 2-slab PreviewEnvelopeReady pinned-capture isolation
+  std::cout << "\n[8/8] 2-slab PreviewEnvelopeReady pinned-capture isolation\n";
+  if (!run_preview_isolation_probe(bus, acq_sys, previews)) {
+    return fail("2-slab PreviewEnvelopeReady pinned-capture isolation failed");
+  }
 
   std::cout
       << "\nPASS: Stage 1.2 cold-consumer sandbox --demo verified all paths.\n";
@@ -501,6 +634,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
 }
 
 int run_interactive(ws::Bus& bus, AcquisitionSystem& acq_sys,
+                    PreviewTracker& previews,
                     const std::filesystem::path& acq_cfg_path) {
   std::cout << "=== Stage 1.2 Cold-Consumer Sandbox (--interactive) ===\n";
   bool manual_locked = false;
@@ -520,6 +654,7 @@ int run_interactive(ws::Bus& bus, AcquisitionSystem& acq_sys,
         << "  7) Trigger fault: InvalidCaptureId (../etc/passwd)\n"
         << "  8) Trigger fault: SampleLimitExceeded\n"
         << "  9) Eviction burst (capture_ring_slabs + 2) & cold mmap check\n"
+        << "  p) Probe 2-slab PreviewEnvelopeReady isolation (pin all capture slabs)\n"
         << "  0) Quit\n"
         << "Select> " << std::flush;
   };
@@ -710,6 +845,10 @@ int run_interactive(ws::Bus& bus, AcquisitionSystem& acq_sys,
                   << oldest << " reloaded via cold mmap (in_ram="
                   << ((*v)->is_in_ram() ? "true" : "false") << ")\n";
       }
+    } else if (choice == 'p' || choice == 'P') {
+      const bool ok = run_preview_isolation_probe(bus, acq_sys, previews);
+      std::cout << "  2-slab preview isolation probe: "
+                << (ok ? "PASS" : "FAIL") << '\n';
     } else {
       std::cout << "  Unknown option '" << line << "'\n";
     }
@@ -748,6 +887,7 @@ int main(int argc, char** argv) {
 
   ws::Bus bus;
   InspectionTracker inspections;
+  PreviewTracker previews;
   auto obs_ep_res = bus.create_endpoint(ws::EndpointConfig{
       .name = "sandbox_observer",
       .queue_capacity = 64,
@@ -761,7 +901,10 @@ int main(int argc, char** argv) {
       obs_ep, [&](const AgentInspectionRecorded& ev) {
         inspections.push(ev.inspection);
       });
-  if (!h_insp.has_value() || !obs_ep->start_worker().has_value()) {
+  auto h_prv = bus.subscribe<PreviewEnvelopeReady>(
+      obs_ep, [&](const PreviewEnvelopeReady& ev) { previews.push(ev); });
+  if (!h_insp.has_value() || !h_prv.has_value() ||
+      !obs_ep->start_worker().has_value()) {
     return fail("observer setup failed");
   }
 
@@ -804,12 +947,13 @@ int main(int argc, char** argv) {
 
   const int rc =
       (mode == "--demo")
-          ? run_demo(bus, cfg_sys, acq_sys, inspections, acq_cfg_path)
-          : run_interactive(bus, acq_sys, acq_cfg_path);
+          ? run_demo(bus, cfg_sys, acq_sys, inspections, previews, acq_cfg_path)
+          : run_interactive(bus, acq_sys, previews, acq_cfg_path);
 
   (void)acq_sys.stop();
   (void)hw_sys.stop();
   (void)cfg_sys.stop();
+  h_prv->unsubscribe();
   h_insp->unsubscribe();
   (void)obs_ep->stop_and_drain();
   return rc;
@@ -841,7 +985,8 @@ EOF
 - [ ] RAM eviction burst (`capture_ring_slabs + 2` captures) evicts the earliest capture (`in_ram=false`, `persisted=true`) and reloads it via 64B-aligned cold `mmap`.
 - [ ] `OpenCaptureRawStream` streams `.bin` (`SCOPBIN1`) and `.json` sidecar payloads cleanly.
 - [ ] Stage `1.1` carry-forward: `ConfigSystem::poll_watched_files()` hot-reloads `default_envelope_bins=512` live into `AcquisitionSystem`.
-- [ ] All 4 fault triggers produce clear formatted errors / flags: analog clipping (`clipped=true`), `InvalidCaptureId` (`../etc/passwd`), `SampleLimitExceeded`, and `ManualLockActive`.
+- [ ] All 4 fault triggers produce clean `ws::format_error`-aligned formatted errors / flags (zero duplicated code prefix, e.g. `ManualLockActive: ... [hardware.lease_lock]` and `SampleLimitExceeded: ... [acquisition]`): analog clipping (`clipped=true`), `InvalidCaptureId` (`../etc/passwd`), `SampleLimitExceeded`, and `ManualLockActive`.
+- [ ] `[8/8]` 2-slab `PreviewEnvelopeReady` pinned-capture isolation succeeds: pinning all `4` `capture_ring_slabs` causes `RequestCapture` to reject with `NoFreeSlab: ... [acquisition]`, while `CapturePreviewFrame` and `StartPreviewStream`/`StopPreviewStream` still deliver `PreviewEnvelopeReady` frames cleanly, and unpinning restores `RequestCapture`.
 - [ ] Output ends with `PASS: Stage 1.2 cold-consumer sandbox --demo verified all paths.`
 
 ### 1.3 Run `--interactive` Mode (Gate 4B Hands-On Exploration)
@@ -852,10 +997,10 @@ EOF
 '
 ```
 
-*(For non-TTY / scripted sanity check, pipe menu commands such as `printf "1\n2\n-50000 50000 32\n3\n4\n5\n6\n6\n7\n8\n9\n0\n" | ...`.)*
+*(For non-TTY / scripted sanity check, pipe menu commands such as `printf "1\n2\n-50000 50000 32\n3\n4\n5\n6\n6\n7\n8\n9\np\n3\n0\n" | ...`.)*
 
 **Expected outcomes:**
-- [ ] Reviewer can interactively trigger captures, enter custom `[t_start_ns, t_end_ns]` + `bins` viewports, inspect `in_ram`/`persisted` capture listings, inspect `.json` sidecar + `.bin` magic, toggle `Manual` lease lock, inject clipping / traversal / sample-limit faults, and exit cleanly via `0`.
+- [ ] Reviewer can interactively trigger captures, enter custom `[t_start_ns, t_end_ns]` + `bins` viewports, inspect `in_ram`/`persisted` capture listings, inspect `.json` sidecar + `.bin` magic, toggle `Manual` lease lock, inject clipping / traversal / sample-limit faults, probe 2-slab `PreviewEnvelopeReady` isolation (`p`), and exit cleanly via `0`.
 
 ### 1.4 Clean Up Temporary Sandbox
 
@@ -882,18 +1027,29 @@ int main() {
   ws::systems::acquisition::CaptureViewRef view{};
   const auto err_name = ws::systems::acquisition::to_string(
       ws::systems::acquisition::AcquisitionErrorCode::NoFreeSlab);
+  const auto cap_err = ws::systems::acquisition::CaptureError::from_acquisition(
+      ws::make_error(ws::systems::acquisition::AcquisitionErrorCode::NoFreeSlab,
+                     "No free capture slab", "acquisition"));
+  const auto formatted =
+      ws::systems::acquisition::format_capture_error(cap_err);
   const bool valid_id = ws::systems::acquisition::is_valid_capture_id("cap-1");
   const bool bad_id =
       ws::systems::acquisition::is_valid_capture_id("../escape");
-  return (summary.in_ram && !view.valid() && !err_name.empty() && valid_id &&
+  return (summary.in_ram && !view.valid() && !err_name.empty() &&
+          !cap_err.is_upstream_error() && !formatted.empty() && valid_id &&
           !bad_id)
              ? 0
              : 1;
 }
 EOF
 
-cat <<'EOF' > tmp/sandbox/stage_1_2_inc/user_only_fail.cpp
+cat <<'EOF' > tmp/sandbox/stage_1_2_inc/user_only_fail_acq.cpp
 #include <systems/acquisition/acquisition_system.h>
+int main() { return 0; }
+EOF
+
+cat <<'EOF' > tmp/sandbox/stage_1_2_inc/user_only_fail_isystem.cpp
+#include <isystem.h>
 int main() { return 0; }
 EOF
 
@@ -910,18 +1066,30 @@ EOF
       -I include/user \
       -I build/debug/generated/include/user \
       -isystem /ws/ws-libs/ws-error-cpp23/include \
-      tmp/sandbox/stage_1_2_inc/user_only_fail.cpp 2>/dev/null; then
+      tmp/sandbox/stage_1_2_inc/user_only_fail_acq.cpp 2>/dev/null; then
     echo "FAIL: user include root unexpectedly resolved acquisition_system.h" >&2
     exit 1
   else
-    echo "PASS: user include root rejected include/system/ header as required"
+    echo "PASS: user include root rejected <systems/acquisition/acquisition_system.h> as required"
+  fi
+
+  if g++ -std=c++23 -fsyntax-only \
+      -I include/user \
+      -I build/debug/generated/include/user \
+      -isystem /ws/ws-libs/ws-error-cpp23/include \
+      tmp/sandbox/stage_1_2_inc/user_only_fail_isystem.cpp 2>/dev/null; then
+    echo "FAIL: user include root unexpectedly resolved <isystem.h>" >&2
+    exit 1
+  else
+    echo "PASS: user include root rejected <isystem.h> as required"
   fi
 '
 rm -rf tmp/sandbox/stage_1_2_inc
 ```
 
 - [ ] `user_only_ok.cpp` compiles cleanly under `-Wall -Wextra -Wpedantic -Werror` with only `scope_lab::user_headers`.
-- [ ] `user_only_fail.cpp` fails to resolve `<systems/acquisition/acquisition_system.h>` under user-only include paths.
+- [ ] `user_only_fail_acq.cpp` fails to resolve `<systems/acquisition/acquisition_system.h>` under user-only include paths.
+- [ ] `user_only_fail_isystem.cpp` fails to resolve `<isystem.h>` under user-only include paths.
 
 ### 2.2 Verify System Isolation, Named Include Guards & `CODEOWNERS`
 

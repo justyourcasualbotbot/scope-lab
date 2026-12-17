@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -30,6 +31,7 @@
 #include "details/systems/acquisition/analog_decimator.h"
 #include "details/systems/acquisition/capture_store.h"
 #include "details/systems/acquisition/digital_compressor.h"
+#include "details/systems/acquisition/preview_decimator_hook.h"
 #include "details/systems/acquisition/request_id_cache.h"
 #include "details/systems/acquisition/slab_pool.h"
 
@@ -926,11 +928,38 @@ parse_acquisition_config_override(
   };
 }
 
+struct PreviewHookRegistry {
+  std::mutex mutex;
+  std::atomic<std::size_t> active_count{0};
+  std::unordered_map<const AcquisitionSystem*, std::function<void()>> hooks;
+};
+
+[[nodiscard]] PreviewHookRegistry& preview_hook_registry() noexcept {
+  static PreviewHookRegistry registry;
+  return registry;
+}
+
+void invoke_preview_decimate_hook(const AcquisitionSystem* owner) {
+  auto& reg = preview_hook_registry();
+  if (reg.active_count.load(std::memory_order_acquire) == 0U ||
+      owner == nullptr) {
+    return;
+  }
+  std::function<void()> hook;
+  {
+    std::scoped_lock lk(reg.mutex);
+    if (const auto it = reg.hooks.find(owner); it != reg.hooks.end()) {
+      hook = it->second;
+    }
+  }
+  if (hook) {
+    hook();
+  }
+}
+
 [[nodiscard]] CaptureError translate_hardware_error(
     const ws::systems::hardware::HardwareError& hw_err) {
   using ws::systems::hardware::HardwareErrorCode;
-  const std::string formatted =
-      ws::systems::hardware::format_hardware_error(hw_err);
   const std::string hw_code(ws::systems::hardware::to_string(hw_err.code));
 
   AcquisitionErrorCode acq_code = AcquisitionErrorCode::CaptureNotFound;
@@ -961,7 +990,8 @@ parse_acquisition_config_override(
   }
 
   return CaptureError{
-      .error = make_acq_error(acq_code, formatted),
+      .error = ws::make_error(acq_code, hw_err.message, hw_err.source,
+                              hw_err.context),
       .upstream_domain = std::string("hardware"),
       .upstream_code = hw_code,
   };
@@ -969,30 +999,39 @@ parse_acquisition_config_override(
 
 [[nodiscard]] CaptureError translate_bus_capture_error(
     const ws::BusError& bus_err) {
+  auto build_msg = [&](std::string_view prefix) -> std::string {
+    if (bus_err.message.has_value() && !bus_err.message->empty()) {
+      return std::string(prefix) + ": " + *bus_err.message;
+    }
+    return std::string(prefix);
+  };
+  const auto source = (bus_err.source.has_value() && !bus_err.source->empty())
+                          ? bus_err.source
+                          : std::optional<std::string>(std::string("bus"));
   if (bus_err.code == ws::BusErrorCode::QueueFull) {
     return CaptureError{
-        .error = make_acq_error(AcquisitionErrorCode::QueueFull,
-                                "Hardware capture queue saturated: " +
-                                    ws::format_bus_error(bus_err)),
+        .error = ws::make_error(AcquisitionErrorCode::QueueFull,
+                                build_msg("Hardware capture queue saturated"),
+                                source, bus_err.context),
         .upstream_domain = std::string("bus"),
         .upstream_code = std::string("QueueFull"),
     };
   }
   if (bus_err.code == ws::BusErrorCode::Timeout) {
     return CaptureError{
-        .error =
-            make_acq_error(AcquisitionErrorCode::CaptureNotFound,
-                           "Timed out waiting for hardware capture response: " +
-                               ws::format_bus_error(bus_err)),
+        .error = ws::make_error(
+            AcquisitionErrorCode::CaptureNotFound,
+            build_msg("Timed out waiting for hardware capture response"),
+            source, bus_err.context),
         .upstream_domain = std::string("hardware"),
         .upstream_code = std::string("CaptureTimeout"),
     };
   }
   return CaptureError{
-      .error = make_acq_error(
+      .error = ws::make_error(
           AcquisitionErrorCode::CaptureNotFound,
-          "Failed to dispatch ExecuteBlockCapture to hardware: " +
-              ws::format_bus_error(bus_err)),
+          build_msg("Failed to dispatch ExecuteBlockCapture to hardware"),
+          source, bus_err.context),
       .upstream_domain = std::string("bus"),
       .upstream_code = std::string(ws::to_string(bus_err.code)),
   };
@@ -1496,8 +1535,10 @@ struct AcquisitionSystem::Impl {
     std::optional<ws::systems::hardware::AcquisitionConfig> config_override;
   };
 
-  Impl(ws::Bus& bus_ref, AcquisitionSystemOptions opts)
-      : bus(bus_ref),
+  Impl(const AcquisitionSystem* owner, ws::Bus& bus_ref,
+       AcquisitionSystemOptions opts)
+      : owner_system(owner),
+        bus(bus_ref),
         options(std::move(opts)),
         schema(make_acquisition_schema()) {}
 
@@ -1505,6 +1546,9 @@ struct AcquisitionSystem::Impl {
     const auto res = stop_impl();
     if (!res.has_value()) {
       (void)res.error().code;
+    }
+    if (owner_system != nullptr) {
+      detail::clear_preview_decimate_hook(*owner_system);
     }
     // Explicitly tear down CaptureStore before SlabPool destroys.
     capture_store.reset();
@@ -2146,9 +2190,7 @@ struct AcquisitionSystem::Impl {
         preview_mailbox_slot.reset();
       }
 
-      if (options.on_preview_decimate_hook) {
-        options.on_preview_decimate_hook();
-      }
+      invoke_preview_decimate_hook(owner_system);
 
       bool is_stopping = false;
       {
@@ -2908,6 +2950,7 @@ struct AcquisitionSystem::Impl {
     return {};
   }
 
+  const AcquisitionSystem* owner_system = nullptr;
   ws::Bus& bus;
   AcquisitionSystemOptions options;
   ws::ConfigSchema schema;
@@ -2968,12 +3011,35 @@ struct AcquisitionSystem::Impl {
   std::vector<ws::RegistrationHandle> bus_handles;
 };
 
+namespace detail {
+
+void set_preview_decimate_hook(const AcquisitionSystem& system,
+                               std::function<void()> hook) {
+  auto& reg = preview_hook_registry();
+  std::scoped_lock lk(reg.mutex);
+  if (hook) {
+    reg.hooks[&system] = std::move(hook);
+  } else {
+    reg.hooks.erase(&system);
+  }
+  reg.active_count.store(reg.hooks.size(), std::memory_order_release);
+}
+
+void clear_preview_decimate_hook(const AcquisitionSystem& system) noexcept {
+  auto& reg = preview_hook_registry();
+  std::scoped_lock lk(reg.mutex);
+  reg.hooks.erase(&system);
+  reg.active_count.store(reg.hooks.size(), std::memory_order_release);
+}
+
+}  // namespace detail
+
 AcquisitionSystem::AcquisitionSystem(ws::Bus& bus)
     : AcquisitionSystem(bus, AcquisitionSystemOptions{}) {}
 
 AcquisitionSystem::AcquisitionSystem(ws::Bus& bus,
                                      AcquisitionSystemOptions options)
-    : impl_(std::make_unique<Impl>(bus, std::move(options))) {}
+    : impl_(std::make_unique<Impl>(this, bus, std::move(options))) {}
 
 AcquisitionSystem::~AcquisitionSystem() = default;
 

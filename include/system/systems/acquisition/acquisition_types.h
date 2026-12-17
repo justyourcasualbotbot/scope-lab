@@ -732,10 +732,19 @@ class CaptureViewRef {
 // upstream_domain = "hardware", upstream_code = "ManualLockActive") without
 // scraping human-readable message text or introducing cross-system includes
 // into acquisition_types.h.
+//
+// Contract: wire_domain() and wire_code() are the canonical machine-readable
+// error identifiers whenever is_upstream_error() is true (in which case
+// error.code may carry a sentinel such as CaptureNotFound). Callers should
+// only switch on error.code when !is_upstream_error().
 struct CaptureError {
   AcquisitionError error;
   std::optional<std::string> upstream_domain = std::nullopt;
   std::optional<std::string> upstream_code = std::nullopt;
+
+  [[nodiscard]] bool is_upstream_error() const noexcept {
+    return upstream_code.has_value() && !upstream_code->empty();
+  }
 
   [[nodiscard]] std::string_view wire_code() const noexcept {
     if (upstream_code.has_value() && !upstream_code->empty()) {
@@ -764,16 +773,17 @@ struct CaptureError {
 
 using CaptureResult = std::expected<CaptureSummary, CaptureError>;
 
+// Formats CaptureError using the canonical ws::format_error layout:
+//   "<wire_code>: <message> [<source>]"
+// where <source> falls back to wire_domain() if error.source is empty.
 [[nodiscard]] inline std::string format_capture_error(const CaptureError& err) {
-  std::string out = "[";
-  out.append(err.wire_domain());
-  out.append("] ");
-  out.append(err.wire_code());
-  if (err.error.message.has_value() && !err.error.message->empty()) {
-    out.append(": ");
-    out.append(*err.error.message);
+  AcquisitionError formatted_err = err.error;
+  if (!formatted_err.source.has_value() || formatted_err.source->empty()) {
+    formatted_err.source = std::string(err.wire_domain());
   }
-  return out;
+  return ws::format_error(formatted_err, [&err](AcquisitionErrorCode) noexcept {
+    return err.wire_code();
+  });
 }
 
 // Non-blocking admission handle returned promptly by RequestCapture so
@@ -785,6 +795,11 @@ struct CaptureSubmission {
 
   [[nodiscard]] bool valid() const noexcept { return future.valid(); }
 
+  // Waits up to timeout for capture completion. On wait timeout, returns an
+  // upstream CaptureError (is_upstream_error() == true, wire_domain() ==
+  // "hardware", wire_code() == "CaptureTimeout"); always inspect wire_domain()
+  // and wire_code() when is_upstream_error() is true and only switch on
+  // error.code when !is_upstream_error().
   [[nodiscard]] CaptureResult wait_for(
       std::chrono::milliseconds timeout) const {
     if (!future.valid()) {
@@ -832,6 +847,10 @@ struct CaptureFailed {
   AcquisitionError error;
   std::optional<std::string> upstream_domain = std::nullopt;
   std::optional<std::string> upstream_code = std::nullopt;
+
+  [[nodiscard]] bool is_upstream_error() const noexcept {
+    return upstream_code.has_value() && !upstream_code->empty();
+  }
 
   [[nodiscard]] std::string_view wire_code() const noexcept {
     if (upstream_code.has_value() && !upstream_code->empty()) {
