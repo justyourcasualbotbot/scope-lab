@@ -356,3 +356,19 @@
   - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `80/80`, `bench-release` `0` hot-path allocs & `10,394.6 MS/s` analog / `10,563.3 MS/s` analog raw / `9,142.1 MS/s` digital envelope / `4,214.1 MS/s` digital RLE, `-L integration` `5/5`, isolated `PORTMAP_HOME` check)
   - Doc link & hygiene audit: **PASS** (`19/19` relative links valid, `0` host absolute paths, `0` internal jargon in `docs/user/plugins/*.md`, `2/2` `gpio_events.md` JSON examples consistent)
 - **Handoff:** `tmp/handoff/1.3.3-gate3_5-fixes.md`
+
+---
+
+## Stage `1.3` & Phase `1` — Closed (`2026-12-18`)
+
+- **Gate 3.5 (External AI Studio Review + Read-Only Review-Triage — Stage `1.3` / Phase 1 Holistic Gate):**
+  - Initial pass (`de76544..fa1d21c` / Phase 1 `1495191..fa1d21c`, lenses `code-concurrency`, `cold-reader-docs`, `phase-gate-holistic`): `ACCEPT=7 (BLOCKER=0, MAJOR=2, MINOR=5) | DEFER=0 | REJECT=0 | SPEC_GAP=0` (`tmp/handoff/gate3_5_stage_1_3_triage.md`).
+  - All 7 items resolved and committed (`bc5d684`); AI Studio re-check (`fa1d21c..bc5d684`) returned **`NO FINDINGS`**.
+- **Gate 4A (Cold-Consumer Sandbox + Cold-Reader Tier-1 Doc Audit — Testing Sub-Agent):** **PASS** (`10/10` PASS, `0` FAIL, `0` blockers, zero Gate-3 CI duplication; `60/60` relative doc links valid, `3/3` verbatim live Draft-07 `params_schema` parity, `minimal` `0`-plugin probe PASS, `GetAcquisitionLimits` verified over `ws::Bus`, tracked tree clean, `var/captures/` untouched, `~/.portmap/registry.json` SHA-256 unchanged; `tmp/handoff/gate4_stage_1_3.md`).
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-18`).
+- **Phase 1 Closure Summary:**
+  - **Stage `1.1`:** `ConfigSystem` + Protected `HardwareSystem` (`IOscilloscope`, `DeviceProfile`, `MockDriver`, `HardwareWorker` + watchdog, `LeaseLock`) — CLOSED (`c3fdcc8`).
+  - **Stage `1.2`:** Protected `AcquisitionSystem` (64B-aligned `SlabPool`, zero-copy `LogicSource`, SIMD `int16_t` decimator + fused stats, digital RLE/envelope compressor, `CaptureStore` atomic `.bin`/`.json` persistence + 64B `mmap` cold reload + raw streams, `RequestIdCache`, 2-slab `PreviewEnvelopeReady`, DCE-proof benchmarks `~10.4 GS/s` analog / `~9.1 GS/s` digital with `0` hot-path allocs) — CLOSED (`de76544`).
+  - **Stage `1.3`:** `AnalysisSystem` (`FloatScratchArena`, two-level `PluginRegistry`, stateless Tier-1 plugins `basic_voltage`/`timing_edges`/`gpio_events`, committed `soa_int16_le_v1` golden fixtures, 4-system `config/ci.config.json` integration pipeline, and mandatory dual User & Agent Tier-1 plugin guides) — CLOSED (`2026-12-18`).
+- **Next:** Open Phase 1 PR (`dev -> main`) for lead merge and `phase/1` tag before starting **Phase 2 / Stage `2.1`** (`src/details/platform/` + `TransportSystem`).
+
