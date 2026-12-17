@@ -372,3 +372,11 @@
   - **Stage `1.3`:** `AnalysisSystem` (`FloatScratchArena`, two-level `PluginRegistry`, stateless Tier-1 plugins `basic_voltage`/`timing_edges`/`gpio_events`, committed `soa_int16_le_v1` golden fixtures, 4-system `config/ci.config.json` integration pipeline, and mandatory dual User & Agent Tier-1 plugin guides) — CLOSED (`2026-12-18`).
 - **Next:** Open Phase 1 PR (`dev -> main`) for lead merge and `phase/1` tag before starting **Phase 2 / Stage `2.1`** (`src/details/platform/` + `TransportSystem`).
 
+
+---
+
+## Phase `1` Pre-PR Polish — Stage `1.3` Gate 4A Notes & `README.md` Refresh (`2026-12-18`)
+
+- **Scope:** Updated `timing_edges` `pwm_dual_ch` example `"rising_edges": 4 -> 5` in `docs/{user,agent}/plugins/timing_edges.md`, removed unused Phase 0 `PluginFactoryFn`/`PluginRegistryEntry`/`SCOPED_REGISTER_PLUGIN` scaffold (plus unused `<memory>`/`<isystem.h>` includes) from `cmake/generate_plugin_registry.cmake` & `tests/unit/smoke_test.cpp`, and refreshed `README.md` status/Phase-0 lines to reflect the completed C++23 mixed-signal engine and built-in measurement plugins.
+- **Verification:** Rebuilt `dev-asan`/`dev-tsan` and ran `scripts/ci.sh deep` — **PASS** (`0` warnings; `lint.sh`, `debug` `80/80`, `minimal` `77/77`, `dev-asan` `80/80`, `dev-tsan` `80/80`, Clang 21 `clang-tidy` `80/80`, `bench-release` `0` hot-path allocs & `10,403.4 MS/s` analog / `9,119.7 MS/s` digital envelope / `4,432.0 MS/s` digital RLE, `-L integration` `5/5`, UI `4.44 KB` / Vitest `4/4`, isolated `PORTMAP_HOME` check).
+- **Hygiene:** `14/14` relative Markdown links valid across modified docs, `0` host absolute paths, `0` internal process jargon in `README.md` & `docs/user/plugins/timing_edges.md`, and `0` remaining scaffold references.

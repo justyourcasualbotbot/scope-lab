@@ -2,7 +2,7 @@
 
 Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`scoped`), token-efficient CLI (`scope-cli`), and SolidJS browser UI (`ui/`).
 
-> **Project Status:** Current status: Phase 0 scaffold — build, test, and CI infrastructure are in place; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and PicoScope 5444D MSO driver are delivered in upcoming milestones.
+> **Project Status:** The core C++23 mixed-signal engine (configuration, simulated hardware driver, high-throughput acquisition, and analysis pipeline) and built-in measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`) are complete; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and physical PicoScope 5444D MSO driver are arriving next.
 
 ## Documentation Map
 
@@ -23,7 +23,7 @@ Standalone Linux release tarballs (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) begin
 - `skills/scope-ops/` (drop-in skill folder for AI agents)
 - `./install.sh [--user|--system|--cli-only]` installer
 
-> **Not Yet Published:** Release tarballs are not yet published in this Phase 0 scaffold. The 3-line snippet below previews the planned `v0.1.0+` install and run flow after extracting a release tarball:
+> **Not Yet Published:** Release tarballs are not yet published. The 3-line snippet below previews the planned `v0.1.0+` install and run flow after extracting a release tarball:
 
 ```bash
 ./install.sh --user             # Install daemon, CLI, UI assets, configs, and skills/scope-ops/ into ~/.local
@@ -41,7 +41,7 @@ Once implemented across the upcoming milestones, `scope-lab` will run in three p
 
 ## Developer Quick Start (Building From Source — Requires Docker Workspace)
 
-This section is for **developers and contributors** building, testing, or extending `scope-lab` from source. First follow the [Developer & Contributor Guide](docs/dev/README.md) to set up Docker, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-libs`, and `portmap` (`>= 1.2.0`), then build and verify the current Phase 0 checkout:
+This section is for **developers and contributors** building, testing, or extending `scope-lab` from source. First follow the [Developer & Contributor Guide](docs/dev/README.md) to set up Docker, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-libs`, and `portmap` (`>= 1.2.0`), then build and verify the current checkout:
 
 ```bash
 export WS_ROOT="${WS_ROOT:-$HOME/ws}"

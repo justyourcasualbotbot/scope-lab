@@ -111,7 +111,7 @@ scope-cli analyze pwm_dual_ch --plugin timing_edges \
     "sample_count": 4096,
     "threshold_v": 1.650006,
     "hysteresis_v": 0.165001,
-    "rising_edges": 4,
+    "rising_edges": 5,
     "falling_edges": 4,
     "period_ns": 100000.0,
     "frequency_hz": 10000.0,

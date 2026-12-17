@@ -8,7 +8,7 @@
 # Generated C++ macros / API in <plugin_registry.h>:
 #   SCOPED_PLUGIN_ENABLED_<NAME>       (1 or 0 for each declared plugin)
 #   SCOPED_FOR_EACH_ENABLED_PLUGIN(X)  (invokes X(name) for every enabled plugin)
-#   SCOPED_REGISTER_PLUGIN(name, fn)   (constructs a ws::PluginRegistryEntry)
+#   ws::kEnabledPluginCount            (inline constexpr std::size_t)
 #   ws::enabled_plugins()              (constexpr std::span<const std::string_view>)
 
 function(scope_lab_declare_plugin plugin_name default_on description)
@@ -95,26 +95,13 @@ function(scope_lab_generate_plugin_registry)
     "\n"
     "#include <array>\n"
     "#include <cstddef>\n"
-    "#include <memory>\n"
     "#include <span>\n"
     "#include <string_view>\n"
-    "\n"
-    "#include <isystem.h>\n"
     "\n"
     "@SCOPED_PLUGIN_FLAG_DEFINES@"
     "#define SCOPED_FOR_EACH_ENABLED_PLUGIN(X)@SCOPED_PLUGIN_X_MACRO_BODY@\n"
     "\n"
-    "#define SCOPED_REGISTER_PLUGIN(plugin_name, factory_fn) \\\n"
-    "  ::ws::PluginRegistryEntry { (plugin_name), (factory_fn) }\n"
-    "\n"
     "namespace ws {\n"
-    "\n"
-    "using PluginFactoryFn = std::unique_ptr<ISystem> (*)();\n"
-    "\n"
-    "struct PluginRegistryEntry {\n"
-    "  std::string_view name;\n"
-    "  PluginFactoryFn create = nullptr;\n"
-    "};\n"
     "\n"
     "inline constexpr std::size_t kEnabledPluginCount = @SCOPED_PLUGIN_ENABLED_COUNT@U;\n"
     "@SCOPED_PLUGIN_ENABLED_ARRAY_DECL@"
