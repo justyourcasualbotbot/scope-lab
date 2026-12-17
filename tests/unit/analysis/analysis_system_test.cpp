@@ -1577,3 +1577,60 @@ TEST_CASE(
   mock_acq.stop();
   REQUIRE(bus.stop_and_drain().has_value());
 }
+
+TEST_CASE("AnalysisSystem default max_queue_depth and tier1_overrides_json",
+          "[analysis][config]") {
+  // Default max_queue_depth aligns with spec-mandated 32.
+  REQUIRE(AnalysisSystemOptions{}.max_queue_depth == 32U);
+
+  ws::Bus bus;
+  EventCollector<ConfigRejected> rejected_events;
+  auto obs_ep = bus.create_endpoint(ws::EndpointConfig{
+      .name = "analysis_cfg_observer",
+      .queue_capacity = 32,
+      .overflow_policy = ws::OverflowPolicy::DropOldest,
+  });
+  REQUIRE(obs_ep.has_value());
+  auto sub_rej = bus.subscribe<ConfigRejected>(
+      *obs_ep, [&](const ws::EventEnvelope<ConfigRejected>& env) {
+        rejected_events.push(env);
+      });
+  REQUIRE(sub_rej.has_value());
+  REQUIRE((*obs_ep)->start_worker().has_value());
+
+  // 1. Invalid JSON and non-object JSON in tier1_overrides_json fail loudly
+  //    with ConfigRejected + InitFailed.
+  for (const std::string_view bad_tier1 :
+       {std::string_view("{bad-json"),
+        std::string_view("[\"not-an-object\"]")}) {
+    AnalysisSystemOptions bad_opts;
+    bad_opts.tier1_overrides_json = std::string(bad_tier1);
+    AnalysisSystem bad_analysis(bus, std::move(bad_opts));
+    const std::size_t before = rejected_events.snapshot().size();
+    const auto res =
+        bad_analysis.initialize(default_analysis_config_path(), "{}");
+    REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().code == SystemErrorCode::InitFailed);
+    REQUIRE(rejected_events.wait_for_count(before + 1U,
+                                           std::chrono::milliseconds{2000}));
+  }
+
+  // 2. Valid Tier-1 overrides merge before Tier-2 user overrides.
+  AnalysisSystemOptions opts;
+  opts.tier1_overrides_json =
+      R"({"max_decoded_frames_per_call":2500,"enabled_plugins":["basic_voltage"]})";
+  AnalysisSystem analysis(bus, std::move(opts));
+  REQUIRE(
+      analysis
+          .initialize(default_analysis_config_path(),
+                      R"({"enabled_plugins":["basic_voltage","timing_edges"]})")
+          .has_value());
+  const auto s = analysis.settings();
+  REQUIRE(s.max_decoded_frames_per_call == 2500U);
+  REQUIRE(s.enabled_plugins ==
+          std::vector<std::string>{"basic_voltage", "timing_edges"});
+
+  sub_rej->unsubscribe();
+  REQUIRE((*obs_ep)->stop_and_drain().has_value());
+  REQUIRE(bus.stop_and_drain().has_value());
+}

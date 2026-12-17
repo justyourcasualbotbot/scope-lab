@@ -452,6 +452,69 @@ TEST_CASE(
   REQUIRE(jpct.at("fall_time_ns").get<double>() ==
           Catch::Approx(300.0).margin(10.0));
 
+  // Custom threshold_v outside [low_pct, high_pct] on pwm_dual_ch (0..3.3 V,
+  // 10%=0.33 V, 90%=2.97 V, 500 ns ramp -> 10%-90% = 400 ns)
+  for (const std::string_view params :
+       {std::string_view(
+            R"({"channel":"A","threshold_v":0.2,"hysteresis_v":0.05})"),
+        std::string_view(
+            R"({"channel":"A","threshold_v":3.1,"hysteresis_v":0.05})")}) {
+    auto res_ext = run_analysis_sync(
+        h.bus, RunAnalysis{.request = AnalyzeRequest{
+                               .capture_id = "pwm_dual_ch",
+                               .plugin = "timing_edges",
+                               .params_json = std::string(params),
+                           }});
+    REQUIRE(res_ext.has_value());
+    const auto jext = nlohmann::json::parse(res_ext->measurements_json);
+    REQUIRE(jext.at("rise_time_ns").get<double>() ==
+            Catch::Approx(400.0).margin(10.0));
+    REQUIRE(jext.at("fall_time_ns").get<double>() ==
+            Catch::Approx(400.0).margin(10.0));
+  }
+
+  // Synthetic 0-5 V linear ramp (100 ns/sample, 1000 ns ramp -> 10%-90% =
+  // 800 ns; 10% = 0.5 V, 90% = 4.5 V) with threshold_v = 0.4 V (< 10%) and
+  // threshold_v = 4.6 V (> 90%).
+  {
+    std::vector<std::int16_t> ramp;
+    ramp.reserve(200U);
+    for (int cycle = 0; cycle < 3; ++cycle) {
+      for (int i = 0; i < 15; ++i) {
+        ramp.push_back(0);
+      }
+      for (int i = 1; i <= 10; ++i) {
+        ramp.push_back(static_cast<std::int16_t>(i * 500));  // 0.5 V .. 5.0 V
+      }
+      for (int i = 0; i < 15; ++i) {
+        ramp.push_back(5000);
+      }
+      for (int i = 9; i >= 0; --i) {
+        ramp.push_back(static_cast<std::int16_t>(i * 500));  // 4.5 V .. 0.0 V
+      }
+    }
+    h.responder.add_capture("ramp_5v",
+                            make_single_ch_view("ramp_5v", ramp, 0.001, 100.0));
+    for (const std::string_view params :
+         {std::string_view(
+              R"({"channel":"A","threshold_v":0.4,"hysteresis_v":0.05})"),
+          std::string_view(
+              R"({"channel":"A","threshold_v":4.6,"hysteresis_v":0.05})")}) {
+      auto res_ramp = run_analysis_sync(
+          h.bus, RunAnalysis{.request = AnalyzeRequest{
+                                 .capture_id = "ramp_5v",
+                                 .plugin = "timing_edges",
+                                 .params_json = std::string(params),
+                             }});
+      REQUIRE(res_ramp.has_value());
+      const auto jrmp = nlohmann::json::parse(res_ramp->measurements_json);
+      REQUIRE(jrmp.at("rise_time_ns").get<double>() ==
+              Catch::Approx(800.0).margin(1e-3));
+      REQUIRE(jrmp.at("fall_time_ns").get<double>() ==
+              Catch::Approx(800.0).margin(1e-3));
+    }
+  }
+
   // Flat DC signal: graceful nulls + warning, zero NaN/Inf
   h.responder.add_capture(
       "flat_dc",
@@ -586,6 +649,8 @@ TEST_CASE(
           Catch::Approx(8000.0).margin(1e-6));
   REQUIRE(d3.at("max_low_pulse_ns").get<double>() ==
           Catch::Approx(10000.0).margin(1e-6));
+  REQUIRE_FALSE(d3.at("rle_truncated").get<bool>());
+  REQUIRE(d3.at("rle_summary").size() == 7U);
 
   const auto& d8 = jall.at("channels").at(8);
   REQUIRE(d8.at("name") == "D8");
@@ -651,6 +716,8 @@ TEST_CASE(
           Catch::Approx(20'000.0).margin(1e-6));
   REQUIRE(cha.at("max_low_pulse_ns").get<double>() ==
           Catch::Approx(25'000.0).margin(1e-6));
+  REQUIRE_FALSE(cha.at("rle_truncated").get<bool>());
+  REQUIRE(cha.at("rle_summary").size() == 9U);
 
   // 4. Missing port / missing analog channel -> MissingInputChannel
   auto err_no_port = run_analysis_sync(

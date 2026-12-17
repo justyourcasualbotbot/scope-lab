@@ -336,3 +336,23 @@
   - Cold-Consumer Sandbox dry-run (`tests/stage_1_3_user_test.md` `--demo`, piped `--interactive`, `minimal` zero-plugin probe, include-root/system isolation, `#pragma once` ban, live schema parity; `tmp/sandbox/stage_1_3*` cleaned up): **PASS** (`0` warnings).
   - `scripts/ci.sh fast`: **PASS** (`9s`, `0` warnings; `lint.sh`, `debug` `76/76`, `minimal` `73/73`, `dev-asan` `76/76`, `dev-tsan` `76/76`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`).
 - **Handoff:** `tmp/handoff/1.3.3.md`
+
+
+---
+
+## Stage `1.3` Gate 3.5 Fixes — Review Items `#1–#7` (`2026-12-18`)
+
+- **Scope:** Resolved all 7 verified `ACCEPT` findings (`2 MAJOR`, `5 MINOR`) from `tmp/handoff/gate3_5_stage_1_3_triage.md`:
+  1. Added Tier-1 override consumption seam (`std::string tier1_overrides_json`) to `HardwareSystemOptions`, `AcquisitionSystemOptions`, and `AnalysisSystemOptions` (`ISystem::initialize()` unchanged), deep-merging parsed JSON objects onto Tier-1 `values` via `ws::deep_merge()` before `ws::load_from_json(..., user_opt)` so non-whitelisted CI overrides validate against system schemas while Tier-2 `user.config.json` whitelist enforcement still applies strictly on top (invalid/non-object JSON fails loud with `ConfigRejected` + `InitFailed`). Verified 4-system startup directly from `config/ci.config.json` in `tests/integration/stage_1_3_phase1_pipeline_test.cpp`.
+  2. Added self-contained `AcquisitionLimits` and `GetAcquisitionLimits` (`using Response = AcquisitionLimits`) in `include/system/systems/acquisition/acquisition_types.h`, registered its thread-safe handler on `acquisition.control` in `src/systems/acquisition/acquisition_system.cpp` (reflecting Tier-1, CI overrides, Tier-2 overrides, and hot-reloaded `default_envelope_bins`/`persist_captures`), updated `docs/api_projection.md` (`GET /api/v1/capabilities`), and added unit + CI integration bus assertions.
+  3. Aligned `AnalysisSystemOptions::max_queue_depth` default from `64` to `32` (`include/system/systems/analysis/analysis_system.h`) matching `docs/project_understanding.md` §3.4.
+  4. Fixed `timing_edges` rise/fall interpolation (`src/plugins/timing_edges.cpp`) via symmetric `find_rising_level_ns()` / `find_falling_level_ns()` true-bracketing scans when custom `threshold_v` lies outside `[low_pct, high_pct]`, verified on `pwm_dual_ch` and a synthetic `0–5 V` linear ramp (`0.4 V` / `4.6 V`) in `tests/unit/analysis/tier1_plugins_test.cpp`.
+  5. Added `InvalidViewport` (`400`) and scoped `PluginExecutionFailed` (`500`) across all 3 user plugin guides (`docs/user/plugins/{basic_voltage,timing_edges,gpio_events}.md`) with zero internal jargon.
+  6. Completed `gpio_events` example `rle_summary` payloads (`1 + total_edges` exact `gpio_burst` entries: 7 for `D3` with exact `7.32421875%` duty in `docs/user/plugins/gpio_events.md`, 9 for analog `Ch A` in `docs/agent/plugins/gpio_events.md`) so `rle_truncated: false` is self-consistent.
+  7. Updated `docs/agent/plugins/authoring-guide.md` §3 Step 2 to document the 7 pre-declared MVP toggles and the `CMakePresets.json` (`minimal`) + `tests/unit/smoke_test.cpp` updates required for post-MVP toggles.
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast` (with freshly rebuilt `dev-asan` and `dev-tsan`): **PASS** (`0` warnings; `debug` `80/80`, `minimal` `77/77`, `dev-asan` `80/80`, `dev-tsan` `80/80`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `80/80`, `bench-release` `0` hot-path allocs & `10,394.6 MS/s` analog / `10,563.3 MS/s` analog raw / `9,142.1 MS/s` digital envelope / `4,214.1 MS/s` digital RLE, `-L integration` `5/5`, isolated `PORTMAP_HOME` check)
+  - Doc link & hygiene audit: **PASS** (`19/19` relative links valid, `0` host absolute paths, `0` internal jargon in `docs/user/plugins/*.md`, `2/2` `gpio_events.md` JSON examples consistent)
+- **Handoff:** `tmp/handoff/1.3.3-gate3_5-fixes.md`

@@ -139,7 +139,8 @@ Because clipped peaks are flattened at the ADC rail, `v_max`, `v_min`, `v_pp`, `
 |---|---|---|---|
 | `MissingInputChannel` | `400` | The requested `channel` was not enabled when the capture was recorded. | Enable the channel in your capture configuration and re-capture, or select an enabled channel. |
 | `InvalidPluginParams` | `400` | `params` is not a JSON object, `channel` is not one of `"A"`–`"D"`, or an unknown parameter key was supplied. | Pass `{}` or `{"channel":"A"}` (only `"channel"` is accepted). |
+| `InvalidViewport` | `400` | The requested `[t_start_ns, t_end_ns]` window is invalid (`t_start_ns >= t_end_ns`) or does not overlap the capture's recorded time span. | Ensure `t_start_ns < t_end_ns` and widen `[t_start_ns, t_end_ns]` so it overlaps the capture's recorded time span. |
 | `PluginDisabled` | `403` | `basic_voltage` is compiled in but excluded from `enabled_plugins`. | Add `"basic_voltage"` to `enabled_plugins` in `config/systems/analysis.json` or `config/user.config.json` (applies live without restart). |
 | `PluginNotFound` | `404` | `scoped` was built without `basic_voltage` (for example, a `minimal` build). | Rebuild with `-DSCOPED_ENABLE_PLUGINS=ON -DSCOPED_PLUGIN_BASIC_VOLTAGE=ON`. |
 | `CaptureNotFound` | `404` | The given `capture_id` is not in memory or persisted storage. | List available captures (`GET /api/v1/captures`) or take a new capture. |
-| `PluginExecutionFailed` | `500` | The requested viewport slice contained `0` samples. | Widen `[t_start_ns, t_end_ns]` so it overlaps the capture's recorded time span. |
+| `PluginExecutionFailed` | `500` | An unexpected internal error occurred while running the plugin. | Inspect the error message, verify the capture data is valid, and retry. |

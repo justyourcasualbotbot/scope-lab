@@ -102,6 +102,41 @@ constexpr std::int64_t kMaxPreviewFps = 60;
   return doc;
 }
 
+[[nodiscard]] ws::ConfigResult<ws::Config> load_merged_hardware_config(
+    const ws::ConfigSchema& schema, const std::filesystem::path& config_path,
+    std::string_view tier1_overrides_json,
+    std::string_view user_overrides_json) {
+  auto doc_res = ws::load_json(config_path);
+  if (!doc_res.has_value()) {
+    return std::unexpected(std::move(doc_res.error()));
+  }
+  auto values_res = extract_tier1_values(*doc_res, config_path.string());
+  if (!values_res.has_value()) {
+    return std::unexpected(std::move(values_res.error()));
+  }
+  auto tier1_obj_res = parse_json_object_string(tier1_overrides_json,
+                                                "tier1:overrides:hardware");
+  if (!tier1_obj_res.has_value()) {
+    return std::unexpected(std::move(tier1_obj_res.error()));
+  }
+  const nlohmann::json merged_tier1 =
+      tier1_obj_res->empty() ? *values_res
+                             : ws::deep_merge(*values_res, *tier1_obj_res);
+
+  auto user_obj_res =
+      parse_json_object_string(user_overrides_json, "tier3:user:hardware");
+  if (!user_obj_res.has_value()) {
+    return std::unexpected(std::move(user_obj_res.error()));
+  }
+  std::optional<nlohmann::json> user_opt = std::nullopt;
+  if (!user_obj_res->empty()) {
+    user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
+  }
+  return ws::load_from_json(
+      schema, std::optional<nlohmann::json>{std::in_place, merged_tier1},
+      user_opt);
+}
+
 [[nodiscard]] std::optional<std::string> validate_driver(
     const nlohmann::json& val) {
   const auto& s = val.get_ref<const std::string&>();
@@ -1458,36 +1493,9 @@ auto HardwareSystem::initialize(std::filesystem::path const& config_path,
         return;
       }
 
-      auto doc_res = ws::load_json(config_path);
-      if (!doc_res.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, doc_res.error()),
-                  ws::format_config_error(doc_res.error()));
-        return;
-      }
-
-      auto values_res = extract_tier1_values(*doc_res, config_path.string());
-      if (!values_res.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, values_res.error()),
-                  ws::format_config_error(values_res.error()));
-        return;
-      }
-
-      auto user_obj_res =
-          parse_json_object_string(user_overrides_json, "tier3:user:hardware");
-      if (!user_obj_res.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, user_obj_res.error()),
-                  ws::format_config_error(user_obj_res.error()));
-        return;
-      }
-
-      std::optional<nlohmann::json> user_opt = std::nullopt;
-      if (!user_obj_res->empty()) {
-        user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
-      }
-
-      auto loaded = ws::load_from_json(
-          impl_->schema,
-          std::optional<nlohmann::json>{std::in_place, *values_res}, user_opt);
+      auto loaded = load_merged_hardware_config(
+          impl_->schema, config_path, impl_->options.tier1_overrides_json,
+          user_overrides_json);
       if (!loaded.has_value()) {
         fail_init(extract_error_field_path(kSystemName, loaded.error()),
                   ws::format_config_error(loaded.error()));

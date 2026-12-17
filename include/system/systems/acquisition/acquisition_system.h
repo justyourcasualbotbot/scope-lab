@@ -41,6 +41,11 @@ struct AcquisitionSystemOptions {
   // Bounded depth for AcquisitionSystem work admission (bounded rejection with
   // AcquisitionErrorCode::QueueFull on overflow).
   std::size_t max_queue_depth = 64;
+
+  // Optional Tier-1 override JSON object (e.g. from config/ci.config.json via
+  // ConfigSystem::extract_tier1_overrides("acquisition")), deep-merged over
+  // Tier-1 config values before applying Tier-2 user_overrides_json.
+  std::string tier1_overrides_json;
 };
 
 class AcquisitionSystem final : public ws::systems::ISystem {

@@ -51,6 +51,11 @@ struct HardwareSystemOptions {
   // Bounded depth for HardwareSystem work admission (`hardware.work` bus
   // endpoint and HardwareWorker command queue; bounded rejection on overflow).
   std::size_t max_queue_depth = 64;
+
+  // Optional Tier-1 override JSON object (e.g. from config/ci.config.json via
+  // ConfigSystem::extract_tier1_overrides("hardware")), deep-merged over
+  // Tier-1 config values before applying Tier-2 user_overrides_json.
+  std::string tier1_overrides_json;
 };
 
 class HardwareSystem final : public ws::systems::ISystem {

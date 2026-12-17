@@ -33,11 +33,16 @@ struct AnalysisSystemSettings {
 struct AnalysisSystemOptions {
   // Bounded depth for analysis.work queue (overflow rejects with
   // AnalysisErrorCode::QueueFull).
-  std::size_t max_queue_depth = 64;
+  std::size_t max_queue_depth = 32;
 
   // Optional programmatically registered plugins appended alongside compiled
   // built-in plugins during initialize().
   std::vector<std::shared_ptr<const IAnalysisPlugin>> extra_plugins;
+
+  // Optional Tier-1 override JSON object (e.g. from config/ci.config.json via
+  // ConfigSystem::extract_tier1_overrides("analysis")), deep-merged over
+  // Tier-1 config values before applying Tier-2 user_overrides_json.
+  std::string tier1_overrides_json;
 };
 
 class AnalysisSystem final : public ws::systems::ISystem {

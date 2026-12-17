@@ -1735,3 +1735,54 @@ TEST_CASE(
 
   REQUIRE(hw.stop().has_value());
 }
+
+TEST_CASE("HardwareSystem tier1_overrides_json merges before Tier-2 whitelist",
+          "[hardware][config]") {
+  ws::Bus bus;
+  HardwareBusObserver observer(bus);
+
+  // 1. Invalid JSON and non-object JSON in tier1_overrides_json fail loudly
+  //    with ConfigRejected + InitFailed.
+  for (const std::string_view bad_tier1 :
+       {std::string_view("{broken"), std::string_view("12345")}) {
+    HardwareSystemOptions bad_opts;
+    bad_opts.tier1_overrides_json = std::string(bad_tier1);
+    HardwareSystem bad_hw(bus, std::move(bad_opts));
+    const std::size_t before = observer.config_rejected.snapshot().size();
+    const auto res = bad_hw.initialize(kHardwareConfigPath, "{}");
+    REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().code == SystemErrorCode::InitFailed);
+    REQUIRE(observer.config_rejected.wait_for_count(
+        before + 1U, std::chrono::milliseconds{2000}));
+  }
+
+  // 2. Tier-2 non-whitelisted override still rejected strictly on top of
+  //    valid tier1_overrides_json.
+  {
+    HardwareSystemOptions opts;
+    opts.tier1_overrides_json =
+        R"({"capture_timeout_max_ms":10000,"ws_disconnect_grace_s":2})";
+    HardwareSystem hw_reject(bus, std::move(opts));
+    const std::size_t before = observer.config_rejected.snapshot().size();
+    const auto res = hw_reject.initialize(kHardwareConfigPath,
+                                          R"({"ws_disconnect_grace_s":5})");
+    REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().code == SystemErrorCode::InitFailed);
+    REQUIRE(observer.config_rejected.wait_for_count(
+        before + 1U, std::chrono::milliseconds{2000}));
+  }
+
+  // 3. Valid non-whitelisted Tier-1 CI overrides + whitelisted Tier-2 override.
+  HardwareSystemOptions opts;
+  opts.tier1_overrides_json =
+      R"({"capture_timeout_default_ms":2000,"capture_timeout_max_ms":10000,"manual_lock_idle_timeout_s":5,"ws_disconnect_grace_s":2})";
+  HardwareSystem hw(bus, std::move(opts));
+  REQUIRE(hw.initialize(kHardwareConfigPath, R"({"preview_target_fps":15})")
+              .has_value());
+  const auto s = hw.settings();
+  REQUIRE(s.capture_timeout_default_ms == 2000U);
+  REQUIRE(s.capture_timeout_max_ms == 10000U);
+  REQUIRE(s.manual_lock_idle_timeout_s == 5U);
+  REQUIRE(s.ws_disconnect_grace_s == 2U);
+  REQUIRE(s.preview_target_fps == 15U);
+}

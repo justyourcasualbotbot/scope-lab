@@ -357,33 +357,81 @@ struct PeriodDutyMetrics {
   return compute_period_duty_for_polarity(edges, falling_pos, false);
 }
 
+[[nodiscard]] std::optional<double> find_rising_level_ns(
+    std::span<const float> samples, std::size_t cross_idx,
+    std::size_t prev_bound, std::size_t next_bound, double level,
+    double t_start_ns, double dt_ns) noexcept {
+  if (static_cast<double>(samples[cross_idx]) < level) {
+    for (std::size_t k = cross_idx + 1U; k <= next_bound; ++k) {
+      if (static_cast<double>(samples[k]) >= level) {
+        return interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
+                                       static_cast<double>(samples[k]), level,
+                                       t_start_ns, dt_ns);
+      }
+    }
+    return std::nullopt;
+  }
+  if (static_cast<double>(samples[cross_idx - 1U]) >= level) {
+    for (std::size_t k = cross_idx - 1U; k > prev_bound; --k) {
+      if (static_cast<double>(samples[k - 1U]) < level) {
+        return interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
+                                       static_cast<double>(samples[k]), level,
+                                       t_start_ns, dt_ns);
+      }
+    }
+    return std::nullopt;
+  }
+  return interpolate_crossing_ns(
+      cross_idx, static_cast<double>(samples[cross_idx - 1U]),
+      static_cast<double>(samples[cross_idx]), level, t_start_ns, dt_ns);
+}
+
+[[nodiscard]] std::optional<double> find_falling_level_ns(
+    std::span<const float> samples, std::size_t cross_idx,
+    std::size_t prev_bound, std::size_t next_bound, double level,
+    double t_start_ns, double dt_ns) noexcept {
+  if (static_cast<double>(samples[cross_idx]) > level) {
+    for (std::size_t k = cross_idx + 1U; k <= next_bound; ++k) {
+      if (static_cast<double>(samples[k]) <= level) {
+        return interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
+                                       static_cast<double>(samples[k]), level,
+                                       t_start_ns, dt_ns);
+      }
+    }
+    return std::nullopt;
+  }
+  if (static_cast<double>(samples[cross_idx - 1U]) <= level) {
+    for (std::size_t k = cross_idx - 1U; k > prev_bound; --k) {
+      if (static_cast<double>(samples[k - 1U]) > level) {
+        return interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
+                                       static_cast<double>(samples[k]), level,
+                                       t_start_ns, dt_ns);
+      }
+    }
+    return std::nullopt;
+  }
+  return interpolate_crossing_ns(
+      cross_idx, static_cast<double>(samples[cross_idx - 1U]),
+      static_cast<double>(samples[cross_idx]), level, t_start_ns, dt_ns);
+}
+
 [[nodiscard]] std::optional<double> measure_single_rise_ns(
     std::span<const float> samples, std::size_t cross_idx,
     std::size_t prev_bound, std::size_t next_bound, double v_low_level,
     double v_high_level, double t_start_ns, double dt_ns) noexcept {
-  std::optional<double> t_low;
-  for (std::size_t k = cross_idx; k > prev_bound; --k) {
-    if (static_cast<double>(samples[k - 1U]) <= v_low_level) {
-      t_low = interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
-                                      static_cast<double>(samples[k]),
-                                      v_low_level, t_start_ns, dt_ns);
-      break;
-    }
-  }
-  if (!t_low.has_value()) {
+  if (cross_idx == 0U || cross_idx >= samples.size() ||
+      next_bound >= samples.size() || cross_idx <= prev_bound ||
+      cross_idx > next_bound) {
     return std::nullopt;
   }
 
-  std::optional<double> t_high;
-  for (std::size_t k = cross_idx; k <= next_bound; ++k) {
-    if (static_cast<double>(samples[k]) >= v_high_level && k > 0U) {
-      t_high = interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
-                                       static_cast<double>(samples[k]),
-                                       v_high_level, t_start_ns, dt_ns);
-      break;
-    }
-  }
-  if (!t_high.has_value() || *t_high <= *t_low) {
+  const auto t_low =
+      find_rising_level_ns(samples, cross_idx, prev_bound, next_bound,
+                           v_low_level, t_start_ns, dt_ns);
+  const auto t_high =
+      find_rising_level_ns(samples, cross_idx, prev_bound, next_bound,
+                           v_high_level, t_start_ns, dt_ns);
+  if (!t_low.has_value() || !t_high.has_value() || *t_high <= *t_low) {
     return std::nullopt;
   }
   return *t_high - *t_low;
@@ -393,29 +441,19 @@ struct PeriodDutyMetrics {
     std::span<const float> samples, std::size_t cross_idx,
     std::size_t prev_bound, std::size_t next_bound, double v_low_level,
     double v_high_level, double t_start_ns, double dt_ns) noexcept {
-  std::optional<double> t_high;
-  for (std::size_t k = cross_idx; k > prev_bound; --k) {
-    if (static_cast<double>(samples[k - 1U]) >= v_high_level) {
-      t_high = interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
-                                       static_cast<double>(samples[k]),
-                                       v_high_level, t_start_ns, dt_ns);
-      break;
-    }
-  }
-  if (!t_high.has_value()) {
+  if (cross_idx == 0U || cross_idx >= samples.size() ||
+      next_bound >= samples.size() || cross_idx <= prev_bound ||
+      cross_idx > next_bound) {
     return std::nullopt;
   }
 
-  std::optional<double> t_low;
-  for (std::size_t k = cross_idx; k <= next_bound; ++k) {
-    if (static_cast<double>(samples[k]) <= v_low_level && k > 0U) {
-      t_low = interpolate_crossing_ns(k, static_cast<double>(samples[k - 1U]),
-                                      static_cast<double>(samples[k]),
-                                      v_low_level, t_start_ns, dt_ns);
-      break;
-    }
-  }
-  if (!t_low.has_value() || *t_low <= *t_high) {
+  const auto t_high =
+      find_falling_level_ns(samples, cross_idx, prev_bound, next_bound,
+                            v_high_level, t_start_ns, dt_ns);
+  const auto t_low =
+      find_falling_level_ns(samples, cross_idx, prev_bound, next_bound,
+                            v_low_level, t_start_ns, dt_ns);
+  if (!t_high.has_value() || !t_low.has_value() || *t_low <= *t_high) {
     return std::nullopt;
   }
   return *t_low - *t_high;

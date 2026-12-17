@@ -990,6 +990,22 @@ struct StopPreviewStream {
   [[nodiscard]] bool operator==(const StopPreviewStream&) const = default;
 };
 
+struct AcquisitionLimits {
+  std::uint64_t max_samples_per_capture = 4'000'000;
+  std::uint32_t preview_slab_count = 2;
+  std::uint32_t capture_ring_slabs = 8;
+  std::uint32_t default_envelope_bins = 1200;
+  bool persist_captures = true;
+
+  [[nodiscard]] bool operator==(const AcquisitionLimits&) const = default;
+};
+
+struct GetAcquisitionLimits {
+  using Response = AcquisitionLimits;
+
+  [[nodiscard]] bool operator==(const GetAcquisitionLimits&) const = default;
+};
+
 }  // namespace ws::systems::acquisition
 
 #endif  // SCOPE_LAB_SYSTEM_SYSTEMS_ACQUISITION_ACQUISITION_TYPES_H_

@@ -129,12 +129,16 @@ scope-cli analyze gpio_burst --plugin gpio_events \
         "max_high_pulse_ns": 8000.0,
         "min_low_pulse_ns": 8000.0,
         "max_low_pulse_ns": 10000.0,
-        "duty_cycle_pct": 6.8359375,
+        "duty_cycle_pct": 7.32421875,
         "rle_truncated": false,
         "rle_summary": [
           { "timestamp_ns": 0, "level": false },
           { "timestamp_ns": 20000, "level": true },
-          { "timestamp_ns": 22000, "level": false }
+          { "timestamp_ns": 22000, "level": false },
+          { "timestamp_ns": 30000, "level": true },
+          { "timestamp_ns": 35000, "level": false },
+          { "timestamp_ns": 45000, "level": true },
+          { "timestamp_ns": 53000, "level": false }
         ]
       }
     ]
@@ -191,7 +195,8 @@ scope-cli analyze gpio_burst --plugin gpio_events \
 |---|---|---|---|
 | `MissingInputChannel` | `400` | No MSO digital ports were enabled (digital mode), a pin's port (`PORT0` for `0..7`, `PORT1` for `8..15`) was disabled, or the requested analog `channel` was disabled. | Enable the required MSO port or analog channel in your capture config and re-capture. |
 | `InvalidPluginParams` | `400` | Mixing `digital` and `analog` parameters, missing `channel`/`v_low`/`v_high` in analog mode, `v_low >= v_high`, duplicate/out-of-range `pins`, or `max_rle_events` outside `1..100000`. | Follow the mode rules in the [Parameters](#parameters) table above. |
+| `InvalidViewport` | `400` | The requested `[t_start_ns, t_end_ns]` window is invalid (`t_start_ns >= t_end_ns`) or does not overlap the capture's recorded time span. | Ensure `t_start_ns < t_end_ns` and widen `[t_start_ns, t_end_ns]` to overlap the capture. |
 | `PluginDisabled` | `403` | `gpio_events` is compiled in but excluded from `enabled_plugins`. | Add `"gpio_events"` to `enabled_plugins` in `config/systems/analysis.json` or `config/user.config.json`. |
 | `PluginNotFound` | `404` | `scoped` was built without `gpio_events`. | Rebuild with `-DSCOPED_ENABLE_PLUGINS=ON -DSCOPED_PLUGIN_GPIO_EVENTS=ON`. |
 | `CaptureNotFound` | `404` | The given `capture_id` does not exist. | Check `GET /api/v1/captures` or take a new capture. |
-| `PluginExecutionFailed` | `500` | The requested viewport slice contained `0` samples. | Widen `[t_start_ns, t_end_ns]` to overlap the capture. |
+| `PluginExecutionFailed` | `500` | An unexpected internal error occurred while running the plugin. | Inspect the error message, verify the capture data is valid, and retry. |

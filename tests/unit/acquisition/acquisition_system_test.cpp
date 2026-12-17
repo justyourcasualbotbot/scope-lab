@@ -35,6 +35,7 @@ namespace {
 using ws::systems::Health;
 using ws::systems::SystemErrorCode;
 using ws::systems::acquisition::AcquisitionErrorCode;
+using ws::systems::acquisition::AcquisitionLimits;
 using ws::systems::acquisition::AcquisitionResult;
 using ws::systems::acquisition::AcquisitionSystem;
 using ws::systems::acquisition::AcquisitionSystemOptions;
@@ -52,6 +53,7 @@ using ws::systems::acquisition::CaptureViewRef;
 using ws::systems::acquisition::EnvelopePayload;
 using ws::systems::acquisition::format_acquisition_error;
 using ws::systems::acquisition::format_capture_error;
+using ws::systems::acquisition::GetAcquisitionLimits;
 using ws::systems::acquisition::GetCaptureEnvelope;
 using ws::systems::acquisition::GetCaptureMetadata;
 using ws::systems::acquisition::GetCaptureSlice;
@@ -1539,6 +1541,104 @@ TEST_CASE(
     REQUIRE(observer.preview_ready.wait_for_count(
         3, std::chrono::milliseconds{2000}));
   }
+
+  REQUIRE(acq.stop().has_value());
+}
+
+TEST_CASE(
+    "AcquisitionSystem tier1_overrides_json and GetAcquisitionLimits bus query",
+    "[acquisition][config][limits]") {
+  TempDir tmp;
+  const auto cfg_path = write_test_acq_config(tmp, 4096, 4, true);
+
+  ws::Bus bus;
+  AcquisitionBusObserver observer(bus);
+  MockHardwareBusResponder mock_hw(bus);
+
+  // 1. Invalid JSON and non-object JSON in tier1_overrides_json fail loudly
+  //    with ConfigRejected + InitFailed.
+  for (const std::string_view bad_tier1 :
+       {std::string_view("{bad-json"), std::string_view("[1, 2, 3]")}) {
+    AcquisitionSystemOptions bad_opts;
+    bad_opts.tier1_overrides_json = std::string(bad_tier1);
+    AcquisitionSystem bad_acq(bus, std::move(bad_opts));
+    const std::size_t before = observer.config_rejected.snapshot().size();
+    const auto res = bad_acq.initialize(cfg_path, "{}");
+    REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().code == SystemErrorCode::InitFailed);
+    REQUIRE(observer.config_rejected.wait_for_count(
+        before + 1U, std::chrono::milliseconds{2000}));
+  }
+
+  // 2. Non-whitelisted Tier-1 overrides (preview_slab_count,
+  //    capture_ring_slabs) succeed via tier1_overrides_json, while Tier-2
+  //    user_overrides_json still strictly enforces the user_override whitelist.
+  {
+    AcquisitionSystemOptions opts;
+    opts.tier1_overrides_json =
+        R"({"max_samples_per_capture":262144,"preview_slab_count":3,"capture_ring_slabs":5})";
+    AcquisitionSystem acq_reject(bus, std::move(opts));
+    const std::size_t before = observer.config_rejected.snapshot().size();
+    const auto res =
+        acq_reject.initialize(cfg_path, R"({"capture_ring_slabs":6})");
+    REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().code == SystemErrorCode::InitFailed);
+    REQUIRE(observer.config_rejected.wait_for_count(
+        before + 1U, std::chrono::milliseconds{2000}));
+  }
+
+  // 3. Valid Tier-1 overrides + whitelisted Tier-2 override combine cleanly,
+  //    and GetAcquisitionLimits returns active limits over acquisition.control
+  //    both at startup and after hot-reload ConfigChanged.
+  AcquisitionSystemOptions opts;
+  opts.tier1_overrides_json =
+      R"({"max_samples_per_capture":262144,"preview_slab_count":2,"capture_ring_slabs":4,"default_envelope_bins":512})";
+  AcquisitionSystem acq(bus, std::move(opts));
+  REQUIRE(
+      acq.initialize(cfg_path, R"({"persist_captures":false})").has_value());
+  REQUIRE(acq.start().has_value());
+
+  const auto initial_limits =
+      must_request<GetAcquisitionLimits::Response>(bus, GetAcquisitionLimits{});
+  REQUIRE(initial_limits.max_samples_per_capture == 262144U);
+  REQUIRE(initial_limits.preview_slab_count == 2U);
+  REQUIRE(initial_limits.capture_ring_slabs == 4U);
+  REQUIRE(initial_limits.default_envelope_bins == 512U);
+  REQUIRE_FALSE(initial_limits.persist_captures);
+
+  // Hot-reload default_envelope_bins & persist_captures -> reflected in
+  // GetAcquisitionLimits immediately (FIFO-ordered on acquisition.control).
+  REQUIRE(bus.publish(ConfigChanged{
+                          .target = ConfigTarget::System,
+                          .system = "acquisition",
+                          .diffs =
+                              {
+                                  ConfigFieldDiff{
+                                      .system = "acquisition",
+                                      .field_path = "default_envelope_bins",
+                                      .old_value_json = "512",
+                                      .new_value_json = "1024",
+                                      .requires_restart = false,
+                                  },
+                                  ConfigFieldDiff{
+                                      .system = "acquisition",
+                                      .field_path = "persist_captures",
+                                      .old_value_json = "false",
+                                      .new_value_json = "true",
+                                      .requires_restart = false,
+                                  },
+                              },
+                          .revision = 2,
+                      })
+              .has_value());
+
+  const auto updated_limits =
+      must_request<GetAcquisitionLimits::Response>(bus, GetAcquisitionLimits{});
+  REQUIRE(updated_limits.max_samples_per_capture == 262144U);
+  REQUIRE(updated_limits.preview_slab_count == 2U);
+  REQUIRE(updated_limits.capture_ring_slabs == 4U);
+  REQUIRE(updated_limits.default_envelope_bins == 1024U);
+  REQUIRE(updated_limits.persist_captures);
 
   REQUIRE(acq.stop().has_value());
 }

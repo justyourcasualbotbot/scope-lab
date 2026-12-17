@@ -42,7 +42,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | Method & Path | Auth | Idempotent | Request Schema | Response Schema | Primary Bus Command / Action | Expected WS Events |
 |---|---|---|---|---|---|---|
 | `GET /api/v1/status` | Per mode | Yes | — | `StatusResponse` | Aggregated `AppStatus` + `GetHardwareStatus` | — |
-| `GET /api/v1/capabilities` | Per mode | Yes | — | `CapabilitiesResponse` | `GetCapabilities` + `ListPlugins` | — |
+| `GET /api/v1/capabilities` | Per mode | Yes | — | `CapabilitiesResponse` | `GetCapabilities` + `GetAcquisitionLimits` + `ListPlugins` | — |
 | `GET /api/v1/config` | Per mode | Yes | — | `HardwareConfigResponse` | `GetHardwareStatus` / active config | — |
 | `PUT /api/v1/config` (`?dry_run=true`) | Per mode | With `expected_config_revision` | `UpdateHardwareConfigRequest` | `UpdateHardwareConfigResponse` | `ValidateHardwareConfig` / `ApplyHardwareConfig` | `hardware.config_applied` (when `!dry_run`) |
 | `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` |

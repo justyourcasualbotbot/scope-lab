@@ -54,7 +54,8 @@ Follow every step in order for a new plugin `<name>` (e.g. `diff_channel` / `DIF
      [[nodiscard]] std::shared_ptr<const IAnalysisPlugin> create_<name>_plugin();
      ```
 2. **Declare CMake toggle (`CMakeLists.txt`):**
-   - Register via `scope_lab_declare_plugin(<UPPER_NAME> ON "Short description")`.
+   - All 7 MVP plugins (`BASIC_VOLTAGE`, `TIMING_EDGES`, `GPIO_EVENTS`, `DIFF_CHANNEL`, `DECODE_UART`, `DECODE_SPI`, `DECODE_CAN`) are already pre-declared in `CMakeLists.txt`, `CMakePresets.json` (`minimal`), and `tests/unit/smoke_test.cpp`.
+   - When introducing a new post-MVP plugin toggle, register it via `scope_lab_declare_plugin(<UPPER_NAME> ON "Short description")` in `CMakeLists.txt`, add `"SCOPED_PLUGIN_<UPPER_NAME>": "OFF"` to the `minimal` preset in `CMakePresets.json`, and update the `SCOPED_PLUGIN_ENABLED_*` sum (`flag_sum == ws::kEnabledPluginCount`) and `kExpectedPlugins` list in `tests/unit/smoke_test.cpp`.
    - `cmake/generate_plugin_registry.cmake` generates `SCOPED_PLUGIN_ENABLED_<UPPER_NAME>` (`1` or `0`; forced `0` in `minimal` where `SCOPED_ENABLE_PLUGINS=OFF`).
 3. **Wire conditional build (`src/plugins/CMakeLists.txt`):**
    ```cmake

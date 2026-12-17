@@ -27,16 +27,21 @@
 namespace {
 
 using ws::systems::Health;
+using ws::systems::acquisition::AcquisitionErrorCode;
+using ws::systems::acquisition::AcquisitionLimits;
 using ws::systems::acquisition::AcquisitionResult;
 using ws::systems::acquisition::AcquisitionSystem;
+using ws::systems::acquisition::AcquisitionSystemOptions;
 using ws::systems::acquisition::CapturePersisted;
 using ws::systems::acquisition::CaptureSummary;
+using ws::systems::acquisition::GetAcquisitionLimits;
 using ws::systems::acquisition::GetCaptureMetadata;
 using ws::systems::acquisition::request_capture_sync;
 using ws::systems::acquisition::RequestCapture;
 using ws::systems::analysis::AnalysisCompleted;
 using ws::systems::analysis::AnalysisErrorCode;
 using ws::systems::analysis::AnalysisSystem;
+using ws::systems::analysis::AnalysisSystemOptions;
 using ws::systems::analysis::AnalyzeRequest;
 using ws::systems::analysis::ListPlugins;
 using ws::systems::analysis::PluginKind;
@@ -45,6 +50,7 @@ using ws::systems::analysis::RunAnalysis;
 using ws::systems::config::ConfigChanged;
 using ws::systems::config::ConfigSystem;
 using ws::systems::hardware::HardwareSystem;
+using ws::systems::hardware::HardwareSystemOptions;
 
 class TempWorkspace {
  public:
@@ -424,5 +430,121 @@ TEST_CASE(
   h_pers->unsubscribe();
   h_done->unsubscribe();
   REQUIRE(obs_ep->stop_and_drain().has_value());
+  REQUIRE(bus.stop_and_drain().has_value());
+}
+
+TEST_CASE(
+    "Stage 1.3 Phase 1 CI profile: config/ci.config.json 4-system startup and "
+    "GetAcquisitionLimits",
+    "[integration][stage_1_3][ci_config]") {
+  TempWorkspace workspace;
+
+  ws::Bus bus;
+
+  // 1. Load temp copy of config/ci.config.json through ConfigSystem.
+  ConfigSystem config_sys(bus);
+  auto manifest =
+      config_sys.load_app_config(workspace.root() / "config/ci.config.json");
+  REQUIRE(manifest.has_value());
+  REQUIRE(manifest->systems.contains("config"));
+  REQUIRE(manifest->systems.contains("hardware"));
+  REQUIRE(manifest->systems.contains("acquisition"));
+  REQUIRE(manifest->systems.contains("analysis"));
+
+  REQUIRE(config_sys
+              .initialize(manifest->systems.at("config").config_path,
+                          config_sys.extract_system_overrides("config"))
+              .has_value());
+  REQUIRE(config_sys.start().has_value());
+
+  // 2. Wire Tier-1 overrides via *SystemOptions::tier1_overrides_json and
+  //    Tier-2 overrides via initialize().
+  HardwareSystemOptions hw_opts;
+  hw_opts.tier1_overrides_json = config_sys.extract_tier1_overrides("hardware");
+  HardwareSystem hardware_sys(bus, std::move(hw_opts));
+  REQUIRE(hardware_sys
+              .initialize(manifest->systems.at("hardware").config_path,
+                          config_sys.extract_system_overrides("hardware"))
+              .has_value());
+  REQUIRE(hardware_sys.start().has_value());
+
+  AcquisitionSystemOptions acq_opts;
+  acq_opts.tier1_overrides_json =
+      config_sys.extract_tier1_overrides("acquisition");
+  AcquisitionSystem acq_sys(bus, std::move(acq_opts));
+  REQUIRE(acq_sys
+              .initialize(manifest->systems.at("acquisition").config_path,
+                          config_sys.extract_system_overrides("acquisition"))
+              .has_value());
+  REQUIRE(acq_sys.start().has_value());
+
+  AnalysisSystemOptions an_opts;
+  an_opts.tier1_overrides_json = config_sys.extract_tier1_overrides("analysis");
+  AnalysisSystem analysis_sys(bus, std::move(an_opts));
+  REQUIRE(analysis_sys
+              .initialize(manifest->systems.at("analysis").config_path,
+                          config_sys.extract_system_overrides("analysis"))
+              .has_value());
+  REQUIRE(analysis_sys.start().has_value());
+
+  REQUIRE(config_sys.health().state == Health::Healthy);
+  REQUIRE(hardware_sys.health().state == Health::Healthy);
+  REQUIRE(acq_sys.health().state == Health::Healthy);
+  REQUIRE(analysis_sys.health().state == Health::Healthy);
+
+  // 3. Verify exact CI scaled ceilings across HardwareSystem and
+  //    AcquisitionSystem (both direct settings and GetAcquisitionLimits bus
+  //    query).
+  const auto hw_settings = hardware_sys.settings();
+  REQUIRE(hw_settings.mock_profile == "5444DMSO");
+  REQUIRE(hw_settings.capture_timeout_default_ms == 2000U);
+  REQUIRE(hw_settings.capture_timeout_max_ms == 10000U);
+  REQUIRE(hw_settings.manual_lock_idle_timeout_s == 5U);
+  REQUIRE(hw_settings.ws_disconnect_grace_s == 2U);
+
+  const auto acq_settings = acq_sys.settings();
+  REQUIRE(acq_settings.max_samples_per_capture == 262144U);
+  REQUIRE(acq_settings.preview_slab_count == 2U);
+  REQUIRE(acq_settings.capture_ring_slabs == 4U);
+
+  auto limits_res = bus.send_request<GetAcquisitionLimits::Response>(
+      GetAcquisitionLimits{}, {}, std::chrono::milliseconds{2000});
+  REQUIRE(limits_res.has_value());
+  REQUIRE(limits_res->max_samples_per_capture == 262144U);
+  REQUIRE(limits_res->preview_slab_count == 2U);
+  REQUIRE(limits_res->capture_ring_slabs == 4U);
+  REQUIRE(limits_res->default_envelope_bins == 1200U);
+  REQUIRE(limits_res->persist_captures);
+
+  // 4. Confirm the 262144 ceiling is actively enforced by RequestCapture, while
+  //    a normal capture + analysis runs cleanly under the CI profile.
+  auto too_big = request_capture_sync(
+      bus, RequestCapture{.num_samples = 262145U, .persist = false},
+      std::chrono::milliseconds{5000});
+  REQUIRE_FALSE(too_big.has_value());
+  REQUIRE(too_big.error().error.code ==
+          AcquisitionErrorCode::SampleLimitExceeded);
+
+  auto cap = request_capture_sync(
+      bus, RequestCapture{.num_samples = 4096U, .persist = true},
+      std::chrono::milliseconds{5000});
+  REQUIRE(cap.has_value());
+  REQUIRE(acq_sys.flush_persistence());
+
+#if SCOPED_PLUGIN_ENABLED_BASIC_VOLTAGE
+  auto bv = run_analysis_sync(
+      bus, RunAnalysis{.request = AnalyzeRequest{
+                           .capture_id = cap->capture_id,
+                           .plugin = "basic_voltage",
+                           .params_json = R"({"channel":"A"})",
+                       }});
+  REQUIRE(bv.has_value());
+#endif
+
+  // 5. Reverse-order teardown.
+  REQUIRE(analysis_sys.stop().has_value());
+  REQUIRE(acq_sys.stop().has_value());
+  REQUIRE(hardware_sys.stop().has_value());
+  REQUIRE(config_sys.stop().has_value());
   REQUIRE(bus.stop_and_drain().has_value());
 }

@@ -175,7 +175,8 @@ scope-cli analyze pwm_dual_ch --plugin timing_edges \
 |---|---|---|---|
 | `MissingInputChannel` | `400` | `channel` or `reference_channel` was not enabled in the target capture. | Re-capture with both analog channels enabled, or adjust the channel parameter. |
 | `InvalidPluginParams` | `400` | Negative `hysteresis_v`, `low_pct >= high_pct`, percentages outside `(0, 100)`, non-finite numbers, invalid channel name, or unknown JSON key. | Ensure `hysteresis_v >= 0`, `0 < low_pct < high_pct < 100`, and channels are `"A"`–`"D"`. |
+| `InvalidViewport` | `400` | The requested `[t_start_ns, t_end_ns]` window is invalid (`t_start_ns >= t_end_ns`) or does not overlap the capture's recorded time span. | Ensure `t_start_ns < t_end_ns` and widen `[t_start_ns, t_end_ns]` to overlap the capture. |
 | `PluginDisabled` | `403` | `timing_edges` is compiled in but absent from `enabled_plugins`. | Add `"timing_edges"` to `enabled_plugins` in `config/systems/analysis.json` or `config/user.config.json`. |
 | `PluginNotFound` | `404` | `scoped` was built without `timing_edges`. | Rebuild with `-DSCOPED_ENABLE_PLUGINS=ON -DSCOPED_PLUGIN_TIMING_EDGES=ON`. |
 | `CaptureNotFound` | `404` | The given `capture_id` does not exist. | Check `GET /api/v1/captures` or trigger a new capture. |
-| `PluginExecutionFailed` | `500` | The requested viewport slice contained `0` samples. | Widen `[t_start_ns, t_end_ns]` to overlap the capture. |
+| `PluginExecutionFailed` | `500` | An unexpected internal error occurred while running the plugin. | Inspect the error message, verify the capture data is valid, and retry. |

@@ -139,6 +139,41 @@ constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
   return doc;
 }
 
+[[nodiscard]] ws::ConfigResult<ws::Config> load_merged_acquisition_config(
+    const ws::ConfigSchema& schema, const std::filesystem::path& config_path,
+    std::string_view tier1_overrides_json,
+    std::string_view user_overrides_json) {
+  auto doc_res = ws::load_json(config_path);
+  if (!doc_res.has_value()) {
+    return std::unexpected(std::move(doc_res.error()));
+  }
+  auto values_res = extract_tier1_values(*doc_res, config_path.string());
+  if (!values_res.has_value()) {
+    return std::unexpected(std::move(values_res.error()));
+  }
+  auto tier1_obj_res = parse_json_object_string(tier1_overrides_json,
+                                                "tier1:overrides:acquisition");
+  if (!tier1_obj_res.has_value()) {
+    return std::unexpected(std::move(tier1_obj_res.error()));
+  }
+  const nlohmann::json merged_tier1 =
+      tier1_obj_res->empty() ? *values_res
+                             : ws::deep_merge(*values_res, *tier1_obj_res);
+
+  auto user_obj_res =
+      parse_json_object_string(user_overrides_json, "tier3:user:acquisition");
+  if (!user_obj_res.has_value()) {
+    return std::unexpected(std::move(user_obj_res.error()));
+  }
+  std::optional<nlohmann::json> user_opt = std::nullopt;
+  if (!user_obj_res->empty()) {
+    user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
+  }
+  return ws::load_from_json(
+      schema, std::optional<nlohmann::json>{std::in_place, merged_tier1},
+      user_opt);
+}
+
 [[nodiscard]] std::optional<std::string> validate_non_empty_string(
     const nlohmann::json& val) {
   if (!val.get_ref<const std::string&>().empty()) {
@@ -2580,6 +2615,17 @@ struct AcquisitionSystem::Impl {
     return capture_store->get_capture_view(req.capture_id);
   }
 
+  [[nodiscard]] AcquisitionLimits handle_get_acquisition_limits() const {
+    std::scoped_lock lk(state_mutex);
+    return AcquisitionLimits{
+        .max_samples_per_capture = settings.max_samples_per_capture,
+        .preview_slab_count = settings.preview_slab_count,
+        .capture_ring_slabs = settings.capture_ring_slabs,
+        .default_envelope_bins = settings.default_envelope_bins,
+        .persist_captures = settings.persist_captures,
+    };
+  }
+
   void handle_config_changed(const ws::systems::config::ConfigChanged& ev) {
     if (ev.target != ws::systems::config::ConfigTarget::System ||
         ev.system != kSystemName) {
@@ -2699,6 +2745,14 @@ struct AcquisitionSystem::Impl {
             [this](const GetCaptureView& req)
                 -> AcquisitionResult<CaptureViewRef> {
               return handle_get_capture_view(req);
+            }));
+        !r.has_value()) {
+      return r;
+    }
+    if (auto r = add(bus.register_request_handler<GetAcquisitionLimits>(
+            ctrl_ep,
+            [this](const GetAcquisitionLimits&) -> AcquisitionLimits {
+              return handle_get_acquisition_limits();
             }));
         !r.has_value()) {
       return r;
@@ -3080,36 +3134,9 @@ auto AcquisitionSystem::initialize(std::filesystem::path const& config_path,
         return;
       }
 
-      auto doc_res = ws::load_json(config_path);
-      if (!doc_res.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, doc_res.error()),
-                  ws::format_config_error(doc_res.error()));
-        return;
-      }
-
-      auto values_res = extract_tier1_values(*doc_res, config_path.string());
-      if (!values_res.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, values_res.error()),
-                  ws::format_config_error(values_res.error()));
-        return;
-      }
-
-      auto user_obj_res = parse_json_object_string(user_overrides_json,
-                                                   "tier3:user:acquisition");
-      if (!user_obj_res.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, user_obj_res.error()),
-                  ws::format_config_error(user_obj_res.error()));
-        return;
-      }
-
-      std::optional<nlohmann::json> user_opt = std::nullopt;
-      if (!user_obj_res->empty()) {
-        user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
-      }
-
-      auto loaded = ws::load_from_json(
-          impl_->schema,
-          std::optional<nlohmann::json>{std::in_place, *values_res}, user_opt);
+      auto loaded = load_merged_acquisition_config(
+          impl_->schema, config_path, impl_->options.tier1_overrides_json,
+          user_overrides_json);
       if (!loaded.has_value()) {
         fail_init(extract_error_field_path(kSystemName, loaded.error()),
                   ws::format_config_error(loaded.error()));

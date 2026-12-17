@@ -121,7 +121,14 @@ Analog Schmitt mode:
       "rle_truncated": false,
       "rle_summary": [
         {"timestamp_ns": 0, "level": false},
-        {"timestamp_ns": 10000, "level": true}
+        {"timestamp_ns": 10000, "level": true},
+        {"timestamp_ns": 20000, "level": false},
+        {"timestamp_ns": 40000, "level": true},
+        {"timestamp_ns": 55000, "level": false},
+        {"timestamp_ns": 80000, "level": true},
+        {"timestamp_ns": 100000, "level": false},
+        {"timestamp_ns": 120000, "level": true},
+        {"timestamp_ns": 130000, "level": false}
       ]
     }
   ]
