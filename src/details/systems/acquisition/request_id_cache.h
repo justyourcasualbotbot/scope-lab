@@ -37,9 +37,9 @@ struct RequestIdCacheConfig {
 // Invariants:
 // - Completed entries return a copy with deduplicated = true while within TTL.
 // - Concurrent callers sharing an in-flight request_id attach to a
-// shared_future
-//   that resolves to the same CaptureSummary (with deduplicated = true) or the
-//   same AcquisitionError.
+//   shared_future that resolves to the same CaptureSummary (with deduplicated =
+//   true) or the exact same CaptureError (preserving upstream_domain /
+//   upstream_code).
 // - Failed captures are NEVER cached as completed entries; their error is
 //   delivered to any attached in-flight waiters and the slot is removed so
 //   subsequent retries execute freshly.
@@ -68,8 +68,8 @@ class RequestIdCache final {
 
   struct InFlightEntry {
     std::uint64_t generation = 0;
-    std::promise<AcquisitionResult<CaptureSummary>> promise;
-    std::shared_future<AcquisitionResult<CaptureSummary>> future;
+    std::promise<CaptureResult> promise;
+    std::shared_future<CaptureResult> future;
   };
 
   struct State {
@@ -120,7 +120,7 @@ class RequestIdCache final {
     void complete_success(std::string_view request_id,
                           const CaptureSummary& summary,
                           std::uint64_t expected_generation = 0) {
-      std::optional<std::promise<AcquisitionResult<CaptureSummary>>> promise;
+      std::optional<std::promise<CaptureResult>> promise;
       CaptureSummary dedup_copy = summary;
       dedup_copy.deduplicated = true;
 
@@ -162,15 +162,14 @@ class RequestIdCache final {
       }
 
       if (promise.has_value()) {
-        promise->set_value(
-            AcquisitionResult<CaptureSummary>(std::move(dedup_copy)));
+        promise->set_value(CaptureResult(std::move(dedup_copy)));
       }
     }
 
     void complete_failure(std::string_view request_id,
-                          const AcquisitionError& error,
+                          const CaptureError& error,
                           std::uint64_t expected_generation = 0) {
-      std::optional<std::promise<AcquisitionResult<CaptureSummary>>> promise;
+      std::optional<std::promise<CaptureResult>> promise;
 
       {
         std::scoped_lock lock(mutex);
@@ -191,8 +190,8 @@ class RequestIdCache final {
       }
     }
 
-    void cancel_all(const AcquisitionError& error) {
-      std::vector<std::promise<AcquisitionResult<CaptureSummary>>> promises;
+    void cancel_all(const CaptureError& error) {
+      std::vector<std::promise<CaptureResult>> promises;
       {
         std::scoped_lock lock(mutex);
         promises.reserve(in_flight.size());
@@ -256,7 +255,7 @@ class RequestIdCache final {
       }
     }
 
-    void complete_failure(const AcquisitionError& error) {
+    void complete_failure(const CaptureError& error) {
       if (!active_) {
         return;
       }
@@ -283,10 +282,11 @@ class RequestIdCache final {
         if (auto state = state_.lock()) {
           state->complete_failure(
               request_id_,
-              ws::make_error(AcquisitionErrorCode::CaptureNotFound,
-                             std::string("In-flight capture owner abandoned "
-                                         "request before completion"),
-                             std::string("acquisition")),
+              CaptureError::from_acquisition(ws::make_error(
+                  AcquisitionErrorCode::CaptureNotFound,
+                  std::string("In-flight capture owner abandoned "
+                              "request before completion"),
+                  std::string("acquisition"))),
               generation_);
         }
       } catch (...) {  // NOLINT(bugprone-empty-catch)
@@ -305,7 +305,7 @@ class RequestIdCache final {
   };
 
   struct AttachInFlight {
-    std::shared_future<AcquisitionResult<CaptureSummary>> future;
+    std::shared_future<CaptureResult> future;
   };
 
   struct OwnerStarted {
@@ -324,10 +324,10 @@ class RequestIdCache final {
 
   ~RequestIdCache() {
     if (state_ != nullptr) {
-      state_->cancel_all(ws::make_error(
+      state_->cancel_all(CaptureError::from_acquisition(ws::make_error(
           AcquisitionErrorCode::CaptureNotFound,
           std::string("RequestIdCache destroyed while request was in flight"),
-          std::string("acquisition")));
+          std::string("acquisition"))));
     }
   }
 
@@ -383,13 +383,13 @@ class RequestIdCache final {
   // Marks an in-flight request_id as failed, delivering the error to any
   // attached waiters and removing the entry WITHOUT caching the failure.
   void complete_failure(std::string_view request_id,
-                        const AcquisitionError& error) {
+                        const CaptureError& error) {
     state_->complete_failure(request_id, error);
   }
 
   // Fails and removes all active in-flight entries so shutdown never deadlocks
   // attached waiters.
-  void cancel_all(const AcquisitionError& error) { state_->cancel_all(error); }
+  void cancel_all(const CaptureError& error) { state_->cancel_all(error); }
 
   // Hot-updates TTL for completed entries (takes effect immediately on next
   // lookup/eviction).

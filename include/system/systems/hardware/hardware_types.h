@@ -671,6 +671,20 @@ struct ExecuteBlockCapture {
   std::string request_id;
 };
 
+struct ExecutePreviewCapture {
+  using Response = HardwareResult<CapturedBlockMetadata>;
+
+  CaptureBufferTarget target;
+  std::optional<std::uint64_t> num_samples = std::nullopt;
+  std::optional<std::uint32_t> timeout_ms = std::nullopt;
+};
+
+struct AbortCapture {
+  std::optional<std::string> reason = std::nullopt;
+
+  [[nodiscard]] bool operator==(const AbortCapture&) const = default;
+};
+
 struct StartPreview {
   std::optional<std::uint32_t> target_fps = std::nullopt;
   std::optional<std::uint64_t> num_samples = std::nullopt;

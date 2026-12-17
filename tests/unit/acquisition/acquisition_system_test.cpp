@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -36,10 +37,14 @@ using ws::systems::acquisition::AcquisitionResult;
 using ws::systems::acquisition::AcquisitionSystem;
 using ws::systems::acquisition::AcquisitionSystemOptions;
 using ws::systems::acquisition::AgentInspectionRecorded;
+using ws::systems::acquisition::CaptureError;
 using ws::systems::acquisition::CaptureFailed;
 using ws::systems::acquisition::CaptureListResult;
 using ws::systems::acquisition::CapturePersisted;
+using ws::systems::acquisition::CapturePreviewFrame;
 using ws::systems::acquisition::CaptureReady;
+using ws::systems::acquisition::CaptureResult;
+using ws::systems::acquisition::CaptureSubmission;
 using ws::systems::acquisition::CaptureSummary;
 using ws::systems::acquisition::CaptureViewRef;
 using ws::systems::acquisition::EnvelopePayload;
@@ -52,22 +57,29 @@ using ws::systems::acquisition::kDigitalPort0;
 using ws::systems::acquisition::kSlabAlignmentBytes;
 using ws::systems::acquisition::ListCaptures;
 using ws::systems::acquisition::OpenCaptureRawStream;
+using ws::systems::acquisition::PreviewEnvelopeReady;
 using ws::systems::acquisition::RawCapturePart;
 using ws::systems::acquisition::RawCaptureStreamInfo;
+using ws::systems::acquisition::request_capture_sync;
 using ws::systems::acquisition::RequestCapture;
 using ws::systems::acquisition::SliceRequest;
 using ws::systems::acquisition::SliceResult;
+using ws::systems::acquisition::StartPreviewStream;
+using ws::systems::acquisition::StopPreviewStream;
 using ws::systems::config::ConfigChanged;
 using ws::systems::config::ConfigFieldDiff;
 using ws::systems::config::ConfigRejected;
 using ws::systems::config::ConfigTarget;
+using ws::systems::hardware::AbortCapture;
 using ws::systems::hardware::AcquisitionConfig;
 using ws::systems::hardware::AnalogChannelId;
+using ws::systems::hardware::CaptureBufferTarget;
 using ws::systems::hardware::CapturedBlockMetadata;
 using ws::systems::hardware::Coupling;
 using ws::systems::hardware::default_acquisition_config;
 using ws::systems::hardware::DigitalPortId;
 using ws::systems::hardware::ExecuteBlockCapture;
+using ws::systems::hardware::ExecutePreviewCapture;
 using ws::systems::hardware::FlexResBits;
 using ws::systems::hardware::GetHardwareStatus;
 using ws::systems::hardware::HardwareChannelScale;
@@ -174,6 +186,7 @@ struct AcquisitionBusObserver {
   EventCollector<CaptureReady> capture_ready;
   EventCollector<CaptureFailed> capture_failed;
   EventCollector<CapturePersisted> capture_persisted;
+  EventCollector<PreviewEnvelopeReady> preview_ready;
   EventCollector<AgentInspectionRecorded> agent_inspections;
   EventCollector<ConfigRejected> config_rejected;
   std::vector<ws::SubscriptionHandle> handles;
@@ -199,6 +212,9 @@ struct AcquisitionBusObserver {
     sub(bus.subscribe<CapturePersisted>(
         endpoint,
         [this](const CapturePersisted& ev) { capture_persisted.push(ev); }));
+    sub(bus.subscribe<PreviewEnvelopeReady>(
+        endpoint,
+        [this](const PreviewEnvelopeReady& ev) { preview_ready.push(ev); }));
     sub(bus.subscribe<AgentInspectionRecorded>(
         endpoint, [this](const AgentInspectionRecorded& ev) {
           agent_inspections.push(ev);
@@ -246,6 +262,14 @@ class MockHardwareBusResponder {
     REQUIRE(work_res.has_value());
     work_ep_ = std::move(*work_res);
 
+    auto prv_res = bus.create_endpoint(ws::EndpointConfig{
+        .name = "mock_hw.preview",
+        .queue_capacity = 16,
+        .overflow_policy = ws::OverflowPolicy::Reject,
+    });
+    REQUIRE(prv_res.has_value());
+    preview_ep_ = std::move(*prv_res);
+
     auto h_status = bus.register_request_handler<GetHardwareStatus>(
         ctrl_ep_, [this](const GetHardwareStatus&) -> HardwareStatusSnapshot {
           std::scoped_lock lk(mutex_);
@@ -260,6 +284,18 @@ class MockHardwareBusResponder {
     REQUIRE(h_status.has_value());
     handles_.push_back(std::move(*h_status));
 
+    auto h_abort = bus.register_command_handler<AbortCapture>(
+        ctrl_ep_, [this](const AbortCapture&) {
+          {
+            std::scoped_lock lk(mutex_);
+            abort_requested_ = true;
+            abort_calls_.fetch_add(1U, std::memory_order_acq_rel);
+          }
+          cv_.notify_all();
+        });
+    REQUIRE(h_abort.has_value());
+    handles_.push_back(std::move(*h_abort));
+
     auto h_cap = bus.register_request_handler<ExecuteBlockCapture>(
         work_ep_,
         [this](const ExecuteBlockCapture& req)
@@ -269,14 +305,30 @@ class MockHardwareBusResponder {
     REQUIRE(h_cap.has_value());
     handles_.push_back(std::move(*h_cap));
 
+    auto h_prv = bus.register_request_handler<ExecutePreviewCapture>(
+        preview_ep_,
+        [this](const ExecutePreviewCapture& req)
+            -> HardwareResult<CapturedBlockMetadata> {
+          return handle_preview_capture(req);
+        });
+    REQUIRE(h_prv.has_value());
+    handles_.push_back(std::move(*h_prv));
+
     REQUIRE(ctrl_ep_->start_worker().has_value());
     REQUIRE(work_ep_->start_worker().has_value());
+    REQUIRE(preview_ep_->start_worker().has_value());
   }
 
   ~MockHardwareBusResponder() {
     release_block();
     for (auto& h : handles_) {
       h.unsubscribe();
+    }
+    if (preview_ep_) {
+      const auto r = preview_ep_->stop_and_drain();
+      if (!r.has_value()) {
+        (void)r.error().code;
+      }
     }
     if (work_ep_) {
       const auto r = work_ep_->stop_and_drain();
@@ -301,7 +353,9 @@ class MockHardwareBusResponder {
     {
       std::scoped_lock lk(mutex_);
       block_captures_ = block;
-      if (!block) {
+      if (block) {
+        abort_requested_ = false;
+      } else {
         in_capture_ = false;
       }
     }
@@ -319,43 +373,25 @@ class MockHardwareBusResponder {
     return capture_calls_.load(std::memory_order_acquire);
   }
 
+  [[nodiscard]] std::uint32_t preview_calls() const noexcept {
+    return preview_calls_.load(std::memory_order_acquire);
+  }
+
+  [[nodiscard]] std::uint32_t abort_calls() const noexcept {
+    return abort_calls_.load(std::memory_order_acquire);
+  }
+
   [[nodiscard]] bool all_targets_64b_aligned() const noexcept {
     return all_aligned_.load(std::memory_order_acquire);
   }
 
  private:
-  HardwareResult<CapturedBlockMetadata> handle_capture(
-      const ExecuteBlockCapture& req) {
-    capture_calls_.fetch_add(1U, std::memory_order_acq_rel);
-
-    {
-      std::unique_lock lk(mutex_);
-      if (block_captures_) {
-        in_capture_ = true;
-        cv_.notify_all();
-        cv_.wait(lk, [&]() { return !block_captures_; });
-        in_capture_ = false;
-      }
-      if (inject_error_.has_value()) {
-        return std::unexpected(ws::make_error(
-            *inject_error_, "Injected mock hardware error", "mock_hw"));
-      }
-      if (req.config_override.has_value()) {
-        active_config_ = *req.config_override;
-        ++config_revision_;
-      }
-    }
-
-    AcquisitionConfig cfg;
-    {
-      std::scoped_lock lk(mutex_);
-      cfg = active_config_;
-    }
-
+  HardwareResult<CapturedBlockMetadata> fill_target_from_config(
+      const CaptureBufferTarget& target, const AcquisitionConfig& cfg,
+      std::uint64_t seq) {
     const auto n = static_cast<std::size_t>(cfg.num_samples);
     CapturedBlockMetadata meta;
-    meta.captured_at_ns =
-        1'700'000'000'000'000'000ULL + (capture_calls() * 1'000'000ULL);
+    meta.captured_at_ns = 1'700'000'000'000'000'000ULL + (seq * 1'000'000ULL);
     meta.sample_rate_hz = cfg.sample_rate_hz;
     meta.sample_interval_ns = 1.0e9 / cfg.sample_rate_hz;
     meta.num_samples = cfg.num_samples;
@@ -374,12 +410,12 @@ class MockHardwareBusResponder {
       }
       const std::size_t idx =
           ws::systems::hardware::analog_channel_index(ch.channel);
-      if (req.target.analog[idx].size() < n) {
+      if (target.analog[idx].size() < n) {
         return std::unexpected(ws::make_error(HardwareErrorCode::ConfigInvalid,
                                               "Analog buffer too small",
                                               "mock_hw"));
       }
-      if (reinterpret_cast<std::uintptr_t>(req.target.analog[idx].data()) %
+      if (reinterpret_cast<std::uintptr_t>(target.analog[idx].data()) %
               kSlabAlignmentBytes !=
           0U) {
         all_aligned_.store(false, std::memory_order_release);
@@ -388,7 +424,7 @@ class MockHardwareBusResponder {
         const auto sample = static_cast<std::int16_t>(
             -16000 +
             static_cast<int>((i * 32000U) / std::max<std::size_t>(1U, n - 1U)));
-        req.target.analog[idx][i] = sample;
+        target.analog[idx][i] = sample;
       }
       const auto atten = static_cast<double>(
           ws::systems::hardware::to_factor(ch.probe_attenuation));
@@ -412,18 +448,18 @@ class MockHardwareBusResponder {
       }
       const std::size_t idx =
           ws::systems::hardware::digital_port_index(dp.port);
-      if (req.target.digital[idx].size() < n) {
+      if (target.digital[idx].size() < n) {
         return std::unexpected(ws::make_error(HardwareErrorCode::ConfigInvalid,
                                               "Digital buffer too small",
                                               "mock_hw"));
       }
-      if (reinterpret_cast<std::uintptr_t>(req.target.digital[idx].data()) %
+      if (reinterpret_cast<std::uintptr_t>(target.digital[idx].data()) %
               kSlabAlignmentBytes !=
           0U) {
         all_aligned_.store(false, std::memory_order_release);
       }
       for (std::size_t i = 0; i < n; ++i) {
-        req.target.digital[idx][i] =
+        target.digital[idx][i] =
             static_cast<std::int16_t>((i >> idx) & 0x00FFU);
       }
       meta.enabled_digital_ports[meta.enabled_digital_port_count++] = dp.port;
@@ -432,18 +468,79 @@ class MockHardwareBusResponder {
     return meta;
   }
 
+  HardwareResult<CapturedBlockMetadata> handle_capture(
+      const ExecuteBlockCapture& req) {
+    const std::uint32_t seq =
+        capture_calls_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+
+    {
+      std::unique_lock lk(mutex_);
+      if (block_captures_) {
+        in_capture_ = true;
+        cv_.notify_all();
+        cv_.wait(lk, [&]() { return !block_captures_ || abort_requested_; });
+        in_capture_ = false;
+        if (abort_requested_) {
+          abort_requested_ = false;
+          return std::unexpected(
+              ws::make_error(HardwareErrorCode::CaptureAborted,
+                             "Mock hardware capture aborted", "mock_hw"));
+        }
+      }
+      if (inject_error_.has_value()) {
+        return std::unexpected(ws::make_error(
+            *inject_error_, "Injected mock hardware error", "mock_hw"));
+      }
+      if (req.config_override.has_value()) {
+        active_config_ = *req.config_override;
+        ++config_revision_;
+      }
+    }
+
+    AcquisitionConfig cfg;
+    {
+      std::scoped_lock lk(mutex_);
+      cfg = active_config_;
+    }
+    return fill_target_from_config(req.target, cfg, seq);
+  }
+
+  HardwareResult<CapturedBlockMetadata> handle_preview_capture(
+      const ExecutePreviewCapture& req) {
+    const std::uint32_t seq =
+        preview_calls_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+
+    AcquisitionConfig cfg;
+    {
+      std::scoped_lock lk(mutex_);
+      if (inject_error_.has_value()) {
+        return std::unexpected(ws::make_error(
+            *inject_error_, "Injected mock preview error", "mock_hw"));
+      }
+      cfg = active_config_;
+    }
+    if (req.num_samples.has_value()) {
+      cfg.num_samples = *req.num_samples;
+    }
+    return fill_target_from_config(req.target, cfg, seq);
+  }
+
   mutable std::mutex mutex_;
   std::condition_variable cv_;
   AcquisitionConfig active_config_;
   std::uint64_t config_revision_ = 1;
   std::optional<HardwareErrorCode> inject_error_;
   bool block_captures_ = false;
+  bool abort_requested_ = false;
   bool in_capture_ = false;
   std::atomic<std::uint32_t> capture_calls_{0};
+  std::atomic<std::uint32_t> preview_calls_{0};
+  std::atomic<std::uint32_t> abort_calls_{0};
   std::atomic<bool> all_aligned_{true};
 
   std::shared_ptr<ws::Endpoint> ctrl_ep_;
   std::shared_ptr<ws::Endpoint> work_ep_;
+  std::shared_ptr<ws::Endpoint> preview_ep_;
   std::vector<ws::RegistrationHandle> handles_;
 };
 
@@ -618,38 +715,46 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
 
   // 1. SampleLimitExceeded (rejected BEFORE arming hardware).
   {
-    const auto res = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.num_samples = 2049U});
+    const auto res =
+        request_capture_sync(bus, RequestCapture{.num_samples = 2049U},
+                             std::chrono::milliseconds{5000});
     REQUIRE_FALSE(res.has_value());
-    REQUIRE(res.error().code == AcquisitionErrorCode::SampleLimitExceeded);
+    REQUIRE(res.error().error.code ==
+            AcquisitionErrorCode::SampleLimitExceeded);
+    REQUIRE(res.error().wire_code() == "SampleLimitExceeded");
     REQUIRE(mock_hw.capture_calls() == 0U);
   }
 
   // 2. TimeoutOutOfRange (0 and > max rejected BEFORE arming hardware).
   {
-    const auto zero_to = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.timeout_ms = 0U});
+    const auto zero_to = request_capture_sync(
+        bus, RequestCapture{.timeout_ms = 0U}, std::chrono::milliseconds{5000});
     REQUIRE_FALSE(zero_to.has_value());
-    REQUIRE(zero_to.error().code == AcquisitionErrorCode::TimeoutOutOfRange);
+    REQUIRE(zero_to.error().error.code ==
+            AcquisitionErrorCode::TimeoutOutOfRange);
 
-    const auto huge_to = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.timeout_ms = 500'000U});
+    const auto huge_to =
+        request_capture_sync(bus, RequestCapture{.timeout_ms = 500'000U},
+                             std::chrono::milliseconds{5000});
     REQUIRE_FALSE(huge_to.has_value());
-    REQUIRE(huge_to.error().code == AcquisitionErrorCode::TimeoutOutOfRange);
+    REQUIRE(huge_to.error().error.code ==
+            AcquisitionErrorCode::TimeoutOutOfRange);
     REQUIRE(mock_hw.capture_calls() == 0U);
   }
 
-  // 3. NoFreeSlab (pin all 2 capture slabs via GetCaptureView).
+  // 3. NoFreeSlab (pin all 2 capture slabs via GetCaptureView) — MUST NOT
+  //    evict or destroy pinned r1/r2! And when only r1 is pinned while r2 is
+  //    unpinned, r3 MUST evict r2 and preserve r1 in RAM!
   CaptureSummary cap1;
   {
-    auto r1 = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.persist = false});
+    auto r1 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
     REQUIRE(r1.has_value());
     cap1 = *r1;
     REQUIRE(mock_hw.all_targets_64b_aligned());
 
-    auto r2 = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.persist = false});
+    auto r2 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
     REQUIRE(r2.has_value());
 
     auto v1 = must_request<AcquisitionResult<CaptureViewRef>>(
@@ -660,15 +765,47 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
     REQUIRE(v2.has_value());
 
     // All 2 capture slabs are pinned by v1 and v2 -> 3rd capture fails fast.
-    auto r3 = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.persist = false});
+    auto r3 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
     REQUIRE_FALSE(r3.has_value());
-    REQUIRE(r3.error().code == AcquisitionErrorCode::NoFreeSlab);
+    REQUIRE(r3.error().error.code == AcquisitionErrorCode::NoFreeSlab);
+    REQUIRE(r3.error().wire_code() == "NoFreeSlab");
+
+    // Non-destructive invariant: r1 and r2 MUST remain queryable & in_ram!
+    auto m1 = must_request<AcquisitionResult<CaptureSummary>>(
+        bus, GetCaptureMetadata{.capture_id = r1->capture_id});
+    auto m2 = must_request<AcquisitionResult<CaptureSummary>>(
+        bus, GetCaptureMetadata{.capture_id = r2->capture_id});
+    REQUIRE(m1.has_value());
+    REQUIRE(m2.has_value());
+    REQUIRE(m1->in_ram);
+    REQUIRE(m2->in_ram);
+
+    auto listed =
+        must_request<AcquisitionResult<CaptureListResult>>(bus, ListCaptures{});
+    REQUIRE(listed.has_value());
+    REQUIRE(listed->captures.size() == 2U);
+
+    // Unpin r2 while keeping r1 pinned -> r3 succeeds by evicting r2 and
+    // keeping r1 intact and in RAM!
+    *v2 = CaptureViewRef{};
+    auto r3_ok = request_capture_sync(bus, RequestCapture{.persist = false},
+                                      std::chrono::milliseconds{5000});
+    REQUIRE(r3_ok.has_value());
+
+    auto m1_after = must_request<AcquisitionResult<CaptureSummary>>(
+        bus, GetCaptureMetadata{.capture_id = r1->capture_id});
+    REQUIRE(m1_after.has_value());
+    REQUIRE(m1_after->in_ram);
+    auto m2_after = must_request<AcquisitionResult<CaptureSummary>>(
+        bus, GetCaptureMetadata{.capture_id = r2->capture_id});
+    REQUIRE_FALSE(m2_after.has_value());
+    REQUIRE(m2_after.error().code == AcquisitionErrorCode::CaptureNotFound);
   }
-  // Once v1 & v2 drop, slabs return and capture succeeds again.
+  // Once v1 drops, slabs return and capture succeeds again.
   {
-    auto r_ok = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.persist = true});
+    auto r_ok = request_capture_sync(bus, RequestCapture{.persist = true},
+                                     std::chrono::milliseconds{5000});
     REQUIRE(r_ok.has_value());
     cap1 = *r_ok;
     REQUIRE(acq.flush_persistence());
@@ -736,51 +873,42 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
   }
 
   // 8. QueueFull: both hardware QueueFull translation -> AcquisitionErrorCode
-  //    AND acquisition.work endpoint saturation (max_queue_depth = 2).
+  //    AND AcquisitionSystem capture-worker queue saturation (max_queue_depth
+  //    = 2).
   {
     mock_hw.set_inject_error(HardwareErrorCode::QueueFull);
-    auto hw_qf = must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.persist = false});
+    auto hw_qf = request_capture_sync(bus, RequestCapture{.persist = false},
+                                      std::chrono::milliseconds{5000});
     REQUIRE_FALSE(hw_qf.has_value());
-    REQUIRE(hw_qf.error().code == AcquisitionErrorCode::QueueFull);
+    REQUIRE(hw_qf.error().error.code == AcquisitionErrorCode::QueueFull);
+    REQUIRE(hw_qf.error().wire_domain() == "hardware");
+    REQUIRE(hw_qf.error().wire_code() == "QueueFull");
     mock_hw.set_inject_error(std::nullopt);
 
-    // Saturate acquisition.work (1 in-flight + 2 queued = capacity 2).
+    // Saturate capture worker queue (1 in-flight + 2 queued = capacity 2).
     mock_hw.set_block_captures(true);
-    auto f1 = std::async(std::launch::async, [&]() {
-      return bus.send_request<AcquisitionResult<CaptureSummary>>(
-          RequestCapture{.persist = false}, {},
-          std::chrono::milliseconds{5000});
-    });
+    auto sub1 = must_request<AcquisitionResult<CaptureSubmission>>(
+        bus, RequestCapture{.persist = false});
+    REQUIRE(sub1.has_value());
     REQUIRE(mock_hw.wait_until_in_capture(std::chrono::milliseconds{2000}));
 
-    std::atomic<int> queued_started{0};
-    auto f2 = std::async(std::launch::async, [&]() {
-      queued_started.fetch_add(1, std::memory_order_release);
-      return bus.send_request<AcquisitionResult<CaptureSummary>>(
-          RequestCapture{.persist = false}, {},
-          std::chrono::milliseconds{5000});
-    });
-    auto f3 = std::async(std::launch::async, [&]() {
-      queued_started.fetch_add(1, std::memory_order_release);
-      return bus.send_request<AcquisitionResult<CaptureSummary>>(
-          RequestCapture{.persist = false}, {},
-          std::chrono::milliseconds{5000});
-    });
-    while (queued_started.load(std::memory_order_acquire) < 2) {
-      std::this_thread::yield();
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds{25});
+    auto sub2 = must_request<AcquisitionResult<CaptureSubmission>>(
+        bus, RequestCapture{.persist = false});
+    REQUIRE(sub2.has_value());
+    auto sub3 = must_request<AcquisitionResult<CaptureSubmission>>(
+        bus, RequestCapture{.persist = false});
+    REQUIRE(sub3.has_value());
 
-    const auto overflow = bus.send_request<AcquisitionResult<CaptureSummary>>(
-        RequestCapture{.persist = false}, {}, std::chrono::milliseconds{5000});
+    // 4th distinct request MUST immediately fail admission with QueueFull.
+    const auto overflow = must_request<AcquisitionResult<CaptureSubmission>>(
+        bus, RequestCapture{.persist = false});
     REQUIRE_FALSE(overflow.has_value());
-    REQUIRE(overflow.error().code == ws::BusErrorCode::QueueFull);
+    REQUIRE(overflow.error().code == AcquisitionErrorCode::QueueFull);
 
     mock_hw.release_block();
-    REQUIRE(f1.get().has_value());
-    REQUIRE(f2.get().has_value());
-    REQUIRE(f3.get().has_value());
+    REQUIRE(sub1->wait_for(std::chrono::milliseconds{5000}).has_value());
+    REQUIRE(sub2->wait_for(std::chrono::milliseconds{5000}).has_value());
+    REQUIRE(sub3->wait_for(std::chrono::milliseconds{5000}).has_value());
   }
 
   REQUIRE(acq.stop().has_value());
@@ -799,8 +927,8 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
     REQUIRE(acq2.initialize(cfg_path, overrides).has_value());
     REQUIRE(acq2.start().has_value());
 
-    auto cap_ram = must_request<AcquisitionResult<CaptureSummary>>(
-        bus2, RequestCapture{.persist = true});
+    auto cap_ram = request_capture_sync(bus2, RequestCapture{.persist = true},
+                                        std::chrono::milliseconds{5000});
     REQUIRE(cap_ram.has_value());
     REQUIRE(acq2.flush_persistence());
     REQUIRE(acq2.health().state == Health::Degraded);
@@ -843,36 +971,58 @@ TEST_CASE(
   REQUIRE(acq.start().has_value());
 
   // 1. Completed request_id cache hit.
-  auto first = must_request<AcquisitionResult<CaptureSummary>>(
-      bus, RequestCapture{.request_id = std::string("req-alpha")});
+  auto first = request_capture_sync(
+      bus, RequestCapture{.request_id = std::string("req-alpha")},
+      std::chrono::milliseconds{5000});
   REQUIRE(first.has_value());
   REQUIRE_FALSE(first->deduplicated);
   REQUIRE(mock_hw.capture_calls() == 1U);
 
-  auto dup = must_request<AcquisitionResult<CaptureSummary>>(
-      bus, RequestCapture{.request_id = std::string("req-alpha")});
+  auto dup = request_capture_sync(
+      bus, RequestCapture{.request_id = std::string("req-alpha")},
+      std::chrono::milliseconds{5000});
   REQUIRE(dup.has_value());
   REQUIRE(dup->deduplicated);
   REQUIRE(dup->capture_id == first->capture_id);
   REQUIRE(mock_hw.capture_calls() == 1U);
 
-  // 2. Concurrent in-flight duplicate request_id only triggers hardware once.
+  // 2. Concurrent in-flight duplicate request_id attaches immediately without
+  //    blocking acquisition.work, AND CachedHit returns in < 50 ms while
+  //    another capture is blocked in-flight!
   mock_hw.set_block_captures(true);
-  auto c1 = std::async(std::launch::async, [&]() {
-    return must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.request_id = std::string("req-concurrent")});
-  });
+  auto sub1 = must_request<AcquisitionResult<CaptureSubmission>>(
+      bus, RequestCapture{.request_id = std::string("req-concurrent")});
+  REQUIRE(sub1.has_value());
+  REQUIRE_FALSE(sub1->deduplicated);
   REQUIRE(mock_hw.wait_until_in_capture(std::chrono::milliseconds{2000}));
 
-  auto c2 = std::async(std::launch::async, [&]() {
-    return must_request<AcquisitionResult<CaptureSummary>>(
-        bus, RequestCapture{.request_id = std::string("req-concurrent")});
-  });
-  std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  // Duplicate in-flight request attaches immediately (non-blocking admission).
+  auto sub2 = must_request<AcquisitionResult<CaptureSubmission>>(
+      bus, RequestCapture{.request_id = std::string("req-concurrent")});
+  REQUIRE(sub2.has_value());
+  REQUIRE(sub2->deduplicated);
+
+  // CachedHit for req-alpha returns immediately (< 50 ms) while req-concurrent
+  // is still blocked on hardware!
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto fast_hit = request_capture_sync(
+        bus, RequestCapture{.request_id = std::string("req-alpha")},
+        std::chrono::milliseconds{500});
+    const auto elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t0)
+            .count();
+    REQUIRE(fast_hit.has_value());
+    REQUIRE(fast_hit->deduplicated);
+    REQUIRE(fast_hit->capture_id == first->capture_id);
+    REQUIRE(elapsed_ms < 50);
+  }
+
   mock_hw.release_block();
 
-  const auto r_c1 = c1.get();
-  const auto r_c2 = c2.get();
+  const auto r_c1 = sub1->wait_for(std::chrono::milliseconds{5000});
+  const auto r_c2 = sub2->wait_for(std::chrono::milliseconds{5000});
   REQUIRE(r_c1.has_value());
   REQUIRE(r_c2.has_value());
   REQUIRE(r_c1->capture_id == r_c2->capture_id);
@@ -880,24 +1030,45 @@ TEST_CASE(
   REQUIRE(r_c2->deduplicated);
   REQUIRE(mock_hw.capture_calls() == 2U);
 
-  // 3. Failed capture is NOT cached; retry with same request_id executes fresh.
-  mock_hw.set_inject_error(HardwareErrorCode::DriverError);
-  auto fail_res = must_request<AcquisitionResult<CaptureSummary>>(
+  // 3. Concurrent in-flight duplicate request_id attaching to a FAILING capture
+  //    receives the exact same structured failure with hardware called ONCE,
+  //    and the failure is NOT cached for subsequent retries.
+  mock_hw.set_inject_error(HardwareErrorCode::ManualLockActive);
+  mock_hw.set_block_captures(true);
+  auto fail_sub1 = must_request<AcquisitionResult<CaptureSubmission>>(
       bus, RequestCapture{.request_id = std::string("req-retry")});
-  REQUIRE_FALSE(fail_res.has_value());
+  REQUIRE(fail_sub1.has_value());
+  REQUIRE(mock_hw.wait_until_in_capture(std::chrono::milliseconds{2000}));
+
+  auto fail_sub2 = must_request<AcquisitionResult<CaptureSubmission>>(
+      bus, RequestCapture{.request_id = std::string("req-retry")});
+  REQUIRE(fail_sub2.has_value());
+  REQUIRE(fail_sub2->deduplicated);
+
+  mock_hw.release_block();
+  const auto fail_r1 = fail_sub1->wait_for(std::chrono::milliseconds{5000});
+  const auto fail_r2 = fail_sub2->wait_for(std::chrono::milliseconds{5000});
+  REQUIRE_FALSE(fail_r1.has_value());
+  REQUIRE_FALSE(fail_r2.has_value());
+  REQUIRE(fail_r1.error().wire_domain() == "hardware");
+  REQUIRE(fail_r1.error().wire_code() == "ManualLockActive");
+  REQUIRE(fail_r2.error().wire_domain() == "hardware");
+  REQUIRE(fail_r2.error().wire_code() == "ManualLockActive");
   REQUIRE(mock_hw.capture_calls() == 3U);
 
   mock_hw.set_inject_error(std::nullopt);
-  auto retry_ok = must_request<AcquisitionResult<CaptureSummary>>(
-      bus, RequestCapture{.request_id = std::string("req-retry")});
+  auto retry_ok = request_capture_sync(
+      bus, RequestCapture{.request_id = std::string("req-retry")},
+      std::chrono::milliseconds{5000});
   REQUIRE(retry_ok.has_value());
   REQUIRE_FALSE(retry_ok->deduplicated);
   REQUIRE(mock_hw.capture_calls() == 4U);
 
   // 4. Injectable clock TTL expiry (default TTL = 60s).
   clock.advance_s(61);
-  auto after_ttl = must_request<AcquisitionResult<CaptureSummary>>(
-      bus, RequestCapture{.request_id = std::string("req-alpha")});
+  auto after_ttl = request_capture_sync(
+      bus, RequestCapture{.request_id = std::string("req-alpha")},
+      std::chrono::milliseconds{5000});
   REQUIRE(after_ttl.has_value());
   REQUIRE_FALSE(after_ttl->deduplicated);
   REQUIRE(after_ttl->capture_id != first->capture_id);
@@ -983,8 +1154,8 @@ TEST_CASE("AcquisitionSystem TSan concurrent bus stress",
   REQUIRE(acq.start().has_value());
 
   // Seed one capture so concurrent readers always have a valid capture_id.
-  auto seed = must_request<AcquisitionResult<CaptureSummary>>(
-      bus, RequestCapture{.persist = true});
+  auto seed = request_capture_sync(bus, RequestCapture{.persist = true},
+                                   std::chrono::milliseconds{5000});
   REQUIRE(seed.has_value());
   const std::string seed_id = seed->capture_id;
   REQUIRE(acq.flush_persistence());
@@ -997,12 +1168,13 @@ TEST_CASE("AcquisitionSystem TSan concurrent bus stress",
   for (int t = 0; t < 2; ++t) {
     threads.emplace_back([&, t]() {
       for (int i = 0; i < 6; ++i) {
-        auto res = bus.send_request<AcquisitionResult<CaptureSummary>>(
+        auto res = request_capture_sync(
+            bus,
             RequestCapture{.request_id = "stress-" + std::to_string(t) + "-" +
                                          std::to_string(i),
                            .persist = true},
-            {}, std::chrono::milliseconds{5000});
-        if (!res.has_value() || !res->has_value()) {
+            std::chrono::milliseconds{5000});
+        if (!res.has_value()) {
           failed.store(true, std::memory_order_release);
         }
       }
@@ -1045,5 +1217,286 @@ TEST_CASE("AcquisitionSystem TSan concurrent bus stress",
 
   REQUIRE_FALSE(failed.load(std::memory_order_acquire));
   REQUIRE(acq.flush_persistence());
+  REQUIRE(acq.stop().has_value());
+}
+
+TEST_CASE(
+    "AcquisitionSystem preserves all 12 HardwareErrorCodes structurally across "
+    "RequestCapture and CaptureFailed",
+    "[acquisition][errors][hardware_propagation]") {
+  TempDir tmp;
+  const auto cfg_path = write_test_acq_config(tmp, 2048, 2, false);
+
+  ws::Bus bus;
+  AcquisitionBusObserver observer(bus);
+  MockHardwareBusResponder mock_hw(bus);
+  AcquisitionSystem acq(bus);
+  REQUIRE(acq.initialize(cfg_path, "{}").has_value());
+  REQUIRE(acq.start().has_value());
+
+  const std::vector<std::pair<HardwareErrorCode, std::string_view>> cases = {
+      {HardwareErrorCode::ManualLockActive, "ManualLockActive"},
+      {HardwareErrorCode::ConfigRevisionMismatch, "ConfigRevisionMismatch"},
+      {HardwareErrorCode::CaptureTimeout, "CaptureTimeout"},
+      {HardwareErrorCode::HardwareReleased, "HardwareReleased"},
+      {HardwareErrorCode::DeviceNotFound, "DeviceNotFound"},
+      {HardwareErrorCode::DeviceBusy, "DeviceBusy"},
+      {HardwareErrorCode::DriverError, "DriverError"},
+      {HardwareErrorCode::ConfigInvalid, "ConfigInvalid"},
+      {HardwareErrorCode::CaptureAborted, "CaptureAborted"},
+      {HardwareErrorCode::LeaseNotOwned, "LeaseNotOwned"},
+      {HardwareErrorCode::ProfileLoadFailed, "ProfileLoadFailed"},
+      {HardwareErrorCode::QueueFull, "QueueFull"},
+  };
+
+  std::size_t expected_events = 0;
+  for (const auto& [hw_code, expected_name] : cases) {
+    mock_hw.set_inject_error(hw_code);
+    const std::string req_id = "err-" + std::string(expected_name);
+    auto res = request_capture_sync(
+        bus, RequestCapture{.request_id = req_id, .persist = false},
+        std::chrono::milliseconds{5000});
+    REQUIRE_FALSE(res.has_value());
+    REQUIRE(res.error().upstream_domain.value_or("") == "hardware");
+    REQUIRE(res.error().upstream_code.value_or("") == expected_name);
+    REQUIRE(res.error().wire_domain() == "hardware");
+    REQUIRE(res.error().wire_code() == expected_name);
+
+    ++expected_events;
+    REQUIRE(observer.capture_failed.wait_for_count(
+        expected_events, std::chrono::milliseconds{2000}));
+    const auto ev = observer.capture_failed.snapshot().back();
+    REQUIRE(ev.request_id == req_id);
+    REQUIRE(ev.wire_domain() == "hardware");
+    REQUIRE(ev.wire_code() == expected_name);
+  }
+
+  REQUIRE(acq.stop().has_value());
+}
+
+TEST_CASE(
+    "AcquisitionSystem handles extreme INT64_MIN/INT64_MAX viewport bounds "
+    "without signed overflow UB",
+    "[acquisition][viewport][ubsan]") {
+  TempDir tmp;
+  const auto cfg_path = write_test_acq_config(tmp, 2048, 2, false);
+
+  ws::Bus bus;
+  MockHardwareBusResponder mock_hw(bus);
+  AcquisitionSystem acq(bus);
+  REQUIRE(acq.initialize(cfg_path, "{}").has_value());
+  REQUIRE(acq.start().has_value());
+
+  auto cap = request_capture_sync(bus, RequestCapture{.persist = false},
+                                  std::chrono::milliseconds{5000});
+  REQUIRE(cap.has_value());
+  REQUIRE(cap->metadata.t_start_ns < 0);
+
+  constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
+  constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
+
+  // (0, INT64_MAX) with negative pre-trigger t_start_ns previously triggered
+  // signed int64_t overflow UB.
+  {
+    auto env = must_request<AcquisitionResult<EnvelopePayload>>(
+        bus, GetCaptureEnvelope{.capture_id = cap->capture_id,
+                                .t_start_ns = 0,
+                                .t_end_ns = kMax,
+                                .bins = 32U,
+                                .channels = {}});
+    REQUIRE(env.has_value());
+    REQUIRE(env->bin_count == 32U);
+    REQUIRE(env->t_end_ns == cap->metadata.t_end_ns);
+  }
+
+  // (INT64_MIN, INT64_MAX) clamps cleanly to full capture range.
+  {
+    auto slice = must_request<AcquisitionResult<SliceResult>>(
+        bus, GetCaptureSlice{.request = SliceRequest{
+                                 .capture_id = cap->capture_id,
+                                 .t_start_ns = kMin,
+                                 .t_end_ns = kMax,
+                                 .bins = 64U,
+                                 .channels = {},
+                                 .source_tool = "ubsan-test",
+                                 .is_agent_inspection = false,
+                             }});
+    REQUIRE(slice.has_value());
+    REQUIRE(slice->envelope.bin_count == 64U);
+    REQUIRE(slice->envelope.t_start_ns == cap->metadata.t_start_ns);
+    REQUIRE(slice->envelope.t_end_ns == cap->metadata.t_end_ns);
+  }
+
+  // (INT64_MIN, 0) clamps cleanly to pre-trigger portion.
+  {
+    auto env = must_request<AcquisitionResult<EnvelopePayload>>(
+        bus, GetCaptureEnvelope{.capture_id = cap->capture_id,
+                                .t_start_ns = kMin,
+                                .t_end_ns = 0,
+                                .bins = 16U,
+                                .channels = {}});
+    REQUIRE(env.has_value());
+    REQUIRE(env->bin_count == 16U);
+    REQUIRE(env->t_start_ns == cap->metadata.t_start_ns);
+  }
+
+  REQUIRE(acq.stop().has_value());
+}
+
+TEST_CASE(
+    "AcquisitionSystem stop() completes in < 1 s during a 30 s in-flight "
+    "capture via AbortCapture",
+    "[acquisition][shutdown][abort]") {
+  TempDir tmp;
+  const auto cfg_path = write_test_acq_config(tmp, 2048, 2, false);
+
+  ws::Bus bus;
+  MockHardwareBusResponder mock_hw(bus);
+  AcquisitionSystem acq(bus);
+  REQUIRE(acq.initialize(cfg_path, "{}").has_value());
+  REQUIRE(acq.start().has_value());
+
+  mock_hw.set_block_captures(true);
+  auto sub = must_request<AcquisitionResult<CaptureSubmission>>(
+      bus, RequestCapture{.timeout_ms = 30'000U, .persist = false});
+  REQUIRE(sub.has_value());
+  REQUIRE(mock_hw.wait_until_in_capture(std::chrono::milliseconds{2000}));
+
+  const auto t0 = std::chrono::steady_clock::now();
+  REQUIRE(acq.stop().has_value());
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - t0)
+                              .count();
+  REQUIRE(elapsed_ms < 1000);
+  REQUIRE(mock_hw.abort_calls() >= 1U);
+
+  const auto res = sub->wait_for(std::chrono::milliseconds{1000});
+  REQUIRE_FALSE(res.has_value());
+  REQUIRE(res.error().wire_code() == "CaptureAborted");
+}
+
+TEST_CASE(
+    "AcquisitionSystem zero-copy 2-slab preview handoff, 1-slot drop-oldest "
+    "mailbox, and capture-slab isolation",
+    "[acquisition][preview]") {
+  TempDir tmp;
+  const auto cfg_path = write_test_acq_config(tmp, 2048, 2, false);
+
+  ws::Bus bus;
+  AcquisitionBusObserver observer(bus);
+  MockHardwareBusResponder mock_hw(bus);
+
+  std::mutex hook_mutex;
+  std::condition_variable hook_cv;
+  bool block_decimator = false;
+  bool decimator_blocked = false;
+  AcquisitionSystemOptions opts;
+  opts.on_preview_decimate_hook = [&]() {
+    std::unique_lock lk(hook_mutex);
+    if (block_decimator) {
+      decimator_blocked = true;
+      hook_cv.notify_all();
+      hook_cv.wait(lk, [&]() { return !block_decimator; });
+      decimator_blocked = false;
+    }
+  };
+
+  AcquisitionSystem acq(bus, std::move(opts));
+  REQUIRE(acq.initialize(cfg_path, "{}").has_value());
+  REQUIRE(acq.start().has_value());
+
+  // 1. Deterministic CapturePreviewFrame fills 64B-aligned preview slab and
+  //    publishes PreviewEnvelopeReady with raw bins, scale, digital & stats.
+  {
+    auto prv = must_request<AcquisitionResult<PreviewEnvelopeReady>>(
+        bus, CapturePreviewFrame{.bins = 64U});
+    REQUIRE(prv.has_value());
+    REQUIRE(mock_hw.all_targets_64b_aligned());
+    REQUIRE(prv->sequence == 1U);
+    REQUIRE(prv->config_revision == 1U);
+    REQUIRE(prv->trigger_fired);
+    REQUIRE(prv->metadata.num_samples == 1024U);
+    REQUIRE(prv->envelope.bin_count == 64U);
+    REQUIRE(prv->envelope.analog.size() == 1U);
+    REQUIRE(prv->envelope.analog[0].min_raw.size() == 64U);
+    REQUIRE(prv->envelope.analog[0].max_raw.size() == 64U);
+    REQUIRE(prv->envelope.analog[0].scale.volts_per_count > 0.0);
+    REQUIRE(prv->envelope.digital_envelope.has_value());
+    REQUIRE(prv->analog_stats.size() == 1U);
+    REQUIRE(prv->digital_summary.size() == 1U);
+    REQUIRE(observer.preview_ready.wait_for_count(
+        1, std::chrono::milliseconds{2000}));
+  }
+
+  // 2. Preview isolation: pin ALL 2 capture slabs so RequestCapture returns
+  //    NoFreeSlab, yet CapturePreviewFrame MUST still succeed!
+  {
+    auto r1 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
+    auto r2 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
+    REQUIRE(r1.has_value());
+    REQUIRE(r2.has_value());
+
+    auto v1 = must_request<AcquisitionResult<CaptureViewRef>>(
+        bus, GetCaptureView{.capture_id = r1->capture_id});
+    auto v2 = must_request<AcquisitionResult<CaptureViewRef>>(
+        bus, GetCaptureView{.capture_id = r2->capture_id});
+    REQUIRE(v1.has_value());
+    REQUIRE(v2.has_value());
+
+    auto r3 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
+    REQUIRE_FALSE(r3.has_value());
+    REQUIRE(r3.error().error.code == AcquisitionErrorCode::NoFreeSlab);
+
+    // Preview uses isolated preview slabs -> succeeds cleanly!
+    auto prv_isolated = must_request<AcquisitionResult<PreviewEnvelopeReady>>(
+        bus, CapturePreviewFrame{.bins = 32U});
+    REQUIRE(prv_isolated.has_value());
+    REQUIRE(prv_isolated->envelope.bin_count == 32U);
+  }
+
+  // 3. Continuous StartPreviewStream / StopPreviewStream with blocked
+  //    decimator deterministically exercises 1-slot drop-oldest mailbox.
+  {
+    {
+      std::scoped_lock lk(hook_mutex);
+      block_decimator = true;
+    }
+    REQUIRE(must_request<AcquisitionResult<void>>(
+                bus, StartPreviewStream{.target_fps = 60U, .bins = 32U})
+                .has_value());
+
+    // Wait for Frame 1 to enter the decimator hook.
+    {
+      std::unique_lock lk(hook_mutex);
+      REQUIRE(hook_cv.wait_for(lk, std::chrono::milliseconds{2000},
+                               [&]() { return decimator_blocked; }));
+    }
+
+    // Wait for producer to capture subsequent frames and drop at least 1
+    // undecimated slab in the 1-slot mailbox.
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds{2000};
+    while (acq.preview_frames_dropped() == 0U &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    REQUIRE(acq.preview_frames_dropped() >= 1U);
+
+    // Stop stream and release decimator hook cleanly.
+    REQUIRE(must_request<AcquisitionResult<void>>(bus, StopPreviewStream{})
+                .has_value());
+    {
+      std::scoped_lock lk(hook_mutex);
+      block_decimator = false;
+    }
+    hook_cv.notify_all();
+
+    REQUIRE(observer.preview_ready.wait_for_count(
+        3, std::chrono::milliseconds{2000}));
+  }
+
   REQUIRE(acq.stop().has_value());
 }

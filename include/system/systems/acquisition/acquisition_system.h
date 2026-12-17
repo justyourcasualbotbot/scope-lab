@@ -41,6 +41,10 @@ struct AcquisitionSystemOptions {
   // Bounded depth for AcquisitionSystem work admission (bounded rejection with
   // AcquisitionErrorCode::QueueFull on overflow).
   std::size_t max_queue_depth = 64;
+
+  // Optional test hook invoked on the preview decimator thread immediately
+  // before decimating a preview slab from the 1-slot drop-oldest mailbox.
+  std::function<void()> on_preview_decimate_hook;
 };
 
 class AcquisitionSystem final : public ws::systems::ISystem {
@@ -74,10 +78,58 @@ class AcquisitionSystem final : public ws::systems::ISystem {
   bool flush_persistence(
       std::chrono::milliseconds timeout = std::chrono::seconds(30));
 
+  // Total number of undecimated preview slabs dropped by the 1-slot
+  // drop-oldest preview mailbox since start().
+  [[nodiscard]] std::uint64_t preview_frames_dropped() const noexcept;
+
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+// Convenience synchronous wrapper over RequestCapture: submits non-blocking
+// admission to acquisition.work (preserving concurrent in-flight RequestIdCache
+// deduplication and immediate CachedHit responses) and awaits the returned
+// CaptureSubmission future on the caller's thread.
+[[nodiscard]] inline CaptureResult request_capture_sync(
+    ws::Bus& bus, RequestCapture req,
+    std::chrono::milliseconds timeout = std::chrono::seconds{65},
+    ws::CommandOptions opts = {}) {
+  auto sub_res = bus.send_request<RequestCapture::Response>(
+      std::move(req), std::move(opts), timeout);
+  if (!sub_res.has_value()) {
+    if (sub_res.error().code == ws::BusErrorCode::QueueFull) {
+      return std::unexpected(CaptureError{
+          .error = ws::make_error(AcquisitionErrorCode::QueueFull,
+                                  ws::format_bus_error(sub_res.error()),
+                                  std::string("acquisition")),
+          .upstream_domain = std::string("bus"),
+          .upstream_code = std::string("QueueFull"),
+      });
+    }
+    if (sub_res.error().code == ws::BusErrorCode::Timeout) {
+      return std::unexpected(CaptureError{
+          .error = ws::make_error(AcquisitionErrorCode::CaptureNotFound,
+                                  ws::format_bus_error(sub_res.error()),
+                                  std::string("acquisition")),
+          .upstream_domain = std::string("hardware"),
+          .upstream_code = std::string("CaptureTimeout"),
+      });
+    }
+    return std::unexpected(CaptureError{
+        .error = ws::make_error(AcquisitionErrorCode::CaptureNotFound,
+                                ws::format_bus_error(sub_res.error()),
+                                std::string("acquisition")),
+        .upstream_domain = std::string("bus"),
+        .upstream_code = std::string(ws::to_string(sub_res.error().code)),
+    });
+  }
+  if (!sub_res->has_value()) {
+    return std::unexpected(
+        CaptureError::from_acquisition(std::move(sub_res->error())));
+  }
+  return sub_res->value().wait_for(timeout);
+}
 
 }  // namespace ws::systems::acquisition
 

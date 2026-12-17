@@ -1,6 +1,7 @@
 #include <systems/acquisition/acquisition_types.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -187,6 +188,69 @@ bool check_64b_aligned(std::span<const std::int16_t> s) noexcept {
          0U;
 }
 
+inline void clobber_ptr(const void* ptr) noexcept {
+  __asm__ volatile("" : : "r"(ptr) : "memory");
+}
+
+[[nodiscard]] std::uint64_t fold_double(double value) noexcept {
+  return std::bit_cast<std::uint64_t>(value);
+}
+
+[[nodiscard]] std::uint64_t fold_analog_stats(
+    const AnalogStats& stats) noexcept {
+  auto acc = static_cast<std::uint64_t>(stats.channel);
+  acc ^= fold_double(stats.min_v);
+  acc = (acc * 1315423911ULL) ^ fold_double(stats.max_v);
+  acc = (acc * 1315423911ULL) ^ fold_double(stats.mean_v);
+  acc ^= static_cast<std::uint64_t>(stats.clipped ? 1U : 0U);
+  return acc;
+}
+
+[[nodiscard]] std::uint64_t fold_analog_bins(
+    std::span<const AnalogEnvelopeBin> bins) noexcept {
+  std::uint64_t acc = 0;
+  for (const auto& bin : bins) {
+    acc ^= static_cast<std::uint64_t>(static_cast<std::uint16_t>(bin.min_raw)) |
+           (static_cast<std::uint64_t>(static_cast<std::uint16_t>(bin.max_raw))
+            << 16U);
+    acc ^= fold_double(bin.min_v) ^ fold_double(bin.max_v);
+  }
+  return acc;
+}
+
+[[nodiscard]] std::uint64_t fold_raw_bins(
+    std::span<const std::int16_t> min_bins,
+    std::span<const std::int16_t> max_bins) noexcept {
+  std::uint64_t acc = 0;
+  for (std::size_t b = 0; b < min_bins.size(); ++b) {
+    acc ^= static_cast<std::uint64_t>(static_cast<std::uint16_t>(min_bins[b])) |
+           (static_cast<std::uint64_t>(static_cast<std::uint16_t>(max_bins[b]))
+            << 16U);
+  }
+  return acc;
+}
+
+[[nodiscard]] std::uint64_t fold_digital_bins(
+    std::span<const DigitalEnvelopeBin> bins) noexcept {
+  std::uint64_t acc = 0;
+  for (const auto& bin : bins) {
+    acc ^= static_cast<std::uint64_t>(bin.low_mask) ^
+           (static_cast<std::uint64_t>(bin.high_mask) << 16U) ^
+           (static_cast<std::uint64_t>(bin.toggle_mask) << 32U);
+  }
+  return acc;
+}
+
+[[nodiscard]] std::uint64_t fold_rle_transitions(
+    std::span<const DigitalTransition> transitions) noexcept {
+  std::uint64_t acc = 0;
+  for (const auto& tr : transitions) {
+    acc ^= static_cast<std::uint64_t>(tr.timestamp_ns) ^
+           (static_cast<std::uint64_t>(tr.bitmask) << 48U);
+  }
+  return acc;
+}
+
 void fill_deterministic_inputs(std::span<std::int16_t> analog_a,
                                std::span<std::int16_t> port0,
                                std::span<std::int16_t> port1) noexcept {
@@ -346,48 +410,81 @@ int main() {
   results.reserve(4);
   results.push_back(
       run_kernel_bench("decimate_analog_minmax_with_stats", [&]() {
+        clobber_ptr(analog_const.data());
         auto res = decimate_analog_minmax_with_stats(
             analog_const, scale, kBenchmarkBins, analog_bins);
         if (!res.has_value()) {
           return false;
         }
-        sink = sink + static_cast<std::uint64_t>(res->bins_written) +
-               static_cast<std::uint64_t>(analog_bins.back().max_raw);
+        clobber_ptr(analog_bins.data());
+        const auto acc =
+            static_cast<std::uint64_t>(res->bins_written) ^
+            fold_analog_stats(res->stats) ^
+            fold_analog_bins(std::span<const AnalogEnvelopeBin>(analog_bins)
+                                 .first(res->bins_written));
+        sink = sink ^ acc;
         return true;
       }));
 
   results.push_back(
       run_kernel_bench("decimate_analog_raw_minmax_with_stats", [&]() {
+        clobber_ptr(analog_const.data());
         auto res = decimate_analog_raw_minmax_with_stats(
             analog_const, scale, kBenchmarkBins, raw_min_bins, raw_max_bins);
         if (!res.has_value()) {
           return false;
         }
-        sink = sink + static_cast<std::uint64_t>(res->bins_written) +
-               static_cast<std::uint64_t>(raw_max_bins.back());
+        clobber_ptr(raw_min_bins.data());
+        clobber_ptr(raw_max_bins.data());
+        const auto acc =
+            static_cast<std::uint64_t>(res->bins_written) ^
+            fold_analog_stats(res->stats) ^
+            fold_raw_bins(std::span<const std::int16_t>(raw_min_bins)
+                              .first(res->bins_written),
+                          std::span<const std::int16_t>(raw_max_bins)
+                              .first(res->bins_written));
+        sink = sink ^ acc;
         return true;
       }));
 
   results.push_back(
       run_kernel_bench("decimate_digital_envelope (dual-port)", [&]() {
+        clobber_ptr(port0_const.data());
+        clobber_ptr(port1_const.data());
         auto res = decimate_digital_envelope(port0_const, port1_const,
                                              kBenchmarkBins, digital_bins);
         if (!res.has_value()) {
           return false;
         }
-        sink = sink + static_cast<std::uint64_t>(res->bins_written) +
-               static_cast<std::uint64_t>(digital_bins.back().toggle_mask);
+        clobber_ptr(digital_bins.data());
+        auto acc =
+            static_cast<std::uint64_t>(res->bins_written) ^
+            fold_digital_bins(std::span<const DigitalEnvelopeBin>(digital_bins)
+                                  .first(res->bins_written));
+        for (const auto& summary : res->port_summaries) {
+          acc ^= summary.transition_count ^
+                 (static_cast<std::uint64_t>(summary.active_pin_mask) << 32U);
+        }
+        sink = sink ^ acc;
         return true;
       }));
 
   results.push_back(run_kernel_bench("compress_digital_rle (dual-port)", [&]() {
+    clobber_ptr(port0_const.data());
+    clobber_ptr(port1_const.data());
     auto res = compress_digital_rle(port0_const, port1_const, 0, 10.0,
                                     rle_transitions);
     if (!res.has_value()) {
       return false;
     }
-    sink = sink + static_cast<std::uint64_t>(res->total_transitions) +
-           static_cast<std::uint64_t>(res->transitions_written);
+    clobber_ptr(rle_transitions.data());
+    const auto acc =
+        res->total_transitions ^
+        static_cast<std::uint64_t>(res->transitions_written) ^
+        static_cast<std::uint64_t>(res->truncated ? 1U : 0U) ^
+        fold_rle_transitions(std::span<const DigitalTransition>(rle_transitions)
+                                 .first(res->transitions_written));
+    sink = sink ^ acc;
     return true;
   }));
 

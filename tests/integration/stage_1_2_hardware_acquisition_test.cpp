@@ -20,17 +20,23 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include "details/systems/hardware/mock_driver.h"
 
 namespace {
 
 using ws::systems::Health;
+using ws::systems::acquisition::AcquisitionErrorCode;
 using ws::systems::acquisition::AcquisitionResult;
 using ws::systems::acquisition::AcquisitionSystem;
 using ws::systems::acquisition::AgentInspectionRecorded;
 using ws::systems::acquisition::CaptureListResult;
 using ws::systems::acquisition::CapturePersisted;
+using ws::systems::acquisition::CapturePreviewFrame;
 using ws::systems::acquisition::CaptureReady;
+using ws::systems::acquisition::CaptureSubmission;
 using ws::systems::acquisition::CaptureSummary;
 using ws::systems::acquisition::CaptureViewRef;
 using ws::systems::acquisition::EnvelopePayload;
@@ -43,14 +49,22 @@ using ws::systems::acquisition::kDigitalPort0;
 using ws::systems::acquisition::kSlabAlignmentBytes;
 using ws::systems::acquisition::ListCaptures;
 using ws::systems::acquisition::OpenCaptureRawStream;
+using ws::systems::acquisition::PreviewEnvelopeReady;
 using ws::systems::acquisition::RawCapturePart;
 using ws::systems::acquisition::RawCaptureStreamInfo;
+using ws::systems::acquisition::request_capture_sync;
 using ws::systems::acquisition::RequestCapture;
 using ws::systems::acquisition::SliceRequest;
 using ws::systems::acquisition::SliceResult;
+using ws::systems::acquisition::StartPreviewStream;
+using ws::systems::acquisition::StopPreviewStream;
 using ws::systems::config::ConfigChanged;
 using ws::systems::config::ConfigSystem;
+using ws::systems::hardware::HardwareState;
 using ws::systems::hardware::HardwareSystem;
+using ws::systems::hardware::HardwareSystemOptions;
+using ws::systems::hardware::detail::MockDriver;
+using ws::systems::hardware::detail::MockDriverConfig;
 
 class TempWorkspace {
  public:
@@ -235,19 +249,19 @@ TEST_CASE(
     ]
   })";
 
-  auto first_cap = bus.send_request<AcquisitionResult<CaptureSummary>>(
-      RequestCapture{
-          .config_override_json = mixed_override,
-          .request_id = std::string("stage12-cap-0"),
-          .persist = true,
-      },
-      {}, std::chrono::milliseconds{5000});
+  auto first_cap =
+      request_capture_sync(bus,
+                           RequestCapture{
+                               .config_override_json = mixed_override,
+                               .request_id = std::string("stage12-cap-0"),
+                               .persist = true,
+                           },
+                           std::chrono::milliseconds{5000});
   REQUIRE(first_cap.has_value());
-  REQUIRE(first_cap->has_value());
-  const std::string first_id = (*first_cap)->capture_id;
-  REQUIRE((*first_cap)->metadata.num_samples == 4096U);
-  REQUIRE((*first_cap)->analog_stats.size() == 2U);
-  REQUIRE((*first_cap)->digital_summary.size() == 1U);
+  const std::string first_id = first_cap->capture_id;
+  REQUIRE(first_cap->metadata.num_samples == 4096U);
+  REQUIRE(first_cap->analog_stats.size() == 2U);
+  REQUIRE(first_cap->digital_summary.size() == 1U);
   REQUIRE(cap_ready.wait_for_count(1, std::chrono::milliseconds{2000}));
 
   // Snapshot RAM samples of the first capture to verify bit-exact cold mmap
@@ -278,14 +292,14 @@ TEST_CASE(
   const std::uint32_t total_captures =
       acq_sys.settings().capture_ring_slabs + 2U;
   for (std::uint32_t i = 1; i < total_captures; ++i) {
-    auto cap = bus.send_request<AcquisitionResult<CaptureSummary>>(
+    auto cap = request_capture_sync(
+        bus,
         RequestCapture{
             .request_id = "stage12-cap-" + std::to_string(i),
             .persist = true,
         },
-        {}, std::chrono::milliseconds{5000});
+        std::chrono::milliseconds{5000});
     REQUIRE(cap.has_value());
-    REQUIRE(cap->has_value());
   }
 
   REQUIRE(acq_sys.flush_persistence());
@@ -329,8 +343,8 @@ TEST_CASE(
   auto cold_env = bus.send_request<AcquisitionResult<EnvelopePayload>>(
       GetCaptureEnvelope{
           .capture_id = first_id,
-          .t_start_ns = (*first_cap)->metadata.t_start_ns / 2,
-          .t_end_ns = (*first_cap)->metadata.t_end_ns / 2,
+          .t_start_ns = first_cap->metadata.t_start_ns / 2,
+          .t_end_ns = first_cap->metadata.t_end_ns / 2,
           .bins = 64U,
           .channels = {"A", "PORT0"},
       },
@@ -343,17 +357,16 @@ TEST_CASE(
   REQUIRE_FALSE((*cold_env)->digital_rle.empty());
 
   auto cold_slice = bus.send_request<AcquisitionResult<SliceResult>>(
-      GetCaptureSlice{
-          .request =
-              SliceRequest{
-                  .capture_id = first_id,
-                  .t_start_ns = (*first_cap)->metadata.t_start_ns / 4,
-                  .t_end_ns = (*first_cap)->metadata.t_end_ns / 4,
-                  .bins = 48U,
-                  .channels = {"A", "B", "PORT0"},
-                  .source_tool = "scope-cli slice",
-                  .is_agent_inspection = true,
-              }},
+      GetCaptureSlice{.request =
+                          SliceRequest{
+                              .capture_id = first_id,
+                              .t_start_ns = first_cap->metadata.t_start_ns / 4,
+                              .t_end_ns = first_cap->metadata.t_end_ns / 4,
+                              .bins = 48U,
+                              .channels = {"A", "B", "PORT0"},
+                              .source_tool = "scope-cli slice",
+                              .is_agent_inspection = true,
+                          }},
       {}, std::chrono::milliseconds{2000});
   REQUIRE(cold_slice.has_value());
   REQUIRE(cold_slice->has_value());
@@ -429,5 +442,167 @@ TEST_CASE(
   h_ready->unsubscribe();
   h_pers->unsubscribe();
   h_insp->unsubscribe();
+  REQUIRE(obs_ep->stop_and_drain().has_value());
+}
+
+TEST_CASE(
+    "Stage 1.2 integration: zero-copy 2-slab preview handoff & prompt < 1 s "
+    "reverse-order shutdown during 30 s in-flight capture",
+    "[integration][stage_1_2][preview][shutdown]") {
+  TempWorkspace workspace;
+
+  const auto acq_cfg_path =
+      workspace.root() / "config/systems/acquisition.json";
+  const auto hw_cfg_path = workspace.root() / "config/systems/hardware.json";
+  const auto data_dir = workspace.root() / "var/captures";
+  {
+    nlohmann::json acq_doc = read_json_file(acq_cfg_path);
+    acq_doc["values"]["max_samples_per_capture"] = 65536;
+    acq_doc["values"]["preview_slab_count"] = 2;
+    acq_doc["values"]["capture_ring_slabs"] = 2;
+    acq_doc["values"]["data_dir"] = data_dir.string();
+    acq_doc["values"]["persist_captures"] = false;
+    acq_doc["values"]["default_envelope_bins"] = 128;
+    write_json_file(acq_cfg_path, acq_doc);
+  }
+
+  ws::Bus bus;
+  auto obs_ep_res = bus.create_endpoint(ws::EndpointConfig{
+      .name = "stage_1_2_preview_observer",
+      .queue_capacity = 128,
+      .overflow_policy = ws::OverflowPolicy::DropOldest,
+  });
+  REQUIRE(obs_ep_res.has_value());
+  auto obs_ep = std::move(*obs_ep_res);
+
+  EventCollector<PreviewEnvelopeReady> preview_events;
+  auto h_prv = bus.subscribe<PreviewEnvelopeReady>(
+      obs_ep, [&](const PreviewEnvelopeReady& ev) { preview_events.push(ev); });
+  REQUIRE(h_prv.has_value());
+  REQUIRE(obs_ep->start_worker().has_value());
+
+  MockDriver* raw_driver = nullptr;
+  HardwareSystemOptions hw_opts;
+  hw_opts.driver_factory = [&]() {
+    MockDriverConfig mcfg;
+    mcfg.variant = "5444DMSO";
+    mcfg.profiles_dir = workspace.root() / "config/profiles";
+    auto drv = std::make_unique<MockDriver>(std::move(mcfg));
+    raw_driver = drv.get();
+    return drv;
+  };
+
+  HardwareSystem hardware_sys(bus, std::move(hw_opts));
+  REQUIRE(hardware_sys.initialize(hw_cfg_path, "{}").has_value());
+  REQUIRE(hardware_sys.start().has_value());
+  REQUIRE(raw_driver != nullptr);
+
+  AcquisitionSystem acq_sys(bus);
+  REQUIRE(acq_sys.initialize(acq_cfg_path, "{}").has_value());
+  REQUIRE(acq_sys.start().has_value());
+
+  // 1. Configure mixed-signal channels (A, B, PORT0) via RequestCapture and
+  //    pin ALL 2 capture slabs -> 3rd RequestCapture returns NoFreeSlab while
+  //    zero-copy CapturePreviewFrame & StartPreviewStream STILL SUCCEED!
+  const std::string mixed_override = R"({
+    "num_samples": 2048,
+    "sample_rate_hz": 10000000.0,
+    "channels": [
+      {"channel": "A", "enabled": true, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1},
+      {"channel": "B", "enabled": true, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1},
+      {"channel": "C", "enabled": false, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1},
+      {"channel": "D", "enabled": false, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1}
+    ],
+    "digital_ports": [
+      {"port": "PORT0", "enabled": true, "threshold_v": 1.5},
+      {"port": "PORT1", "enabled": false, "threshold_v": 1.5}
+    ]
+  })";
+
+  {
+    auto c1 = request_capture_sync(
+        bus,
+        RequestCapture{.config_override_json = mixed_override,
+                       .persist = false},
+        std::chrono::milliseconds{5000});
+    auto c2 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
+    REQUIRE(c1.has_value());
+    REQUIRE(c2.has_value());
+
+    auto v1 = bus.send_request<AcquisitionResult<CaptureViewRef>>(
+        GetCaptureView{.capture_id = c1->capture_id}, {},
+        std::chrono::milliseconds{2000});
+    auto v2 = bus.send_request<AcquisitionResult<CaptureViewRef>>(
+        GetCaptureView{.capture_id = c2->capture_id}, {},
+        std::chrono::milliseconds{2000});
+    REQUIRE(v1.has_value());
+    REQUIRE(v1->has_value());
+    REQUIRE(v2.has_value());
+    REQUIRE(v2->has_value());
+
+    // Capture ring is 100% pinned -> RequestCapture fails with NoFreeSlab.
+    auto c3 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
+    REQUIRE_FALSE(c3.has_value());
+    REQUIRE(c3.error().error.code == AcquisitionErrorCode::NoFreeSlab);
+
+    // Zero-copy preview handoff via isolated 2 preview slabs MUST succeed!
+    auto prv = bus.send_request<AcquisitionResult<PreviewEnvelopeReady>>(
+        CapturePreviewFrame{.bins = 64U}, {}, std::chrono::milliseconds{5000});
+    REQUIRE(prv.has_value());
+    REQUIRE(prv->has_value());
+    REQUIRE((*prv)->envelope.bin_count == 64U);
+    REQUIRE((*prv)->envelope.analog.size() == 2U);
+    REQUIRE((*prv)->envelope.analog[0].min_raw.size() == 64U);
+    REQUIRE((*prv)->envelope.analog[0].max_raw.size() == 64U);
+    REQUIRE((*prv)->envelope.digital_envelope.has_value());
+    REQUIRE((*prv)->analog_stats.size() == 2U);
+    REQUIRE((*prv)->digital_summary.size() == 1U);
+
+    // Continuous preview stream publishes multiple PreviewEnvelopeReady frames.
+    auto sp = bus.send_request<AcquisitionResult<void>>(
+        StartPreviewStream{.target_fps = 60U, .bins = 48U}, {},
+        std::chrono::milliseconds{2000});
+    REQUIRE(sp.has_value());
+    REQUIRE(sp->has_value());
+    REQUIRE(preview_events.wait_for_count(3, std::chrono::milliseconds{3000}));
+    auto stp = bus.send_request<AcquisitionResult<void>>(
+        StopPreviewStream{}, {}, std::chrono::milliseconds{2000});
+    REQUIRE(stp.has_value());
+    REQUIRE(stp->has_value());
+  }
+
+  // 2. Start a 30 s blocking capture on real HardwareSystem (MockDriver), wait
+  //    for HardwareState::Capturing, then verify reverse-order acq_sys.stop()
+  //    aborts it and finishes in < 1 s!
+  raw_driver->set_simulated_delay_ms(30'000U);
+  auto sub_res = bus.send_request<AcquisitionResult<CaptureSubmission>>(
+      RequestCapture{.timeout_ms = 30'000U, .persist = false}, {},
+      std::chrono::milliseconds{5000});
+  REQUIRE(sub_res.has_value());
+  REQUIRE(sub_res->has_value());
+
+  const auto wait_deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds{3000};
+  while (hardware_sys.status_snapshot().state != HardwareState::Capturing &&
+         std::chrono::steady_clock::now() < wait_deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+  }
+  REQUIRE(hardware_sys.status_snapshot().state == HardwareState::Capturing);
+
+  const auto t0 = std::chrono::steady_clock::now();
+  REQUIRE(acq_sys.stop().has_value());
+  const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::steady_clock::now() - t0)
+                              .count();
+  REQUIRE(elapsed_ms < 1000);
+
+  const auto aborted = (*sub_res)->wait_for(std::chrono::milliseconds{2000});
+  REQUIRE_FALSE(aborted.has_value());
+  REQUIRE(aborted.error().wire_code() == "CaptureAborted");
+
+  REQUIRE(hardware_sys.stop().has_value());
+  h_prv->unsubscribe();
   REQUIRE(obs_ep->stop_and_drain().has_value());
 }

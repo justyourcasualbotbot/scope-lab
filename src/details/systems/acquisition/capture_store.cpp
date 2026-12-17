@@ -1528,6 +1528,43 @@ bool CaptureStore::evict_oldest_ram_entry() {
   return evicted;
 }
 
+bool CaptureStore::evict_oldest_unpinned_ram_entry() {
+  SlabHandle evicted_slab;
+  bool evicted = false;
+  {
+    std::scoped_lock lock(mutex_);
+    for (auto fifo_it = ram_fifo_.begin(); fifo_it != ram_fifo_.end();) {
+      auto rec_it = records_.find(*fifo_it);
+      if (rec_it == records_.end()) {
+        fifo_it = ram_fifo_.erase(fifo_it);
+        continue;
+      }
+      if (!rec_it->second.slab.valid()) {
+        rec_it->second.summary.in_ram = false;
+        fifo_it = ram_fifo_.erase(fifo_it);
+        continue;
+      }
+      // Skip entries pinned by active CaptureViewRefs, open RAM streams, or
+      // pending background persistence jobs.
+      if (rec_it->second.persist_pending ||
+          rec_it->second.slab.use_count() != 1U) {
+        ++fifo_it;
+        continue;
+      }
+      evicted_slab = std::move(rec_it->second.slab);
+      rec_it->second.summary.in_ram = false;
+      if (!rec_it->second.summary.persisted) {
+        records_.erase(rec_it);
+      }
+      ram_fifo_.erase(fifo_it);
+      evicted = true;
+      break;
+    }
+  }
+  evicted_slab.reset();
+  return evicted;
+}
+
 void CaptureStore::release_ram_slabs() {
   std::vector<SlabHandle> slabs_to_release;
   {
@@ -1558,8 +1595,22 @@ AcquisitionResult<CaptureViewRef> CaptureStore::get_capture_view(
 
   std::optional<SampleMetadata> known_meta;
   {
-    std::scoped_lock lock(mutex_);
-    if (auto it = records_.find(capture_id); it != records_.end()) {
+    std::unique_lock lock(mutex_);
+    auto it = records_.find(capture_id);
+    if (it != records_.end() &&
+        !(it->second.summary.in_ram && it->second.slab.valid()) &&
+        it->second.persist_pending) {
+      // Wait for in-flight background persistence to finish so a capture
+      // evicted from RAM mid-persistence never returns transient
+      // CaptureNotFound.
+      idle_cv_.wait(lock, [&]() {
+        const auto cur = records_.find(capture_id);
+        return cur == records_.end() || !cur->second.persist_pending ||
+               (cur->second.summary.in_ram && cur->second.slab.valid());
+      });
+      it = records_.find(capture_id);
+    }
+    if (it != records_.end()) {
       if (it->second.summary.in_ram && it->second.slab.valid()) {
         return CaptureViewRef::from_slab(it->second.slab,
                                          it->second.summary.metadata);
@@ -1696,8 +1747,19 @@ AcquisitionResult<RawCaptureStreamInfo> CaptureStore::open_raw_stream(
   bool try_disk_first = true;
 
   {
-    std::scoped_lock lock(mutex_);
-    if (auto it = records_.find(capture_id); it != records_.end()) {
+    std::unique_lock lock(mutex_);
+    auto it = records_.find(capture_id);
+    if (it != records_.end() &&
+        !(it->second.summary.in_ram && it->second.slab.valid()) &&
+        it->second.persist_pending) {
+      idle_cv_.wait(lock, [&]() {
+        const auto cur = records_.find(capture_id);
+        return cur == records_.end() || !cur->second.persist_pending ||
+               (cur->second.summary.in_ram && cur->second.slab.valid());
+      });
+      it = records_.find(capture_id);
+    }
+    if (it != records_.end()) {
       if (it->second.summary.in_ram && it->second.slab.valid()) {
         ram_summary = it->second.summary;
         ram_slab = it->second.slab;
@@ -1846,6 +1908,9 @@ void CaptureStore::worker_loop() {
           records_.erase(it);
         }
       }
+      // Wake any reader waiting specifically on this capture's persist_pending
+      // flag as soon as its files are durable on disk.
+      idle_cv_.notify_all();
     }
 
     if (callback) {
@@ -1864,6 +1929,7 @@ void CaptureStore::worker_loop() {
       }
     }
   }
+  idle_cv_.notify_all();
 }
 
 AcquisitionResult<std::uint64_t> CaptureStore::write_capture_files(

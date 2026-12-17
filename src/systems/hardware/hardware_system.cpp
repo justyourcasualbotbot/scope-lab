@@ -30,6 +30,7 @@ namespace {
 constexpr std::string_view kSystemName = "hardware";
 constexpr std::string_view kSystemVersion = "0.1.0";
 constexpr std::size_t kControlEndpointCapacity = 64;
+constexpr std::size_t kPreviewEndpointCapacity = 4;
 
 constexpr std::int64_t kMinTimeoutDefaultMs = 100;
 constexpr std::int64_t kMaxTimeoutDefaultMs = 60000;
@@ -758,6 +759,72 @@ struct HardwareSystem::Impl {
     return cap_res->metadata;
   }
 
+  [[nodiscard]] HardwareResult<CapturedBlockMetadata>
+  handle_execute_preview_capture(const ExecutePreviewCapture& req) {
+    std::shared_ptr<detail::HardwareWorker> worker_ref;
+    HardwareSystemSettings cur_settings;
+    DeviceCapabilities caps;
+    FlexResBits active_res_bits = FlexResBits::Bits12;
+    {
+      std::scoped_lock lk(state_mutex);
+      worker_ref = worker;
+      cur_settings = settings;
+      caps = capabilities;
+      active_res_bits = active_config.resolution_bits;
+    }
+
+    if (!worker_ref || worker_ref->is_released()) {
+      return std::unexpected(
+          make_hw_error(HardwareErrorCode::HardwareReleased,
+                        "Hardware is released; call AcquireHardware first"));
+    }
+
+    const std::uint32_t effective_timeout =
+        req.timeout_ms.value_or(cur_settings.capture_timeout_default_ms);
+    if (effective_timeout == 0 ||
+        effective_timeout > cur_settings.capture_timeout_max_ms) {
+      return std::unexpected(make_hw_error(
+          HardwareErrorCode::ConfigInvalid,
+          "Preview timeout_ms must be in (0, " +
+              std::to_string(cur_settings.capture_timeout_max_ms) + "]"));
+    }
+
+    std::uint64_t max_preview_samples = detail::kMaxPreviewSamples;
+    if (const auto* mode = caps.find_resolution_mode(active_res_bits);
+        mode != nullptr) {
+      max_preview_samples = std::min<std::uint64_t>(mode->max_buffer_samples,
+                                                    detail::kMaxPreviewSamples);
+    }
+    if (req.num_samples.has_value() &&
+        (*req.num_samples == 0 || *req.num_samples > max_preview_samples)) {
+      return std::unexpected(
+          make_hw_error(HardwareErrorCode::ConfigInvalid,
+                        "Preview num_samples must be between 1 and " +
+                            std::to_string(max_preview_samples)));
+    }
+
+    auto cap_res = worker_ref->execute_preview_capture(
+        req.target, req.num_samples, effective_timeout);
+    if (!cap_res.has_value()) {
+      if (cap_res.error().code != HardwareErrorCode::CaptureAborted) {
+        record_recoverable_error(cap_res.error());
+      }
+      return std::unexpected(std::move(cap_res.error()));
+    }
+    return *cap_res;
+  }
+
+  void handle_abort_capture(const AbortCapture& /*cmd*/) const {
+    std::shared_ptr<detail::HardwareWorker> worker_ref;
+    {
+      std::scoped_lock lk(state_mutex);
+      worker_ref = worker;
+    }
+    if (worker_ref) {
+      worker_ref->request_abort_active_capture();
+    }
+  }
+
   [[nodiscard]] HardwareResult<void> handle_start_preview(
       const StartPreview& req) {
     std::shared_ptr<detail::HardwareWorker> worker_ref;
@@ -1086,6 +1153,7 @@ struct HardwareSystem::Impl {
 
   auto register_bus_handlers(const std::shared_ptr<ws::Endpoint>& ctrl_ep,
                              const std::shared_ptr<ws::Endpoint>& wrk_ep,
+                             const std::shared_ptr<ws::Endpoint>& prv_ep,
                              std::vector<ws::RegistrationHandle>& out_handles)
       -> std::expected<void, ws::systems::SystemError> {
     auto add = [&](ws::BusResult<ws::RegistrationHandle> reg)
@@ -1196,6 +1264,12 @@ struct HardwareSystem::Impl {
         !r.has_value()) {
       return r;
     }
+    if (auto r = add(bus.register_command_handler<AbortCapture>(
+            ctrl_ep,
+            [this](const AbortCapture& cmd) { handle_abort_capture(cmd); }));
+        !r.has_value()) {
+      return r;
+    }
     if (auto r = add(bus.subscribe<ws::systems::config::ConfigChanged>(
             ctrl_ep,
             [this](const ws::systems::config::ConfigChanged& ev) {
@@ -1222,6 +1296,15 @@ struct HardwareSystem::Impl {
         !r.has_value()) {
       return r;
     }
+    if (auto r = add(bus.register_request_handler<ExecutePreviewCapture>(
+            prv_ep,
+            [this](const ExecutePreviewCapture& req)
+                -> HardwareResult<CapturedBlockMetadata> {
+              return handle_execute_preview_capture(req);
+            }));
+        !r.has_value()) {
+      return r;
+    }
     return {};
   }
 
@@ -1229,6 +1312,7 @@ struct HardwareSystem::Impl {
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     std::shared_ptr<ws::Endpoint> ctrl_ep;
     std::shared_ptr<ws::Endpoint> wrk_ep;
+    std::shared_ptr<ws::Endpoint> prv_ep;
     {
       std::scoped_lock lk(state_mutex);
       if (!started) {
@@ -1242,19 +1326,26 @@ struct HardwareSystem::Impl {
       worker_ref = worker;
       ctrl_ep = control_endpoint;
       wrk_ep = work_endpoint;
+      prv_ep = preview_endpoint;
     }
 
     unsubscribe_all_handles();
 
     // Stop HardwareWorker first so any in-flight capture unblocks immediately
-    // with CaptureAborted before draining the bus work endpoint.
+    // with CaptureAborted before draining the bus work and preview endpoints.
     if (worker_ref) {
       worker_ref->stop();
     }
 
     std::optional<ws::BusError> drain_error;
+    if (prv_ep) {
+      if (auto res = prv_ep->stop_and_drain(); !res.has_value()) {
+        drain_error = res.error();
+      }
+    }
     if (wrk_ep) {
-      if (auto res = wrk_ep->stop_and_drain(); !res.has_value()) {
+      if (auto res = wrk_ep->stop_and_drain();
+          !res.has_value() && !drain_error.has_value()) {
         drain_error = res.error();
       }
     }
@@ -1269,6 +1360,7 @@ struct HardwareSystem::Impl {
       std::scoped_lock lk(state_mutex);
       control_endpoint.reset();
       work_endpoint.reset();
+      preview_endpoint.reset();
       started = false;
       stopping = false;
       if (drain_error.has_value()) {
@@ -1318,6 +1410,7 @@ struct HardwareSystem::Impl {
 
   std::shared_ptr<ws::Endpoint> control_endpoint;
   std::shared_ptr<ws::Endpoint> work_endpoint;
+  std::shared_ptr<ws::Endpoint> preview_endpoint;
   std::vector<ws::RegistrationHandle> bus_handles;
 };
 
@@ -1558,14 +1651,35 @@ auto HardwareSystem::start() -> std::expected<void, ws::systems::SystemError> {
                                 "HardwareSystem::start");
   }
 
+  auto prv_ep_res = impl_->bus.create_endpoint(ws::EndpointConfig{
+      .name = "hardware.preview",
+      .queue_capacity = kPreviewEndpointCapacity,
+      .overflow_policy = ws::OverflowPolicy::Reject,
+  });
+  if (!prv_ep_res.has_value()) {
+    discard_stop_drain(*wrk_ep_res);
+    discard_stop_drain(*ctrl_ep_res);
+    worker_ref->stop();
+    std::scoped_lock lk(impl_->state_mutex);
+    impl_->health = ws::systems::HealthStatus{
+        .state = ws::systems::Health::Failed,
+        .detail = ws::format_bus_error(prv_ep_res.error()),
+    };
+    return ws::unexpected_error(ws::systems::SystemErrorCode::StartFailed,
+                                ws::format_bus_error(prv_ep_res.error()),
+                                "HardwareSystem::start");
+  }
+
   auto ctrl_ep = std::move(*ctrl_ep_res);
   auto wrk_ep = std::move(*wrk_ep_res);
+  auto prv_ep = std::move(*prv_ep_res);
   std::vector<ws::RegistrationHandle> handles;
-  auto reg_res = impl_->register_bus_handlers(ctrl_ep, wrk_ep, handles);
+  auto reg_res = impl_->register_bus_handlers(ctrl_ep, wrk_ep, prv_ep, handles);
   if (!reg_res.has_value()) {
     for (auto& h : handles) {
       h.unsubscribe();
     }
+    discard_stop_drain(prv_ep);
     discard_stop_drain(wrk_ep);
     discard_stop_drain(ctrl_ep);
     worker_ref->stop();
@@ -1581,6 +1695,7 @@ auto HardwareSystem::start() -> std::expected<void, ws::systems::SystemError> {
     for (auto& h : handles) {
       h.unsubscribe();
     }
+    discard_stop_drain(prv_ep);
     discard_stop_drain(wrk_ep);
     discard_stop_drain(ctrl_ep);
     worker_ref->stop();
@@ -1592,6 +1707,19 @@ auto HardwareSystem::start() -> std::expected<void, ws::systems::SystemError> {
     for (auto& h : handles) {
       h.unsubscribe();
     }
+    discard_stop_drain(prv_ep);
+    discard_stop_drain(wrk_ep);
+    discard_stop_drain(ctrl_ep);
+    worker_ref->stop();
+    return ws::unexpected_error(ws::systems::SystemErrorCode::StartFailed,
+                                ws::format_bus_error(st.error()),
+                                "HardwareSystem::start");
+  }
+  if (auto st = prv_ep->start_worker(); !st.has_value()) {
+    for (auto& h : handles) {
+      h.unsubscribe();
+    }
+    discard_stop_drain(prv_ep);
     discard_stop_drain(wrk_ep);
     discard_stop_drain(ctrl_ep);
     worker_ref->stop();
@@ -1612,6 +1740,7 @@ auto HardwareSystem::start() -> std::expected<void, ws::systems::SystemError> {
     impl_->last_error.reset();
     impl_->control_endpoint = std::move(ctrl_ep);
     impl_->work_endpoint = std::move(wrk_ep);
+    impl_->preview_endpoint = std::move(prv_ep);
     impl_->bus_handles = std::move(handles);
     impl_->started = true;
     impl_->stopping = false;

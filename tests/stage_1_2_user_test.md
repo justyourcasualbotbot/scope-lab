@@ -280,18 +280,18 @@ bool run_clipping_fault_probe(const std::filesystem::path& acq_cfg_path) {
     return false;
   }
 
-  auto cap = clip_bus.send_request<AcquisitionResult<CaptureSummary>>(
-      RequestCapture{.num_samples = 1024U, .persist = false}, {},
+  auto cap = request_capture_sync(
+      clip_bus, RequestCapture{.num_samples = 1024U, .persist = false},
       std::chrono::milliseconds{2000});
   bool clipped_ok = false;
-  if (cap.has_value() && cap->has_value() && !(*cap)->analog_stats.empty()) {
+  if (cap.has_value() && !cap->analog_stats.empty()) {
     std::cout << "[FAULT: Analog Clipping]\n";
-    print_summary(**cap);
+    print_summary(*cap);
     auto env = clip_bus.send_request<AcquisitionResult<EnvelopePayload>>(
         GetCaptureEnvelope{
-            .capture_id = (*cap)->capture_id, .bins = 32U, .channels = {}},
+            .capture_id = cap->capture_id, .bins = 32U, .channels = {}},
         {}, std::chrono::milliseconds{2000});
-    clipped_ok = (*cap)->analog_stats[0].clipped && env.has_value() &&
+    clipped_ok = cap->analog_stats[0].clipped && env.has_value() &&
                  env->has_value() && !(*env)->analog.empty() &&
                  (*env)->analog[0].clipped;
   }
@@ -314,24 +314,25 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
 
   // 1. Mixed-signal MockDriver capture
   std::cout << "\n[1/7] Mixed-signal MockDriver capture (A, B, PORT0, PORT1)\n";
-  auto cap1 = bus.send_request<AcquisitionResult<CaptureSummary>>(
+  auto cap1 = request_capture_sync(
+      bus,
       RequestCapture{
           .config_override_json = kMixedSignalOverride,
           .request_id = std::string("demo-req-1"),
           .persist = true,
       },
-      {}, std::chrono::milliseconds{5000});
-  if (!cap1.has_value() || !cap1->has_value()) {
+      std::chrono::milliseconds{5000});
+  if (!cap1.has_value()) {
     return fail("Initial mixed-signal RequestCapture failed");
   }
-  print_summary(**cap1);
-  const std::string first_id = (*cap1)->capture_id;
+  print_summary(*cap1);
+  const std::string first_id = cap1->capture_id;
 
   // 2. Viewport zoom & agent slice (+ AgentInspectionRecorded)
   std::cout << "\n[2/7] Zoomed GetCaptureEnvelope & GetCaptureSlice "
                "(is_agent_inspection=true)\n";
-  const std::int64_t t0 = (*cap1)->metadata.t_start_ns / 2;
-  const std::int64_t t1 = (*cap1)->metadata.t_end_ns / 2;
+  const std::int64_t t0 = cap1->metadata.t_start_ns / 2;
+  const std::int64_t t1 = cap1->metadata.t_end_ns / 2;
   auto slice = bus.send_request<AcquisitionResult<SliceResult>>(
       GetCaptureSlice{
           .request = SliceRequest{
@@ -357,23 +358,23 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
 
   // 3. request_id idempotency deduplication
   std::cout << "\n[3/7] request_id deduplication check\n";
-  auto dedup = bus.send_request<AcquisitionResult<CaptureSummary>>(
-      RequestCapture{.request_id = std::string("demo-req-1")}, {},
+  auto dedup = request_capture_sync(
+      bus, RequestCapture{.request_id = std::string("demo-req-1")},
       std::chrono::milliseconds{2000});
-  if (!dedup.has_value() || !dedup->has_value() || !(*dedup)->deduplicated ||
-      (*dedup)->capture_id != first_id) {
+  if (!dedup.has_value() || !dedup->deduplicated ||
+      dedup->capture_id != first_id) {
     return fail("request_id deduplication failed");
   }
-  std::cout << "  Deduplicated hit: capture_id=" << (*dedup)->capture_id
+  std::cout << "  Deduplicated hit: capture_id=" << dedup->capture_id
             << " deduplicated=true\n";
 
   // 4. RAM eviction -> cold 64B-aligned mmap reload
   std::cout << "\n[4/7] RAM ring eviction -> cold 64B-aligned mmap reload\n";
   const std::uint32_t extra = acq_sys.settings().capture_ring_slabs + 1U;
   for (std::uint32_t i = 0; i < extra; ++i) {
-    auto c = bus.send_request<AcquisitionResult<CaptureSummary>>(
-        RequestCapture{.persist = true}, {}, std::chrono::milliseconds{5000});
-    if (!c.has_value() || !c->has_value()) {
+    auto c = request_capture_sync(bus, RequestCapture{.persist = true},
+                                  std::chrono::milliseconds{5000});
+    if (!c.has_value()) {
       return fail("Eviction burst capture failed");
     }
   }
@@ -460,16 +461,18 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
   std::cout << "  [FAULT: InvalidCaptureId] "
             << format_acquisition_error(bad_id->error()) << '\n';
 
-  auto over_limit = bus.send_request<AcquisitionResult<CaptureSummary>>(
+  auto over_limit = request_capture_sync(
+      bus,
       RequestCapture{.num_samples =
                          acq_sys.settings().max_samples_per_capture + 1U},
-      {}, std::chrono::milliseconds{2000});
-  if (!over_limit.has_value() || over_limit->has_value() ||
-      over_limit->error().code != AcquisitionErrorCode::SampleLimitExceeded) {
+      std::chrono::milliseconds{2000});
+  if (over_limit.has_value() ||
+      over_limit.error().error.code !=
+          AcquisitionErrorCode::SampleLimitExceeded) {
     return fail("Expected SampleLimitExceeded");
   }
   std::cout << "  [FAULT: SampleLimitExceeded] "
-            << format_acquisition_error(over_limit->error()) << '\n';
+            << format_capture_error(over_limit.error()) << '\n';
 
   auto lock_res = bus.send_request<HardwareResult<LeaseOperationResult>>(
       AcquireLease{.holder_id = "sandbox-operator"}, {},
@@ -477,12 +480,12 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
   if (!lock_res.has_value() || !lock_res->has_value()) {
     return fail("AcquireLease failed");
   }
-  auto locked_cap = bus.send_request<AcquisitionResult<CaptureSummary>>(
-      RequestCapture{.persist = false}, {}, std::chrono::milliseconds{2000});
+  auto locked_cap = request_capture_sync(bus, RequestCapture{.persist = false},
+                                         std::chrono::milliseconds{2000});
   const bool saw_manual_lock =
-      locked_cap.has_value() && !locked_cap->has_value() &&
-      format_acquisition_error(locked_cap->error()).find("ManualLockActive") !=
-          std::string::npos;
+      !locked_cap.has_value() &&
+      locked_cap.error().wire_domain() == "hardware" &&
+      locked_cap.error().wire_code() == "ManualLockActive";
   (void)bus.send_request<HardwareResult<LeaseOperationResult>>(
       ForceReleaseLease{.reason = "demo cleanup"}, {},
       std::chrono::milliseconds{2000});
@@ -490,7 +493,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
     return fail("Expected ManualLockActive while Manual lease active");
   }
   std::cout << "  [FAULT: ManualLockActive] "
-            << format_acquisition_error(locked_cap->error()) << '\n';
+            << format_capture_error(locked_cap.error()) << '\n';
 
   std::cout
       << "\nPASS: Stage 1.2 cold-consumer sandbox --demo verified all paths.\n";
@@ -535,25 +538,22 @@ int run_interactive(ws::Bus& bus, AcquisitionSystem& acq_sys,
       break;
     }
     if (choice == '1') {
-      auto res = bus.send_request<AcquisitionResult<CaptureSummary>>(
+      auto res = request_capture_sync(
+          bus,
           RequestCapture{.config_override_json = kMixedSignalOverride,
                          .persist = true},
-          {}, std::chrono::milliseconds{5000});
+          std::chrono::milliseconds{5000});
       if (!res.has_value()) {
-        std::cout << "  Bus error: " << ws::format_bus_error(res.error())
-                  << '\n';
-      } else if (!res->has_value()) {
-        std::cout << "  Error: " << format_acquisition_error(res->error())
-                  << '\n';
+        std::cout << "  Error: " << format_capture_error(res.error()) << '\n';
       } else {
-        last_capture_id = (*res)->capture_id;
+        last_capture_id = res->capture_id;
         (void)acq_sys.flush_persistence();
         auto refreshed = bus.send_request<AcquisitionResult<CaptureSummary>>(
             GetCaptureMetadata{.capture_id = last_capture_id}, {},
             std::chrono::milliseconds{2000});
         print_summary(
             (refreshed.has_value() && refreshed->has_value()) ? **refreshed
-                                                              : **res);
+                                                              : *res);
       }
     } else if (choice == '2') {
       if (last_capture_id.empty()) {
@@ -653,12 +653,12 @@ int run_interactive(ws::Bus& bus, AcquisitionSystem& acq_sys,
             std::chrono::milliseconds{2000});
         manual_locked = r.has_value() && r->has_value();
         std::cout << "  Manual lock ACQUIRED. Testing foreign capture...\n";
-        auto blocked = bus.send_request<AcquisitionResult<CaptureSummary>>(
-            RequestCapture{.persist = false}, {},
+        auto blocked = request_capture_sync(
+            bus, RequestCapture{.persist = false},
             std::chrono::milliseconds{2000});
-        if (blocked.has_value() && !blocked->has_value()) {
+        if (!blocked.has_value()) {
           std::cout << "  Foreign capture rejected: "
-                    << format_acquisition_error(blocked->error()) << '\n';
+                    << format_capture_error(blocked.error()) << '\n';
         }
       } else {
         (void)bus.send_request<HardwareResult<LeaseOperationResult>>(
@@ -676,27 +676,29 @@ int run_interactive(ws::Bus& bus, AcquisitionSystem& acq_sys,
                   << '\n';
       }
     } else if (choice == '8') {
-      auto over = bus.send_request<AcquisitionResult<CaptureSummary>>(
+      auto over = request_capture_sync(
+          bus,
           RequestCapture{.num_samples =
                              acq_sys.settings().max_samples_per_capture + 1U},
-          {}, std::chrono::milliseconds{2000});
-      if (over.has_value() && !over->has_value()) {
-        std::cout << "  Rejected: " << format_acquisition_error(over->error())
+          std::chrono::milliseconds{2000});
+      if (!over.has_value()) {
+        std::cout << "  Rejected: " << format_capture_error(over.error())
                   << '\n';
       }
     } else if (choice == '9') {
       const std::uint32_t count = acq_sys.settings().capture_ring_slabs + 2U;
       std::string oldest;
       for (std::uint32_t i = 0; i < count; ++i) {
-        auto c = bus.send_request<AcquisitionResult<CaptureSummary>>(
+        auto c = request_capture_sync(
+            bus,
             RequestCapture{.config_override_json = kMixedSignalOverride,
                            .persist = true},
-            {}, std::chrono::milliseconds{5000});
-        if (c.has_value() && c->has_value()) {
+            std::chrono::milliseconds{5000});
+        if (c.has_value()) {
           if (oldest.empty()) {
-            oldest = (*c)->capture_id;
+            oldest = c->capture_id;
           }
-          last_capture_id = (*c)->capture_id;
+          last_capture_id = c->capture_id;
         }
       }
       (void)acq_sys.flush_persistence();

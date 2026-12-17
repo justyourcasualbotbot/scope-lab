@@ -102,6 +102,12 @@ class HardwareWorker {
                         std::function<void(const AcquisitionConfig&)>
                             on_config_applied = nullptr);
 
+  [[nodiscard]] HardwareResult<
+      std::future<HardwareResult<CapturedBlockMetadata>>>
+  enqueue_preview_capture(CaptureBufferTarget target,
+                          std::optional<std::uint64_t> num_samples,
+                          std::uint32_t timeout_ms);
+
   // Synchronous convenience wrappers over enqueue_*.
   [[nodiscard]] HardwareResult<AcquisitionConfig> apply_config(
       AcquisitionConfig config);
@@ -112,6 +118,10 @@ class HardwareWorker {
       std::uint32_t timeout_ms,
       std::function<void(const AcquisitionConfig&)> on_config_applied =
           nullptr);
+
+  [[nodiscard]] HardwareResult<CapturedBlockMetadata> execute_preview_capture(
+      CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
+      std::uint32_t timeout_ms);
 
   // Preview control.
   [[nodiscard]] HardwareResult<void> start_preview(
@@ -153,6 +163,13 @@ class HardwareWorker {
     std::promise<HardwareResult<WorkerBlockCaptureResult>> promise;
   };
 
+  struct PreviewCaptureTask {
+    CaptureBufferTarget target;
+    std::optional<std::uint64_t> num_samples = std::nullopt;
+    std::uint32_t timeout_ms = 5000;
+    std::promise<HardwareResult<CapturedBlockMetadata>> promise;
+  };
+
   struct ReleaseTask {
     std::promise<HardwareResult<void>> promise;
   };
@@ -162,8 +179,14 @@ class HardwareWorker {
     std::promise<HardwareResult<WorkerAcquireResult>> promise;
   };
 
+  enum class CaptureKind : std::uint8_t {
+    Block,
+    InternalPreview,
+    ExternalPreview,
+  };
+
   using WorkerTask = std::variant<InitTask, ApplyConfigTask, BlockCaptureTask,
-                                  ReleaseTask, AcquireTask>;
+                                  PreviewCaptureTask, ReleaseTask, AcquireTask>;
 
   void worker_loop(const std::stop_token& stop_token);
   [[nodiscard]] bool wait_for_next_work(const std::stop_token& stop_token,
@@ -175,6 +198,8 @@ class HardwareWorker {
   void handle_apply_config_task(ApplyConfigTask& task);
   void handle_block_capture_task(BlockCaptureTask& task,
                                  const std::stop_token& stop_token);
+  void handle_preview_capture_task(PreviewCaptureTask& task,
+                                   const std::stop_token& stop_token);
   void handle_release_task(ReleaseTask& task);
   void handle_acquire_task(AcquireTask& task);
 
@@ -194,7 +219,7 @@ class HardwareWorker {
 
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> run_capture_with_watchdog(
       const CaptureBufferTarget& target, std::uint32_t timeout_ms,
-      const std::stop_token& worker_stop_token, bool is_preview);
+      const std::stop_token& worker_stop_token, CaptureKind kind);
 
   std::unique_ptr<IOscilloscope> driver_;
   HardwareWorkerConfig config_;

@@ -252,3 +252,23 @@
   - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `56/56`, `scripts/bench.sh` `acquisition_bench` `0` hot-path allocs & `10,201.3 MS/s` analog / `9,322.6 MS/s` analog raw / `8,932.3 MS/s` digital envelope / `4,268.4 MS/s` digital RLE — all well above `200 MS/s` CI floor and `400 MS/s` target, `-L integration` `2/2` Stage `1.1` + Stage `1.2`, isolated `PORTMAP_HOME` check)
   - Cold-Consumer Sandbox dry-run (`tests/stage_1_2_user_test.md` `--demo` + piped `--interactive` + include-root + `CODEOWNERS`): **PASS** (`tmp/sandbox/stage_1_2/` cleaned up)
 - **Handoff:** `tmp/handoff/1.2.4.md`
+
+
+---
+
+## Stage `1.2` Gate 3.5 Fixes — Review Items `#1–#8` (`2026-12-17`)
+
+- **Scope:** Resolved all 8 Gate 3.5 review items across protected `hardware/` and `acquisition/` core (`ACCEPT #1–#6`, folded `DEFER #7`, lead-approved `SPEC_GAP #8` Option A):
+  1. Preserved all 12 originating `HardwareErrorCode` values structurally across `RequestCapture` (`CaptureError` / `CaptureResult` / `wire_code()`) and `CaptureFailed` without message scraping, keeping `acquisition_types.h` strictly self-contained.
+  2. Eliminated signed `int64_t` subtraction overflow UB in `resolve_sample_slice_bounds()` by casting operands to `double` before subtracting (verified under UBSan with `INT64_MIN`/`INT64_MAX`).
+  3. Implemented non-destructive `CaptureStore::evict_oldest_unpinned_ram_entry()` (skipping `persist_pending` and `use_count() != 1U`) and folded safe `persist_pending` waits on `idle_cv_` into `get_capture_view()`/`open_raw_stream()` (`#7`).
+  4. Decoupled `RequestCapture` admission (`CaptureSubmission` + inline `request_capture_sync()`) onto an internal bounded capture-execution `std::jthread` so concurrent duplicate `request_id`s hit `AttachInFlight` (including failing captures with 1 hardware call), `CachedHit`s return immediately (`< 50 ms`), and `QueueFull` enforces `max_queue_depth`.
+  5. Added `AbortCapture` on `hardware.control` and updated `AcquisitionSystem::stop()` to abort in-flight hardware work and join workers in `< 1 s` before releasing slabs and tearing down `SlabPool`.
+  6. Hardened `tests/bench/acquisition_bench.cpp` against `-O3 -flto=auto` DCE with `__asm__ volatile` barriers and full folding of stats, port summaries, bins, and RLE transitions.
+  7. Wired zero-copy 2-slab preview handoff (`SlabPool::acquire_preview()` -> `HardwareSystem::ExecutePreviewCapture` on `hardware.preview` yielding to block captures/aborts/releases -> `AcquisitionSystem` 1-slot drop-oldest decimation mailbox -> `PreviewEnvelopeReady` via `CapturePreviewFrame` and `StartPreviewStream`/`StopPreviewStream`).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast` + rebuilt sanitizer presets: **PASS** (`0` warnings; `debug` `63/63`, `minimal` `63/63`, `dev-asan` `63/63`, `dev-tsan` `63/63`, UI codegen/lint/build/Vitest)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `63/63`, DCE-hardened `acquisition_bench` `0` hot-path allocs & `10,518.4 MS/s` analog raw / `10,169.0 MS/s` analog / `8,699.4 MS/s` digital envelope / `3,969.3 MS/s` digital RLE, `-L integration` `3/3` Stage `1.1` + Stage `1.2`, isolated `PORTMAP_HOME` check)
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_2_user_test.md` `--demo` + piped `--interactive`, structured `wire_code() == "ManualLockActive"`): **PASS** (`tmp/sandbox/stage_1_2/` cleaned up)
+- **Handoff:** `tmp/handoff/1.2.4-gate3_5-fixes.md`

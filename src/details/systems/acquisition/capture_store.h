@@ -128,6 +128,12 @@ class CaptureStore final {
   // SlabHandle outside locks. Returns true if an entry was evicted.
   bool evict_oldest_ram_entry();
 
+  // Scans the RAM ring oldest-to-newest for the first entry whose SlabHandle
+  // is unpinned (use_count() == 1 and not pending persistence), evicts only
+  // that entry, and drops its SlabHandle outside locks so a slab is guaranteed
+  // returned to SlabPool without disturbing pinned captures.
+  bool evict_oldest_unpinned_ram_entry();
+
   // Drops all RAM-resident SlabHandles (preserving persisted metadata records).
   void release_ram_slabs();
 

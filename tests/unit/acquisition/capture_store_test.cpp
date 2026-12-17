@@ -907,7 +907,7 @@ TEST_CASE(
     std::atomic<int> attached{0};
     std::vector<std::thread> threads;
     threads.reserve(kWaiters);
-    std::vector<AcquisitionResult<CaptureSummary>> results(kWaiters);
+    std::vector<CaptureResult> results(kWaiters);
 
     for (int i = 0; i < kWaiters; ++i) {
       threads.emplace_back([&, i]() {
@@ -938,7 +938,8 @@ TEST_CASE(
     }
   }
 
-  // 3. Failed capture is delivered to waiters and NEVER cached.
+  // 3. Failed capture is delivered to waiters (preserving upstream domain/code)
+  //    and NEVER cached.
   {
     auto owner_res = cache.begin_or_attach("req_fail");
     REQUIRE(std::holds_alternative<RequestIdCache::OwnerStarted>(owner_res));
@@ -950,25 +951,31 @@ TEST_CASE(
     auto waiter_fut =
         std::get<RequestIdCache::AttachInFlight>(attach_res).future;
 
-    owner.complete_failure(ws::make_error(AcquisitionErrorCode::NoFreeSlab,
-                                          std::string("pool exhausted"),
-                                          std::string("acquisition")));
+    owner.complete_failure(CaptureError{
+        .error = ws::make_error(AcquisitionErrorCode::CaptureNotFound,
+                                std::string("manual lock held"),
+                                std::string("acquisition")),
+        .upstream_domain = std::string("hardware"),
+        .upstream_code = std::string("ManualLockActive"),
+    });
 
     auto waited = waiter_fut.get();
     REQUIRE(!waited.has_value());
-    CHECK(waited.error().code == AcquisitionErrorCode::NoFreeSlab);
+    CHECK(waited.error().wire_domain() == "hardware");
+    CHECK(waited.error().wire_code() == "ManualLockActive");
 
     // Subsequent retry MUST start freshly (not cached).
     auto retry_res = cache.begin_or_attach("req_fail");
     REQUIRE(std::holds_alternative<RequestIdCache::OwnerStarted>(retry_res));
     std::get<RequestIdCache::OwnerStarted>(retry_res).guard.complete_failure(
-        ws::make_error(AcquisitionErrorCode::NoFreeSlab, std::string("cleanup"),
-                       std::string("acquisition")));
+        CaptureError::from_acquisition(ws::make_error(
+            AcquisitionErrorCode::NoFreeSlab, std::string("cleanup"),
+            std::string("acquisition"))));
   }
 
   // 4. RAII OwnerGuard abandonment unblocks waiters cleanly without deadlock.
   {
-    std::shared_future<AcquisitionResult<CaptureSummary>> waiter_fut;
+    std::shared_future<CaptureResult> waiter_fut;
     {
       auto owner_res = cache.begin_or_attach("req_abandon");
       REQUIRE(std::holds_alternative<RequestIdCache::OwnerStarted>(owner_res));
@@ -1025,9 +1032,9 @@ TEST_CASE(
     auto lru2_again = cache.begin_or_attach("lru_2");
     REQUIRE(std::holds_alternative<RequestIdCache::OwnerStarted>(lru2_again));
 
-    inflight_guard.complete_failure(
+    inflight_guard.complete_failure(CaptureError::from_acquisition(
         ws::make_error(AcquisitionErrorCode::QueueFull, std::string("done"),
-                       std::string("acquisition")));
+                       std::string("acquisition"))));
   }
 
   // 6. Injectable-clock TTL expiry & hot set_ttl_s().
@@ -1076,9 +1083,9 @@ TEST_CASE(
     auto f2 = std::get<RequestIdCache::AttachInFlight>(a2).future;
 
     std::thread canceller([&]() {
-      cache.cancel_all(ws::make_error(AcquisitionErrorCode::QueueFull,
-                                      std::string("system stopping"),
-                                      std::string("acquisition")));
+      cache.cancel_all(CaptureError::from_acquisition(ws::make_error(
+          AcquisitionErrorCode::QueueFull, std::string("system stopping"),
+          std::string("acquisition"))));
     });
 
     auto r1 = f1.get();
@@ -1087,8 +1094,139 @@ TEST_CASE(
 
     REQUIRE(!r1.has_value());
     REQUIRE(!r2.has_value());
-    CHECK(r1.error().code == AcquisitionErrorCode::QueueFull);
-    CHECK(r2.error().code == AcquisitionErrorCode::QueueFull);
+    CHECK(r1.error().error.code == AcquisitionErrorCode::QueueFull);
+    CHECK(r2.error().error.code == AcquisitionErrorCode::QueueFull);
     CHECK(cache.in_flight_count() == 0U);
+  }
+}
+
+TEST_CASE(
+    "CaptureStore evict_oldest_unpinned_ram_entry skips pinned slabs and "
+    "persist_pending lookups never fail with transient CaptureNotFound",
+    "[acquisition][capture_store][reclamation]") {
+  ScopedTempDir tmp;
+  const auto data_dir = tmp.path() / "captures";
+
+  // 1. evict_oldest_unpinned_ram_entry skips pinned slabs and preserves them.
+  {
+    auto pool_res = SlabPool::create(SlabPoolConfig{
+        .max_samples_per_capture = 256,
+        .preview_slab_count = 2,
+        .capture_ring_slabs = 2,
+    });
+    REQUIRE(pool_res.has_value());
+    auto pool = std::move(*pool_res);
+
+    CaptureStore store(CaptureStoreConfig{
+        .data_dir = data_dir / "unpinned",
+        .max_ram_entries = 2,
+        .persist_captures = false,
+        .scan_existing_on_start = false,
+    });
+
+    auto s1 = pool->acquire_capture();
+    auto s2 = pool->acquire_capture();
+    REQUIRE(s1.has_value());
+    REQUIRE(s2.has_value());
+    fill_deterministic_slab(*s1, 64, 1);
+    fill_deterministic_slab(*s2, 64, 2);
+
+    REQUIRE(
+        store.store_capture(std::move(*s1), make_test_summary("cap_p1", 10, 64))
+            .has_value());
+    REQUIRE(
+        store.store_capture(std::move(*s2), make_test_summary("cap_p2", 20, 64))
+            .has_value());
+    REQUIRE(pool->free_capture_slabs() == 0U);
+
+    // Pin BOTH cap_p1 and cap_p2 -> evict_oldest_unpinned_ram_entry must NOT
+    // destroy either entry.
+    {
+      auto v1 = store.get_capture_view("cap_p1");
+      auto v2 = store.get_capture_view("cap_p2");
+      REQUIRE(v1.has_value());
+      REQUIRE(v2.has_value());
+
+      CHECK(!store.evict_oldest_unpinned_ram_entry());
+      CHECK(store.ram_entry_count() == 2U);
+      CHECK(store.get_metadata("cap_p1").has_value());
+      CHECK(store.get_metadata("cap_p2").has_value());
+
+      // Unpin cap_p2 while keeping cap_p1 pinned -> evicts cap_p2 and frees its
+      // slab while keeping cap_p1 intact and in RAM.
+      *v2 = CaptureViewRef{};
+      CHECK(store.evict_oldest_unpinned_ram_entry());
+      CHECK(pool->free_capture_slabs() == 1U);
+      CHECK(store.ram_entry_count() == 1U);
+      auto meta1 = store.get_metadata("cap_p1");
+      REQUIRE(meta1.has_value());
+      CHECK(meta1->in_ram);
+      CHECK(!store.get_metadata("cap_p2").has_value());
+    }
+
+    store.stop();
+    store.release_ram_slabs();
+  }
+
+  // 2. Standalone CaptureStore with max_ram_entries < capture_ring_slabs:
+  //    evicting a capture from RAM while persist_pending == true must wait
+  //    cleanly in get_capture_view() and open_raw_stream() instead of
+  //    returning transient CaptureNotFound.
+  {
+    auto pool_res = SlabPool::create(SlabPoolConfig{
+        .max_samples_per_capture = 4096,
+        .preview_slab_count = 2,
+        .capture_ring_slabs = 4,
+    });
+    REQUIRE(pool_res.has_value());
+    auto pool = std::move(*pool_res);
+
+    CaptureStore store(CaptureStoreConfig{
+        .data_dir = data_dir / "pending",
+        .max_ram_entries = 1,
+        .persist_captures = true,
+        .scan_existing_on_start = false,
+    });
+
+    for (int i = 0; i < 4; ++i) {
+      auto s_first = pool->acquire_capture();
+      auto s_second = pool->acquire_capture();
+      REQUIRE(s_first.has_value());
+      REQUIRE(s_second.has_value());
+      fill_deterministic_slab(*s_first, 2048,
+                              static_cast<std::int16_t>(100 + i));
+      fill_deterministic_slab(*s_second, 2048,
+                              static_cast<std::int16_t>(200 + i));
+
+      const std::string id_a = "cap_pend_a_" + std::to_string(i);
+      const std::string id_b = "cap_pend_b_" + std::to_string(i);
+      REQUIRE(store
+                  .store_capture(std::move(*s_first),
+                                 make_test_summary(id_a, 1000 + i, 2048))
+                  .has_value());
+      // Immediately evicts id_a from RAM while its persistence job is queued or
+      // actively running.
+      REQUIRE(store
+                  .store_capture(std::move(*s_second),
+                                 make_test_summary(id_b, 2000 + i, 2048))
+                  .has_value());
+
+      // Lookups on id_a immediately after RAM eviction MUST succeed cleanly!
+      auto view_a = store.get_capture_view(id_a);
+      REQUIRE(view_a.has_value());
+      CHECK(view_a->metadata().num_samples == 2048U);
+
+      auto stream_a = store.open_raw_stream(id_a, RawCapturePart::Bin);
+      REQUIRE(stream_a.has_value());
+      auto hdr = stream_a->read_chunk(0U, 8U);
+      REQUIRE(hdr.has_value());
+      CHECK(std::string_view(reinterpret_cast<const char*>(hdr->data.data()),
+                             hdr->data.size()) == "SCOPBIN1");
+
+      REQUIRE(store.flush_persistence(std::chrono::seconds(5)));
+    }
+
+    store.stop();
+    store.release_ram_slabs();
   }
 }

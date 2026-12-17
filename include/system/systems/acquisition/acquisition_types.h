@@ -6,10 +6,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -722,11 +724,163 @@ class CaptureViewRef {
 };
 
 // ---------------------------------------------------------------------------
+// Structured capture error & asynchronous submission carrier
+// ---------------------------------------------------------------------------
+
+// Structured error carrier for RequestCapture / CaptureFailed preserving any
+// originating upstream domain & machine-readable error code (for example
+// upstream_domain = "hardware", upstream_code = "ManualLockActive") without
+// scraping human-readable message text or introducing cross-system includes
+// into acquisition_types.h.
+struct CaptureError {
+  AcquisitionError error;
+  std::optional<std::string> upstream_domain = std::nullopt;
+  std::optional<std::string> upstream_code = std::nullopt;
+
+  [[nodiscard]] std::string_view wire_code() const noexcept {
+    if (upstream_code.has_value() && !upstream_code->empty()) {
+      return *upstream_code;
+    }
+    return to_string(error.code);
+  }
+
+  [[nodiscard]] std::string_view wire_domain() const noexcept {
+    if (upstream_domain.has_value() && !upstream_domain->empty()) {
+      return *upstream_domain;
+    }
+    return "acquisition";
+  }
+
+  [[nodiscard]] static CaptureError from_acquisition(AcquisitionError err) {
+    return CaptureError{
+        .error = std::move(err),
+        .upstream_domain = std::nullopt,
+        .upstream_code = std::nullopt,
+    };
+  }
+
+  [[nodiscard]] bool operator==(const CaptureError&) const = default;
+};
+
+using CaptureResult = std::expected<CaptureSummary, CaptureError>;
+
+[[nodiscard]] inline std::string format_capture_error(const CaptureError& err) {
+  std::string out = "[";
+  out.append(err.wire_domain());
+  out.append("] ");
+  out.append(err.wire_code());
+  if (err.error.message.has_value() && !err.error.message->empty()) {
+    out.append(": ");
+    out.append(*err.error.message);
+  }
+  return out;
+}
+
+// Non-blocking admission handle returned promptly by RequestCapture so
+// acquisition.work never blocks on hardware waits and concurrent duplicate
+// request_id retries immediately attach in-flight or hit the completed cache.
+struct CaptureSubmission {
+  std::shared_future<CaptureResult> future;
+  bool deduplicated = false;
+
+  [[nodiscard]] bool valid() const noexcept { return future.valid(); }
+
+  [[nodiscard]] CaptureResult wait_for(
+      std::chrono::milliseconds timeout) const {
+    if (!future.valid()) {
+      return std::unexpected(CaptureError::from_acquisition(ws::make_error(
+          AcquisitionErrorCode::CaptureNotFound,
+          std::string("CaptureSubmission has no associated future"),
+          std::string("acquisition"))));
+    }
+    if (future.wait_for(timeout) != std::future_status::ready) {
+      return std::unexpected(CaptureError{
+          .error = ws::make_error(
+              AcquisitionErrorCode::CaptureNotFound,
+              std::string("Timed out waiting for capture completion"),
+              std::string("acquisition")),
+          .upstream_domain = std::string("hardware"),
+          .upstream_code = std::string("CaptureTimeout"),
+      });
+    }
+    return future.get();
+  }
+
+  [[nodiscard]] CaptureResult get() const {
+    if (!future.valid()) {
+      return std::unexpected(CaptureError::from_acquisition(ws::make_error(
+          AcquisitionErrorCode::CaptureNotFound,
+          std::string("CaptureSubmission has no associated future"),
+          std::string("acquisition"))));
+    }
+    return future.get();
+  }
+};
+
+// ---------------------------------------------------------------------------
+// AcquisitionSystem bus events
+// ---------------------------------------------------------------------------
+
+struct CaptureReady {
+  CaptureSummary summary;
+
+  [[nodiscard]] bool operator==(const CaptureReady&) const = default;
+};
+
+struct CaptureFailed {
+  std::optional<std::string> request_id = std::nullopt;
+  AcquisitionError error;
+  std::optional<std::string> upstream_domain = std::nullopt;
+  std::optional<std::string> upstream_code = std::nullopt;
+
+  [[nodiscard]] std::string_view wire_code() const noexcept {
+    if (upstream_code.has_value() && !upstream_code->empty()) {
+      return *upstream_code;
+    }
+    return to_string(error.code);
+  }
+
+  [[nodiscard]] std::string_view wire_domain() const noexcept {
+    if (upstream_domain.has_value() && !upstream_domain->empty()) {
+      return *upstream_domain;
+    }
+    return "acquisition";
+  }
+
+  [[nodiscard]] bool operator==(const CaptureFailed&) const = default;
+};
+
+struct CapturePersisted {
+  CaptureId capture_id;
+  std::uint64_t bytes_written = 0;
+
+  [[nodiscard]] bool operator==(const CapturePersisted&) const = default;
+};
+
+struct PreviewEnvelopeReady {
+  std::uint64_t sequence = 0;
+  std::uint64_t config_revision = 0;
+  bool trigger_fired = false;
+  SampleMetadata metadata;
+  EnvelopePayload envelope;
+  std::vector<AnalogStats> analog_stats;
+  std::vector<DigitalPortSummary> digital_summary;
+
+  [[nodiscard]] bool operator==(const PreviewEnvelopeReady&) const = default;
+};
+
+struct AgentInspectionRecorded {
+  AgentInspectionEvent inspection;
+
+  [[nodiscard]] bool operator==(const AgentInspectionRecorded&) const = default;
+};
+
+// ---------------------------------------------------------------------------
 // AcquisitionSystem bus requests (each declares its exact Response type)
 // ---------------------------------------------------------------------------
 
 struct RequestCapture {
-  using Response = AcquisitionResult<CaptureSummary>;
+  using Response = AcquisitionResult<CaptureSubmission>;
 
   std::optional<std::uint32_t> timeout_ms = std::nullopt;
   std::optional<std::uint64_t> num_samples = std::nullopt;
@@ -792,43 +946,29 @@ struct GetCaptureView {
   [[nodiscard]] bool operator==(const GetCaptureView&) const = default;
 };
 
-// ---------------------------------------------------------------------------
-// AcquisitionSystem bus events
-// ---------------------------------------------------------------------------
+struct CapturePreviewFrame {
+  using Response = AcquisitionResult<PreviewEnvelopeReady>;
 
-struct CaptureReady {
-  CaptureSummary summary;
+  std::optional<std::uint32_t> bins = std::nullopt;
+  std::optional<std::uint64_t> num_samples = std::nullopt;
 
-  [[nodiscard]] bool operator==(const CaptureReady&) const = default;
+  [[nodiscard]] bool operator==(const CapturePreviewFrame&) const = default;
 };
 
-struct CaptureFailed {
-  std::optional<std::string> request_id = std::nullopt;
-  AcquisitionError error;
+struct StartPreviewStream {
+  using Response = AcquisitionResult<void>;
 
-  [[nodiscard]] bool operator==(const CaptureFailed&) const = default;
+  std::optional<std::uint32_t> target_fps = std::nullopt;
+  std::optional<std::uint32_t> bins = std::nullopt;
+  std::optional<std::uint64_t> num_samples = std::nullopt;
+
+  [[nodiscard]] bool operator==(const StartPreviewStream&) const = default;
 };
 
-struct CapturePersisted {
-  CaptureId capture_id;
-  std::uint64_t bytes_written = 0;
+struct StopPreviewStream {
+  using Response = AcquisitionResult<void>;
 
-  [[nodiscard]] bool operator==(const CapturePersisted&) const = default;
-};
-
-struct PreviewEnvelopeReady {
-  std::uint64_t sequence = 0;
-  std::uint64_t config_revision = 0;
-  bool trigger_fired = false;
-  EnvelopePayload envelope;
-
-  [[nodiscard]] bool operator==(const PreviewEnvelopeReady&) const = default;
-};
-
-struct AgentInspectionRecorded {
-  AgentInspectionEvent inspection;
-
-  [[nodiscard]] bool operator==(const AgentInspectionRecorded&) const = default;
+  [[nodiscard]] bool operator==(const StopPreviewStream&) const = default;
 };
 
 }  // namespace ws::systems::acquisition

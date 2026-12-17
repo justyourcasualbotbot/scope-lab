@@ -242,7 +242,7 @@ TEST_CASE(
 
   // Verify bus request Response typedefs exist and match expected types.
   STATIC_REQUIRE(std::is_same_v<RequestCapture::Response,
-                                AcquisitionResult<CaptureSummary>>);
+                                AcquisitionResult<CaptureSubmission>>);
   STATIC_REQUIRE(std::is_same_v<GetCaptureEnvelope::Response,
                                 AcquisitionResult<EnvelopePayload>>);
   STATIC_REQUIRE(std::is_same_v<GetCaptureSlice::Response,
@@ -255,6 +255,12 @@ TEST_CASE(
                                 AcquisitionResult<RawCaptureStreamInfo>>);
   STATIC_REQUIRE(std::is_same_v<GetCaptureView::Response,
                                 AcquisitionResult<CaptureViewRef>>);
+  STATIC_REQUIRE(std::is_same_v<CapturePreviewFrame::Response,
+                                AcquisitionResult<PreviewEnvelopeReady>>);
+  STATIC_REQUIRE(
+      std::is_same_v<StartPreviewStream::Response, AcquisitionResult<void>>);
+  STATIC_REQUIRE(
+      std::is_same_v<StopPreviewStream::Response, AcquisitionResult<void>>);
 
   // Verify AcquisitionSystemSettings mirrors config/systems/acquisition.json.
   const AcquisitionSystemSettings defaults;

@@ -9,9 +9,12 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -19,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -35,6 +39,7 @@ namespace {
 constexpr std::string_view kSystemName = "acquisition";
 constexpr std::string_view kSystemVersion = "0.1.0";
 constexpr std::size_t kControlEndpointCapacity = 64;
+constexpr std::size_t kPreviewEndpointCapacity = 8;
 
 constexpr std::int64_t kMinMaxSamples = 1024;
 constexpr std::int64_t kMaxMaxSamples = 536'870'912;
@@ -54,7 +59,12 @@ constexpr std::size_t kMaxEnvelopeRleTransitions = 16384;
 constexpr std::uint32_t kMaxCaptureTimeoutMs = 300'000;
 constexpr std::uint32_t kDefaultHardwareWaitTimeoutMs = 60'000;
 constexpr std::uint32_t kHardwareBusTimeoutHeadroomMs = 5'000;
+constexpr std::uint32_t kMinPreviewFps = 1;
+constexpr std::uint32_t kMaxPreviewFps = 60;
+constexpr std::uint32_t kDefaultPreviewFps = 30;
+constexpr std::uint32_t kDefaultPreviewTimeoutMs = 5'000;
 constexpr std::chrono::milliseconds kHardwareStatusTimeout{2000};
+constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
 
 [[nodiscard]] AcquisitionError make_acq_error(AcquisitionErrorCode code,
                                               std::string message) {
@@ -916,26 +926,27 @@ parse_acquisition_config_override(
   };
 }
 
-[[nodiscard]] AcquisitionError translate_hardware_error(
+[[nodiscard]] CaptureError translate_hardware_error(
     const ws::systems::hardware::HardwareError& hw_err) {
   using ws::systems::hardware::HardwareErrorCode;
   const std::string formatted =
       ws::systems::hardware::format_hardware_error(hw_err);
+  const std::string hw_code(ws::systems::hardware::to_string(hw_err.code));
 
+  AcquisitionErrorCode acq_code = AcquisitionErrorCode::CaptureNotFound;
   switch (hw_err.code) {
     case HardwareErrorCode::QueueFull:
-      return make_acq_error(AcquisitionErrorCode::QueueFull,
-                            "Hardware work queue saturated: " + formatted);
-    case HardwareErrorCode::CaptureTimeout:
-      return make_acq_error(AcquisitionErrorCode::TimeoutOutOfRange,
-                            "Hardware capture timed out: " + formatted);
+      acq_code = AcquisitionErrorCode::QueueFull;
+      break;
     case HardwareErrorCode::ConfigInvalid:
       if (hw_err.message.has_value() &&
           hw_err.message->find("timeout_ms") != std::string::npos) {
-        return make_acq_error(AcquisitionErrorCode::TimeoutOutOfRange,
-                              formatted);
+        acq_code = AcquisitionErrorCode::TimeoutOutOfRange;
+      } else {
+        acq_code = AcquisitionErrorCode::InvalidViewport;
       }
-      return make_acq_error(AcquisitionErrorCode::InvalidViewport, formatted);
+      break;
+    case HardwareErrorCode::CaptureTimeout:
     case HardwareErrorCode::DeviceNotFound:
     case HardwareErrorCode::DeviceBusy:
     case HardwareErrorCode::HardwareReleased:
@@ -945,11 +956,54 @@ parse_acquisition_config_override(
     case HardwareErrorCode::ConfigRevisionMismatch:
     case HardwareErrorCode::CaptureAborted:
     case HardwareErrorCode::ProfileLoadFailed:
-      return make_acq_error(AcquisitionErrorCode::CaptureNotFound,
-                            "Hardware capture rejected: " + formatted);
+      acq_code = AcquisitionErrorCode::CaptureNotFound;
+      break;
   }
-  return make_acq_error(AcquisitionErrorCode::CaptureNotFound,
-                        "Hardware capture failed: " + formatted);
+
+  return CaptureError{
+      .error = make_acq_error(acq_code, formatted),
+      .upstream_domain = std::string("hardware"),
+      .upstream_code = hw_code,
+  };
+}
+
+[[nodiscard]] CaptureError translate_bus_capture_error(
+    const ws::BusError& bus_err) {
+  if (bus_err.code == ws::BusErrorCode::QueueFull) {
+    return CaptureError{
+        .error = make_acq_error(AcquisitionErrorCode::QueueFull,
+                                "Hardware capture queue saturated: " +
+                                    ws::format_bus_error(bus_err)),
+        .upstream_domain = std::string("bus"),
+        .upstream_code = std::string("QueueFull"),
+    };
+  }
+  if (bus_err.code == ws::BusErrorCode::Timeout) {
+    return CaptureError{
+        .error =
+            make_acq_error(AcquisitionErrorCode::CaptureNotFound,
+                           "Timed out waiting for hardware capture response: " +
+                               ws::format_bus_error(bus_err)),
+        .upstream_domain = std::string("hardware"),
+        .upstream_code = std::string("CaptureTimeout"),
+    };
+  }
+  return CaptureError{
+      .error = make_acq_error(
+          AcquisitionErrorCode::CaptureNotFound,
+          "Failed to dispatch ExecuteBlockCapture to hardware: " +
+              ws::format_bus_error(bus_err)),
+      .upstream_domain = std::string("bus"),
+      .upstream_code = std::string(ws::to_string(bus_err.code)),
+  };
+}
+
+[[nodiscard]] std::shared_future<CaptureResult> make_ready_capture_future(
+    CaptureResult result) {
+  std::promise<CaptureResult> promise;
+  auto fut = promise.get_future().share();
+  promise.set_value(std::move(result));
+  return fut;
 }
 
 struct SelectedChannels {
@@ -1104,10 +1158,14 @@ struct SampleSliceBounds {
                        "Viewport does not overlap capture time range"));
   }
 
-  const double start_f =
-      std::floor(static_cast<double>(t_start - meta.t_start_ns) / dt);
-  const double end_f =
-      std::ceil(static_cast<double>(t_end - meta.t_start_ns) / dt);
+  // Cast both operands to double BEFORE subtracting so extreme client bounds
+  // (e.g. INT64_MIN / INT64_MAX with negative pre-trigger t_start_ns) never
+  // trigger signed int64_t overflow UB.
+  const double start_f = std::floor(
+      (static_cast<double>(t_start) - static_cast<double>(meta.t_start_ns)) /
+      dt);
+  const double end_f = std::ceil(
+      (static_cast<double>(t_end) - static_cast<double>(meta.t_start_ns)) / dt);
 
   const auto max_idx = static_cast<double>(n - 1U);
   const auto i_start =
@@ -1306,13 +1364,9 @@ decimate_viewport_from_view(const CaptureViewRef& view,
   return out;
 }
 
-[[nodiscard]] AcquisitionResult<CaptureSummary> build_capture_summary_from_slab(
-    const CaptureId& capture_id, const RequestCapture& req,
-    std::uint64_t config_revision,
-    const ws::systems::hardware::CapturedBlockMetadata& hw_meta,
-    const SlabHandle& slab) {
-  const auto n = static_cast<std::size_t>(hw_meta.num_samples);
-
+[[nodiscard]] SampleMetadata build_sample_metadata_from_hw(
+    const CaptureId& capture_id,
+    const ws::systems::hardware::CapturedBlockMetadata& hw_meta) {
   SampleMetadata metadata;
   metadata.capture_id = capture_id;
   metadata.captured_at_ns = hw_meta.captured_at_ns;
@@ -1336,6 +1390,57 @@ decimate_viewport_from_view(const CaptureViewRef& view,
     metadata.enabled_digital_ports.push_back(static_cast<std::uint8_t>(
         ws::systems::hardware::digital_port_index(hw_port)));
   }
+  return metadata;
+}
+
+[[nodiscard]] AcquisitionResult<PreviewEnvelopeReady>
+build_preview_envelope_from_slab(
+    std::uint64_t sequence, std::uint64_t config_revision,
+    const ws::systems::hardware::CapturedBlockMetadata& hw_meta,
+    const SlabHandle& slab, std::uint32_t requested_bins) {
+  if (!slab.valid()) {
+    return std::unexpected(make_acq_error(AcquisitionErrorCode::NoFreeSlab,
+                                          "Invalid preview SlabHandle"));
+  }
+  if (hw_meta.num_samples == 0U ||
+      hw_meta.num_samples > slab.capacity_samples()) {
+    return std::unexpected(
+        make_acq_error(AcquisitionErrorCode::SampleLimitExceeded,
+                       "Preview sample count exceeds preview slab capacity"));
+  }
+
+  const CaptureId preview_id = "preview-" + std::to_string(sequence);
+  SampleMetadata metadata = build_sample_metadata_from_hw(preview_id, hw_meta);
+  CaptureViewRef view = CaptureViewRef::from_slab(slab, metadata);
+  if (!view.valid()) {
+    return std::unexpected(make_acq_error(AcquisitionErrorCode::NoFreeSlab,
+                                          "Failed to pin preview slab view"));
+  }
+
+  auto dec_res = decimate_viewport_from_view(view, std::nullopt, std::nullopt,
+                                             requested_bins, {});
+  if (!dec_res.has_value()) {
+    return std::unexpected(std::move(dec_res.error()));
+  }
+
+  return PreviewEnvelopeReady{
+      .sequence = sequence,
+      .config_revision = config_revision,
+      .trigger_fired = hw_meta.trigger_fired,
+      .metadata = std::move(metadata),
+      .envelope = std::move(dec_res->slice.envelope),
+      .analog_stats = std::move(dec_res->slice.analog_stats),
+      .digital_summary = std::move(dec_res->slice.digital_summary),
+  };
+}
+
+[[nodiscard]] AcquisitionResult<CaptureSummary> build_capture_summary_from_slab(
+    const CaptureId& capture_id, const RequestCapture& req,
+    std::uint64_t config_revision,
+    const ws::systems::hardware::CapturedBlockMetadata& hw_meta,
+    const SlabHandle& slab) {
+  const auto n = static_cast<std::size_t>(hw_meta.num_samples);
+  SampleMetadata metadata = build_sample_metadata_from_hw(capture_id, hw_meta);
 
   CaptureSummary summary;
   summary.capture_id = capture_id;
@@ -1558,25 +1663,23 @@ struct AcquisitionSystem::Impl {
       return slab_res;
     }
 
-    if (capture_store->evict_oldest_ram_entry()) {
+    if (capture_store->evict_oldest_unpinned_ram_entry()) {
       slab_res = slab_pool->acquire_capture();
       if (slab_res.has_value()) {
         return slab_res;
       }
     }
 
-    // If the evicted slab is still pinned by an in-flight background
-    // persistence job, wait briefly for persistence to release its pin
-    // (returns immediately when no persistence jobs are active).
+    // If RAM entries are pinned only by in-flight background persistence jobs,
+    // wait briefly for persistence to drop its pin, then retry unpinned
+    // reclamation without disturbing externally pinned CaptureViewRefs.
     (void)capture_store->flush_persistence(std::chrono::milliseconds{2000});
     slab_res = slab_pool->acquire_capture();
     if (slab_res.has_value()) {
       return slab_res;
     }
 
-    // If an older RAM entry is transiently pinned by an active reader view,
-    // evict remaining RAM entries until a slab frees or RAM is empty.
-    while (capture_store->evict_oldest_ram_entry()) {
+    while (capture_store->evict_oldest_unpinned_ram_entry()) {
       slab_res = slab_pool->acquire_capture();
       if (slab_res.has_value()) {
         return slab_res;
@@ -1585,7 +1688,8 @@ struct AcquisitionSystem::Impl {
     return slab_res;
   }
 
-  [[nodiscard]] AcquisitionResult<ws::systems::hardware::CapturedBlockMetadata>
+  [[nodiscard]] std::expected<ws::systems::hardware::CapturedBlockMetadata,
+                              CaptureError>
   dispatch_hardware_capture(const RequestCapture& req,
                             const ResolvedCapturePlan& plan,
                             const SlabHandle& slab,
@@ -1612,22 +1716,7 @@ struct AcquisitionSystem::Impl {
         std::move(hw_req), std::move(cap_opts),
         std::chrono::milliseconds{wait_ms});
     if (!bus_res.has_value()) {
-      if (bus_res.error().code == ws::BusErrorCode::QueueFull) {
-        return std::unexpected(
-            make_acq_error(AcquisitionErrorCode::QueueFull,
-                           "Hardware capture queue saturated: " +
-                               ws::format_bus_error(bus_res.error())));
-      }
-      if (bus_res.error().code == ws::BusErrorCode::Timeout) {
-        return std::unexpected(
-            make_acq_error(AcquisitionErrorCode::TimeoutOutOfRange,
-                           "Timed out waiting for hardware capture response: " +
-                               ws::format_bus_error(bus_res.error())));
-      }
-      return std::unexpected(make_acq_error(
-          AcquisitionErrorCode::CaptureNotFound,
-          "Failed to dispatch ExecuteBlockCapture to hardware: " +
-              ws::format_bus_error(bus_res.error())));
+      return std::unexpected(translate_bus_capture_error(bus_res.error()));
     }
     if (!bus_res->has_value()) {
       return std::unexpected(translate_hardware_error(bus_res->error()));
@@ -1635,28 +1724,43 @@ struct AcquisitionSystem::Impl {
     const auto& hw_meta = **bus_res;
     if (hw_meta.num_samples == 0U ||
         hw_meta.num_samples > slab.capacity_samples()) {
-      return std::unexpected(make_acq_error(
+      return std::unexpected(CaptureError::from_acquisition(make_acq_error(
           AcquisitionErrorCode::SampleLimitExceeded,
           "Hardware returned invalid sample count (" +
               std::to_string(hw_meta.num_samples) + ") for slab capacity (" +
-              std::to_string(slab.capacity_samples()) + ")"));
+              std::to_string(slab.capacity_samples()) + ")")));
     }
     return hw_meta;
   }
 
-  [[nodiscard]] AcquisitionResult<CaptureSummary> execute_new_capture(
+  [[nodiscard]] CaptureResult execute_new_capture(
       const RequestCapture& req, const AcquisitionSystemSettings& cur_settings,
       ws::CorrelationId correlation_id) {
     auto plan_res = resolve_capture_plan(req, cur_settings, correlation_id);
     if (!plan_res.has_value()) {
-      return std::unexpected(std::move(plan_res.error()));
+      return std::unexpected(
+          CaptureError::from_acquisition(std::move(plan_res.error())));
     }
 
     auto slab_res = acquire_capture_slab_with_evict();
     if (!slab_res.has_value()) {
-      return std::unexpected(std::move(slab_res.error()));
+      return std::unexpected(
+          CaptureError::from_acquisition(std::move(slab_res.error())));
     }
     SlabHandle slab = std::move(*slab_res);
+
+    {
+      std::scoped_lock lk(capture_queue_mutex);
+      if (capture_worker_stopping) {
+        return std::unexpected(CaptureError{
+            .error = make_acq_error(
+                AcquisitionErrorCode::CaptureNotFound,
+                "AcquisitionSystem stopping before hardware capture arm"),
+            .upstream_domain = std::string("hardware"),
+            .upstream_code = std::string("CaptureAborted"),
+        });
+      }
+    }
 
     auto hw_meta_res =
         dispatch_hardware_capture(req, *plan_res, slab, correlation_id);
@@ -1675,14 +1779,112 @@ struct AcquisitionSystem::Impl {
     auto summary_res = build_capture_summary_from_slab(
         next_capture_id(), req, final_rev, *hw_meta_res, slab);
     if (!summary_res.has_value()) {
-      return std::unexpected(std::move(summary_res.error()));
+      return std::unexpected(
+          CaptureError::from_acquisition(std::move(summary_res.error())));
     }
 
-    return capture_store->store_capture(std::move(slab),
-                                        std::move(*summary_res), req.persist);
+    auto stored = capture_store->store_capture(
+        std::move(slab), std::move(*summary_res), req.persist);
+    if (!stored.has_value()) {
+      return std::unexpected(
+          CaptureError::from_acquisition(std::move(stored.error())));
+    }
+    return std::move(*stored);
   }
 
-  [[nodiscard]] AcquisitionResult<CaptureSummary> handle_request_capture(
+  void publish_capture_failed(const std::optional<std::string>& request_id,
+                              const CaptureError& err,
+                              ws::CorrelationId correlation_id) const {
+    publish_event(
+        CaptureFailed{
+            .request_id = request_id,
+            .error = err.error,
+            .upstream_domain = err.upstream_domain,
+            .upstream_code = err.upstream_code,
+        },
+        correlation_id);
+  }
+
+  void send_hardware_abort_capture(std::string_view reason) const {
+    if (bus.is_stopped()) {
+      return;
+    }
+    ws::CommandOptions opts;
+    opts.source = std::string(kSystemName);
+    const auto res = bus.send_command(
+        ws::systems::hardware::AbortCapture{.reason = std::string(reason)},
+        std::move(opts));
+    if (!res.has_value()) {
+      (void)res.error().code;
+    }
+  }
+
+  struct CaptureJob {
+    RequestCapture req;
+    AcquisitionSystemSettings settings_snapshot;
+    ws::CorrelationId correlation_id = ws::kNoCorrelationId;
+    std::optional<detail::RequestIdCache::OwnerGuard> owner_guard;
+    std::promise<CaptureResult> owner_promise;
+  };
+
+  void fail_capture_job(CaptureJob& job, const CaptureError& err) const {
+    if (job.owner_guard.has_value()) {
+      job.owner_guard->complete_failure(err);
+    }
+    publish_capture_failed(job.req.request_id, err, job.correlation_id);
+    job.owner_promise.set_value(std::unexpected(err));
+  }
+
+  void capture_worker_loop() {
+    for (;;) {
+      CaptureJob job;
+      {
+        std::unique_lock lk(capture_queue_mutex);
+        capture_queue_cv.wait(lk, [this]() {
+          return capture_worker_stopping || !capture_queue.empty();
+        });
+        if (capture_worker_stopping) {
+          break;
+        }
+        job = std::move(capture_queue.front());
+        capture_queue.pop_front();
+      }
+
+      auto res = execute_new_capture(job.req, job.settings_snapshot,
+                                     job.correlation_id);
+      if (!res.has_value()) {
+        fail_capture_job(job, res.error());
+        continue;
+      }
+
+      if (job.owner_guard.has_value()) {
+        job.owner_guard->complete_success(*res);
+      }
+      publish_event(CaptureReady{.summary = *res}, job.correlation_id);
+      job.owner_promise.set_value(std::move(*res));
+    }
+
+    std::deque<CaptureJob> remaining;
+    {
+      std::scoped_lock lk(capture_queue_mutex);
+      remaining.swap(capture_queue);
+      capture_worker_exited = true;
+    }
+    capture_queue_cv.notify_all();
+
+    const CaptureError stop_err{
+        .error = make_acq_error(
+            AcquisitionErrorCode::CaptureNotFound,
+            "AcquisitionSystem stopping while request was queued"),
+        .upstream_domain = std::string("hardware"),
+        .upstream_code = std::string("CaptureAborted"),
+    };
+    for (auto& pending : remaining) {
+      fail_capture_job(pending, stop_err);
+    }
+  }
+
+  [[nodiscard]] AcquisitionResult<CaptureSubmission> handle_request_capture(
       const RequestCapture& req, ws::CorrelationId correlation_id) {
     AcquisitionSystemSettings cur_settings;
     {
@@ -1696,25 +1898,39 @@ struct AcquisitionSystem::Impl {
       cur_settings = settings;
     }
 
-    std::optional<detail::RequestIdCache::OwnerGuard> owner_guard;
-
-    auto fail = [&](AcquisitionError err) -> AcquisitionResult<CaptureSummary> {
-      if (owner_guard.has_value()) {
-        owner_guard->complete_failure(err);
-      }
-      publish_event(
-          CaptureFailed{
-              .request_id = req.request_id,
-              .error = err,
-          },
-          correlation_id);
+    auto reject_admission =
+        [&](AcquisitionError err) -> AcquisitionResult<CaptureSubmission> {
+      publish_capture_failed(
+          req.request_id, CaptureError::from_acquisition(err), correlation_id);
       return std::unexpected(std::move(err));
     };
 
+    if (req.timeout_ms.has_value() &&
+        (*req.timeout_ms == 0U || *req.timeout_ms > kMaxCaptureTimeoutMs)) {
+      return reject_admission(
+          make_acq_error(AcquisitionErrorCode::TimeoutOutOfRange,
+                         "timeout_ms must be in (0, " +
+                             std::to_string(kMaxCaptureTimeoutMs) + "]"));
+    }
+    if (req.num_samples.has_value()) {
+      if (*req.num_samples == 0U) {
+        return reject_admission(make_acq_error(
+            AcquisitionErrorCode::InvalidViewport, "num_samples must be >= 1"));
+      }
+      if (*req.num_samples > cur_settings.max_samples_per_capture) {
+        return reject_admission(make_acq_error(
+            AcquisitionErrorCode::SampleLimitExceeded,
+            "Requested num_samples (" + std::to_string(*req.num_samples) +
+                ") exceeds max_samples_per_capture (" +
+                std::to_string(cur_settings.max_samples_per_capture) + ")"));
+      }
+    }
+
+    std::optional<detail::RequestIdCache::OwnerGuard> owner_guard;
     if (req.request_id.has_value()) {
       if (req.request_id->empty() ||
           req.request_id->size() > kMaxCaptureIdLength) {
-        return fail(
+        return reject_admission(
             make_acq_error(AcquisitionErrorCode::InvalidCaptureId,
                            "request_id must be between 1 and 128 characters"));
       }
@@ -1723,28 +1939,441 @@ struct AcquisitionSystem::Impl {
       if (auto* hit =
               std::get_if<detail::RequestIdCache::CachedHit>(&begin_res);
           hit != nullptr) {
-        return std::move(hit->summary);
+        return CaptureSubmission{
+            .future = make_ready_capture_future(
+                CaptureResult(std::move(hit->summary))),
+            .deduplicated = true,
+        };
       }
       if (auto* attach =
               std::get_if<detail::RequestIdCache::AttachInFlight>(&begin_res);
           attach != nullptr) {
-        return attach->future.get();
+        return CaptureSubmission{
+            .future = std::move(attach->future),
+            .deduplicated = true,
+        };
       }
       auto& owner = std::get<detail::RequestIdCache::OwnerStarted>(begin_res);
       owner_guard.emplace(std::move(owner.guard));
     }
 
-    auto stored_res = execute_new_capture(req, cur_settings, correlation_id);
-    if (!stored_res.has_value()) {
-      return fail(std::move(stored_res.error()));
+    const std::size_t max_depth =
+        std::max<std::size_t>(1U, options.max_queue_depth);
+    std::shared_future<CaptureResult> owner_future;
+    {
+      std::scoped_lock lk(capture_queue_mutex);
+      if (capture_worker_stopping) {
+        auto err = make_acq_error(AcquisitionErrorCode::CaptureNotFound,
+                                  "AcquisitionSystem is stopping");
+        if (owner_guard.has_value()) {
+          owner_guard->complete_failure(CaptureError::from_acquisition(err));
+        }
+        return std::unexpected(std::move(err));
+      }
+      if (capture_queue.size() >= max_depth) {
+        auto err =
+            make_acq_error(AcquisitionErrorCode::QueueFull,
+                           "Acquisition capture execution queue is saturated");
+        const CaptureError cap_err = CaptureError::from_acquisition(err);
+        if (owner_guard.has_value()) {
+          owner_guard->complete_failure(cap_err);
+        }
+        publish_capture_failed(req.request_id, cap_err, correlation_id);
+        return std::unexpected(std::move(err));
+      }
+
+      CaptureJob job;
+      job.req = req;
+      job.settings_snapshot = cur_settings;
+      job.correlation_id = correlation_id;
+      job.owner_guard = std::move(owner_guard);
+      owner_future = job.owner_promise.get_future().share();
+      capture_queue.push_back(std::move(job));
     }
 
-    if (owner_guard.has_value()) {
-      owner_guard->complete_success(*stored_res);
+    capture_queue_cv.notify_one();
+    return CaptureSubmission{
+        .future = std::move(owner_future),
+        .deduplicated = false,
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Zero-copy 2-slab preview handoff & 1-slot drop-oldest decimation mailbox
+  // -------------------------------------------------------------------------
+
+  struct PendingPreviewFrame {
+    SlabHandle slab;
+    ws::systems::hardware::CapturedBlockMetadata hw_meta;
+    std::uint64_t config_revision = 0;
+    std::uint32_t bins = 1200;
+    ws::CorrelationId correlation_id = ws::kNoCorrelationId;
+  };
+
+  [[nodiscard]] AcquisitionResult<SlabHandle> acquire_preview_slab_for_producer(
+      bool allow_drop_mailbox) {
+    auto slab_res = slab_pool->acquire_preview();
+    if (slab_res.has_value()) {
+      return slab_res;
     }
 
-    publish_event(CaptureReady{.summary = *stored_res}, correlation_id);
-    return *stored_res;
+    if (allow_drop_mailbox) {
+      SlabHandle dropped_slab;
+      {
+        std::scoped_lock lk(preview_mailbox_mutex);
+        if (preview_mailbox_slot.has_value()) {
+          dropped_slab = std::move(preview_mailbox_slot->slab);
+          preview_mailbox_slot.reset();
+          preview_dropped_count.fetch_add(1ULL, std::memory_order_acq_rel);
+        }
+      }
+      dropped_slab.reset();
+
+      slab_res = slab_pool->acquire_preview();
+      if (slab_res.has_value()) {
+        return slab_res;
+      }
+    }
+
+    // Briefly wait for the decimator thread to finish its current slab if both
+    // preview slabs were momentarily busy.
+    for (int attempt = 0; attempt < 40; ++attempt) {
+      {
+        std::scoped_lock lk(preview_pump_mutex);
+        if (preview_pump_stopping) {
+          break;
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds{5});
+      slab_res = slab_pool->acquire_preview();
+      if (slab_res.has_value()) {
+        return slab_res;
+      }
+    }
+    return slab_res;
+  }
+
+  void submit_preview_to_mailbox(PendingPreviewFrame frame) {
+    SlabHandle dropped_slab;
+    {
+      std::scoped_lock lk(preview_mailbox_mutex);
+      if (preview_decimator_stopping) {
+        dropped_slab = std::move(frame.slab);
+      } else {
+        if (preview_mailbox_slot.has_value()) {
+          dropped_slab = std::move(preview_mailbox_slot->slab);
+          preview_dropped_count.fetch_add(1ULL, std::memory_order_acq_rel);
+        }
+        preview_mailbox_slot.emplace(std::move(frame));
+      }
+    }
+    dropped_slab.reset();
+    preview_mailbox_cv.notify_one();
+  }
+
+  struct HardwarePreviewResult {
+    ws::systems::hardware::CapturedBlockMetadata metadata;
+    std::uint64_t config_revision = 0;
+  };
+
+  [[nodiscard]] AcquisitionResult<HardwarePreviewResult>
+  dispatch_hardware_preview_capture(
+      std::optional<std::uint64_t> req_num_samples, const SlabHandle& slab,
+      ws::CorrelationId correlation_id) const {
+    std::uint64_t config_rev = 0;
+    if (const auto status = query_hardware_status(correlation_id);
+        status.has_value()) {
+      config_rev = status->config_revision;
+    }
+
+    const std::size_t target_samples =
+        req_num_samples.has_value()
+            ? std::min<std::size_t>(static_cast<std::size_t>(*req_num_samples),
+                                    slab.capacity_samples())
+            : slab.capacity_samples();
+
+    ws::systems::hardware::ExecutePreviewCapture hw_req{
+        .target =
+            detail::to_hardware_capture_buffer_target(slab, target_samples),
+        .num_samples = req_num_samples,
+        .timeout_ms = kDefaultPreviewTimeoutMs,
+    };
+
+    ws::CommandOptions opts;
+    opts.correlation_id = correlation_id;
+    opts.source = std::string(kSystemName);
+
+    auto bus_res = bus.send_request<ws::systems::hardware::HardwareResult<
+        ws::systems::hardware::CapturedBlockMetadata>>(
+        hw_req, std::move(opts),
+        std::chrono::milliseconds{kDefaultPreviewTimeoutMs +
+                                  kHardwareBusTimeoutHeadroomMs});
+    if (!bus_res.has_value()) {
+      return std::unexpected(
+          translate_bus_capture_error(bus_res.error()).error);
+    }
+    if (!bus_res->has_value()) {
+      return std::unexpected(translate_hardware_error(bus_res->error()).error);
+    }
+    const auto& hw_meta = **bus_res;
+    if (hw_meta.num_samples == 0U ||
+        hw_meta.num_samples > slab.capacity_samples()) {
+      return std::unexpected(make_acq_error(
+          AcquisitionErrorCode::SampleLimitExceeded,
+          "Preview returned invalid sample count for preview slab capacity"));
+    }
+    return HardwarePreviewResult{
+        .metadata = hw_meta,
+        .config_revision = config_rev,
+    };
+  }
+
+  void preview_decimator_loop() {
+    for (;;) {
+      PendingPreviewFrame frame;
+      {
+        std::unique_lock lk(preview_mailbox_mutex);
+        preview_mailbox_cv.wait(lk, [this]() {
+          return preview_decimator_stopping || preview_mailbox_slot.has_value();
+        });
+        if (preview_decimator_stopping) {
+          break;
+        }
+        if (!preview_mailbox_slot.has_value()) {
+          continue;
+        }
+        frame = std::move(*preview_mailbox_slot);
+        preview_mailbox_slot.reset();
+      }
+
+      if (options.on_preview_decimate_hook) {
+        options.on_preview_decimate_hook();
+      }
+
+      bool is_stopping = false;
+      {
+        std::scoped_lock lk(preview_mailbox_mutex);
+        is_stopping = preview_decimator_stopping;
+      }
+      if (is_stopping) {
+        frame.slab.reset();
+        break;
+      }
+
+      const std::uint64_t seq =
+          preview_sequence.fetch_add(1ULL, std::memory_order_acq_rel) + 1ULL;
+      auto env_res = build_preview_envelope_from_slab(
+          seq, frame.config_revision, frame.hw_meta, frame.slab, frame.bins);
+      // Release preview slab immediately before bus publish so producer can
+      // reuse it for 2-slab ping-pong.
+      frame.slab.reset();
+
+      if (env_res.has_value()) {
+        publish_event(std::move(*env_res), frame.correlation_id);
+      }
+    }
+
+    SlabHandle leftover;
+    {
+      std::scoped_lock lk(preview_mailbox_mutex);
+      if (preview_mailbox_slot.has_value()) {
+        leftover = std::move(preview_mailbox_slot->slab);
+        preview_mailbox_slot.reset();
+      }
+    }
+    leftover.reset();
+  }
+
+  void preview_pump_loop() {
+    auto next_tick = std::chrono::steady_clock::now();
+    bool tick_initialized = false;
+
+    for (;;) {
+      std::uint32_t fps = kDefaultPreviewFps;
+      std::uint32_t bins = 1200;
+      std::optional<std::uint64_t> num_samples;
+      {
+        std::unique_lock lk(preview_pump_mutex);
+        if (!preview_stream_active && !preview_pump_stopping) {
+          tick_initialized = false;
+          preview_pump_cv.wait(lk, [this]() {
+            return preview_pump_stopping || preview_stream_active;
+          });
+        }
+        if (preview_pump_stopping) {
+          break;
+        }
+        if (!preview_stream_active) {
+          continue;
+        }
+        fps = std::clamp(preview_stream_fps, kMinPreviewFps, kMaxPreviewFps);
+        bins = preview_stream_bins;
+        num_samples = preview_stream_num_samples;
+
+        const auto period = std::chrono::microseconds(1'000'000ULL / fps);
+        const auto now = std::chrono::steady_clock::now();
+        if (!tick_initialized || now >= next_tick) {
+          next_tick = now + period;
+          tick_initialized = true;
+        } else {
+          preview_pump_cv.wait_until(lk, next_tick, [this]() {
+            return preview_pump_stopping || !preview_stream_active;
+          });
+          if (preview_pump_stopping) {
+            break;
+          }
+          if (!preview_stream_active) {
+            continue;
+          }
+          next_tick = std::chrono::steady_clock::now() + period;
+        }
+      }
+
+      auto slab_res = acquire_preview_slab_for_producer(true);
+      if (!slab_res.has_value()) {
+        continue;
+      }
+      SlabHandle slab = std::move(*slab_res);
+
+      auto hw_res = dispatch_hardware_preview_capture(num_samples, slab,
+                                                      ws::kNoCorrelationId);
+      if (!hw_res.has_value()) {
+        slab.reset();
+        continue;
+      }
+
+      submit_preview_to_mailbox(PendingPreviewFrame{
+          .slab = std::move(slab),
+          .hw_meta = hw_res->metadata,
+          .config_revision = hw_res->config_revision,
+          .bins = bins,
+          .correlation_id = ws::kNoCorrelationId,
+      });
+    }
+
+    {
+      std::scoped_lock lk(preview_pump_mutex);
+      preview_pump_exited = true;
+    }
+    preview_pump_cv.notify_all();
+  }
+
+  [[nodiscard]] AcquisitionResult<PreviewEnvelopeReady>
+  handle_capture_preview_frame(const CapturePreviewFrame& req,
+                               ws::CorrelationId correlation_id) {
+    AcquisitionSystemSettings cur_settings;
+    {
+      std::scoped_lock lk(state_mutex);
+      if (!started || stopping || !slab_pool) {
+        return std::unexpected(
+            make_acq_error(AcquisitionErrorCode::CaptureNotFound,
+                           "AcquisitionSystem is not running"));
+      }
+      cur_settings = settings;
+    }
+
+    const std::uint32_t bins =
+        req.bins.value_or(cur_settings.default_envelope_bins);
+    if (bins == 0U || bins > kMaxEnvelopeBins) {
+      return std::unexpected(make_acq_error(
+          AcquisitionErrorCode::InvalidViewport,
+          "bins must be in [1, " + std::to_string(kMaxEnvelopeBins) + "]"));
+    }
+    if (req.num_samples.has_value()) {
+      if (*req.num_samples == 0U) {
+        return std::unexpected(make_acq_error(
+            AcquisitionErrorCode::InvalidViewport, "num_samples must be >= 1"));
+      }
+      if (*req.num_samples > cur_settings.max_samples_per_capture) {
+        return std::unexpected(make_acq_error(
+            AcquisitionErrorCode::SampleLimitExceeded,
+            "Preview num_samples exceeds max_samples_per_capture"));
+      }
+    }
+
+    auto slab_res = acquire_preview_slab_for_producer(true);
+    if (!slab_res.has_value()) {
+      return std::unexpected(std::move(slab_res.error()));
+    }
+    SlabHandle slab = std::move(*slab_res);
+
+    auto hw_res = dispatch_hardware_preview_capture(req.num_samples, slab,
+                                                    correlation_id);
+    if (!hw_res.has_value()) {
+      slab.reset();
+      return std::unexpected(std::move(hw_res.error()));
+    }
+
+    const std::uint64_t seq =
+        preview_sequence.fetch_add(1ULL, std::memory_order_acq_rel) + 1ULL;
+    auto env_res = build_preview_envelope_from_slab(
+        seq, hw_res->config_revision, hw_res->metadata, slab, bins);
+    slab.reset();
+    if (!env_res.has_value()) {
+      return std::unexpected(std::move(env_res.error()));
+    }
+
+    publish_event(*env_res, correlation_id);
+    return *env_res;
+  }
+
+  [[nodiscard]] AcquisitionResult<void> handle_start_preview_stream(
+      const StartPreviewStream& req) {
+    AcquisitionSystemSettings cur_settings;
+    {
+      std::scoped_lock lk(state_mutex);
+      if (!started || stopping || !slab_pool) {
+        return std::unexpected(
+            make_acq_error(AcquisitionErrorCode::CaptureNotFound,
+                           "AcquisitionSystem is not running"));
+      }
+      cur_settings = settings;
+    }
+
+    const std::uint32_t fps = req.target_fps.value_or(kDefaultPreviewFps);
+    if (fps < kMinPreviewFps || fps > kMaxPreviewFps) {
+      return std::unexpected(
+          make_acq_error(AcquisitionErrorCode::InvalidViewport,
+                         "Preview target_fps must be between 1 and 60"));
+    }
+    const std::uint32_t bins =
+        req.bins.value_or(cur_settings.default_envelope_bins);
+    if (bins == 0U || bins > kMaxEnvelopeBins) {
+      return std::unexpected(make_acq_error(
+          AcquisitionErrorCode::InvalidViewport,
+          "bins must be in [1, " + std::to_string(kMaxEnvelopeBins) + "]"));
+    }
+    if (req.num_samples.has_value()) {
+      if (*req.num_samples == 0U) {
+        return std::unexpected(make_acq_error(
+            AcquisitionErrorCode::InvalidViewport, "num_samples must be >= 1"));
+      }
+      if (*req.num_samples > cur_settings.max_samples_per_capture) {
+        return std::unexpected(make_acq_error(
+            AcquisitionErrorCode::SampleLimitExceeded,
+            "Preview num_samples exceeds max_samples_per_capture"));
+      }
+    }
+
+    {
+      std::scoped_lock lk(preview_pump_mutex);
+      preview_stream_fps = fps;
+      preview_stream_bins = bins;
+      preview_stream_num_samples = req.num_samples;
+      preview_stream_active = true;
+    }
+    preview_pump_cv.notify_one();
+    return {};
+  }
+
+  [[nodiscard]] AcquisitionResult<void> handle_stop_preview_stream(
+      const StopPreviewStream& /*req*/) {
+    {
+      std::scoped_lock lk(preview_pump_mutex);
+      preview_stream_active = false;
+    }
+    preview_pump_cv.notify_one();
+    return {};
   }
 
   [[nodiscard]] AcquisitionResult<EnvelopePayload> handle_get_capture_envelope(
@@ -1964,6 +2593,7 @@ struct AcquisitionSystem::Impl {
 
   auto register_bus_handlers(const std::shared_ptr<ws::Endpoint>& ctrl_ep,
                              const std::shared_ptr<ws::Endpoint>& wrk_ep,
+                             const std::shared_ptr<ws::Endpoint>& prv_ep,
                              std::vector<ws::RegistrationHandle>& out_handles)
       -> std::expected<void, ws::systems::SystemError> {
     auto add = [&](ws::BusResult<ws::RegistrationHandle> reg)
@@ -2031,6 +2661,22 @@ struct AcquisitionSystem::Impl {
         !r.has_value()) {
       return r;
     }
+    if (auto r = add(bus.register_request_handler<StartPreviewStream>(
+            ctrl_ep,
+            [this](const StartPreviewStream& req) -> AcquisitionResult<void> {
+              return handle_start_preview_stream(req);
+            }));
+        !r.has_value()) {
+      return r;
+    }
+    if (auto r = add(bus.register_request_handler<StopPreviewStream>(
+            ctrl_ep,
+            [this](const StopPreviewStream& req) -> AcquisitionResult<void> {
+              return handle_stop_preview_stream(req);
+            }));
+        !r.has_value()) {
+      return r;
+    }
     if (auto r = add(bus.subscribe<ws::systems::config::ConfigChanged>(
             ctrl_ep,
             [this](const ws::systems::config::ConfigChanged& ev) {
@@ -2042,8 +2688,17 @@ struct AcquisitionSystem::Impl {
     if (auto r = add(bus.register_request_handler<RequestCapture>(
             wrk_ep,
             [this](const RequestCapture& req, ws::CorrelationId corr)
-                -> AcquisitionResult<CaptureSummary> {
+                -> AcquisitionResult<CaptureSubmission> {
               return handle_request_capture(req, corr);
+            }));
+        !r.has_value()) {
+      return r;
+    }
+    if (auto r = add(bus.register_request_handler<CapturePreviewFrame>(
+            prv_ep,
+            [this](const CapturePreviewFrame& req, ws::CorrelationId corr)
+                -> AcquisitionResult<PreviewEnvelopeReady> {
+              return handle_capture_preview_frame(req, corr);
             }));
         !r.has_value()) {
       return r;
@@ -2052,9 +2707,123 @@ struct AcquisitionSystem::Impl {
     return {};
   }
 
+  void start_internal_workers() {
+    {
+      std::scoped_lock lk(capture_queue_mutex);
+      capture_worker_stopping = false;
+      capture_worker_exited = false;
+      capture_queue.clear();
+    }
+    {
+      std::scoped_lock lk(preview_mailbox_mutex);
+      preview_decimator_stopping = false;
+      preview_mailbox_slot.reset();
+    }
+    {
+      std::scoped_lock lk(preview_pump_mutex);
+      preview_pump_stopping = false;
+      preview_pump_exited = false;
+      preview_stream_active = false;
+    }
+    preview_dropped_count.store(0ULL, std::memory_order_release);
+
+    capture_worker_thread = std::jthread([this]() { capture_worker_loop(); });
+    preview_decimator_thread =
+        std::jthread([this]() { preview_decimator_loop(); });
+    preview_pump_thread = std::jthread([this]() { preview_pump_loop(); });
+  }
+
+  void stop_internal_workers() {
+    // 1. Signal capture & preview pump workers to stop and drain any pending
+    //    queued captures cleanly before waiting on in-flight hardware work.
+    std::deque<CaptureJob> cancelled_jobs;
+    {
+      std::scoped_lock lk(capture_queue_mutex);
+      capture_worker_stopping = true;
+      cancelled_jobs.swap(capture_queue);
+    }
+    capture_queue_cv.notify_all();
+
+    {
+      std::scoped_lock lk(preview_pump_mutex);
+      preview_pump_stopping = true;
+      preview_stream_active = false;
+    }
+    preview_pump_cv.notify_all();
+
+    const CaptureError stop_err{
+        .error = make_acq_error(
+            AcquisitionErrorCode::CaptureNotFound,
+            "AcquisitionSystem stopping while request was queued"),
+        .upstream_domain = std::string("hardware"),
+        .upstream_code = std::string("CaptureAborted"),
+    };
+    for (auto& pending : cancelled_jobs) {
+      fail_capture_job(pending, stop_err);
+    }
+
+    // 2. Abort any active hardware capture / preview capture so reverse-order
+    //    shutdown (AcquisitionSystem -> HardwareSystem) completes in < 1 s.
+    //    Re-issue AbortCapture briefly while either worker is still exiting to
+    //    close the narrow race where ExecuteBlockCapture arms right after the
+    //    first AbortCapture command was handled.
+    send_hardware_abort_capture("acquisition stopping");
+    for (;;) {
+      bool cap_done = true;
+      bool prv_done = true;
+      {
+        std::unique_lock lk(capture_queue_mutex);
+        cap_done = !capture_worker_thread.joinable() || capture_worker_exited;
+        if (!cap_done) {
+          cap_done = capture_queue_cv.wait_for(
+              lk, kStopAbortRetryInterval,
+              [this]() { return capture_worker_exited; });
+        }
+      }
+      {
+        std::unique_lock lk(preview_pump_mutex);
+        prv_done = !preview_pump_thread.joinable() || preview_pump_exited;
+        if (!prv_done) {
+          prv_done = preview_pump_cv.wait_for(
+              lk, kStopAbortRetryInterval,
+              [this]() { return preview_pump_exited; });
+        }
+      }
+      if (cap_done && prv_done) {
+        break;
+      }
+      send_hardware_abort_capture("acquisition stopping");
+    }
+
+    if (preview_pump_thread.joinable()) {
+      preview_pump_thread.join();
+    }
+    if (capture_worker_thread.joinable()) {
+      capture_worker_thread.join();
+    }
+
+    // 3. Stop the preview decimator thread and drop any undecimated preview
+    //    slab strictly outside locks.
+    SlabHandle leftover_preview;
+    {
+      std::scoped_lock lk(preview_mailbox_mutex);
+      preview_decimator_stopping = true;
+      if (preview_mailbox_slot.has_value()) {
+        leftover_preview = std::move(preview_mailbox_slot->slab);
+        preview_mailbox_slot.reset();
+      }
+    }
+    leftover_preview.reset();
+    preview_mailbox_cv.notify_all();
+    if (preview_decimator_thread.joinable()) {
+      preview_decimator_thread.join();
+    }
+  }
+
   auto stop_impl() -> std::expected<void, ws::systems::SystemError> {
     std::shared_ptr<ws::Endpoint> ctrl_ep;
     std::shared_ptr<ws::Endpoint> wrk_ep;
+    std::shared_ptr<ws::Endpoint> prv_ep;
     {
       std::scoped_lock lk(state_mutex);
       if (!started) {
@@ -2067,19 +2836,35 @@ struct AcquisitionSystem::Impl {
       stopping = true;
       ctrl_ep = control_endpoint;
       wrk_ep = work_endpoint;
+      prv_ep = preview_endpoint;
     }
 
     unsubscribe_all_handles();
 
+    // Stop internal capture/preview workers and abort any active hardware
+    // capture FIRST so SlabHandles are safely released before SlabPool
+    // destruction and stop() completes in < 1 s.
+    stop_internal_workers();
+
     if (request_id_cache) {
-      request_id_cache->cancel_all(make_acq_error(
-          AcquisitionErrorCode::CaptureNotFound,
-          "AcquisitionSystem stopping while request was in flight"));
+      request_id_cache->cancel_all(CaptureError{
+          .error = make_acq_error(
+              AcquisitionErrorCode::CaptureNotFound,
+              "AcquisitionSystem stopping while request was in flight"),
+          .upstream_domain = std::string("hardware"),
+          .upstream_code = std::string("CaptureAborted"),
+      });
     }
 
     std::optional<ws::BusError> drain_error;
+    if (prv_ep) {
+      if (auto res = prv_ep->stop_and_drain(); !res.has_value()) {
+        drain_error = res.error();
+      }
+    }
     if (wrk_ep) {
-      if (auto res = wrk_ep->stop_and_drain(); !res.has_value()) {
+      if (auto res = wrk_ep->stop_and_drain();
+          !res.has_value() && !drain_error.has_value()) {
         drain_error = res.error();
       }
     }
@@ -2099,6 +2884,7 @@ struct AcquisitionSystem::Impl {
       std::scoped_lock lk(state_mutex);
       control_endpoint.reset();
       work_endpoint.reset();
+      preview_endpoint.reset();
       started = false;
       stopping = false;
       if (drain_error.has_value()) {
@@ -2138,17 +2924,47 @@ struct AcquisitionSystem::Impl {
   AcquisitionSystemSettings settings;
   std::filesystem::path resolved_data_dir;
   std::atomic<std::uint64_t> capture_sequence{0};
+  std::atomic<std::uint64_t> preview_sequence{0};
+  std::atomic<std::uint64_t> preview_dropped_count{0};
 
   // Destruction order invariant:
-  // slab_pool MUST be declared before capture_store so ~CaptureStore() always
-  // drains persistence jobs and releases all RAM SlabHandles BEFORE
-  // ~SlabPool() runs.
+  // slab_pool MUST be declared before capture_store and worker threads so all
+  // SlabHandles are released BEFORE ~SlabPool() runs.
   std::unique_ptr<detail::SlabPool> slab_pool;
   std::unique_ptr<detail::CaptureStore> capture_store;
   std::unique_ptr<detail::RequestIdCache> request_id_cache;
 
+  // Bounded asynchronous capture execution queue (decouples acquisition.work
+  // admission from blocking hardware waits).
+  std::mutex capture_queue_mutex;
+  std::condition_variable capture_queue_cv;
+  std::deque<CaptureJob> capture_queue;
+  bool capture_worker_stopping = false;
+  bool capture_worker_exited = true;
+  std::jthread capture_worker_thread;
+
+  // 1-slot drop-oldest preview decimation mailbox.
+  std::mutex preview_mailbox_mutex;
+  std::condition_variable preview_mailbox_cv;
+  std::optional<PendingPreviewFrame> preview_mailbox_slot;
+  bool preview_decimator_stopping = false;
+  std::jthread preview_decimator_thread;
+
+  // Continuous preview cadence pump (ping-ponging strictly across preview
+  // slabs from SlabPool::acquire_preview()).
+  std::mutex preview_pump_mutex;
+  std::condition_variable preview_pump_cv;
+  bool preview_pump_stopping = false;
+  bool preview_pump_exited = true;
+  bool preview_stream_active = false;
+  std::uint32_t preview_stream_fps = kDefaultPreviewFps;
+  std::uint32_t preview_stream_bins = 1200;
+  std::optional<std::uint64_t> preview_stream_num_samples = std::nullopt;
+  std::jthread preview_pump_thread;
+
   std::shared_ptr<ws::Endpoint> control_endpoint;
   std::shared_ptr<ws::Endpoint> work_endpoint;
+  std::shared_ptr<ws::Endpoint> preview_endpoint;
   std::vector<ws::RegistrationHandle> bus_handles;
 };
 
@@ -2336,7 +3152,7 @@ auto AcquisitionSystem::start()
   }
 
   const std::size_t work_capacity =
-      std::max<std::size_t>(1U, impl_->options.max_queue_depth);
+      std::max<std::size_t>(16U, impl_->options.max_queue_depth);
   auto wrk_ep_res = impl_->bus.create_endpoint(ws::EndpointConfig{
       .name = "acquisition.work",
       .queue_capacity = work_capacity,
@@ -2354,14 +3170,34 @@ auto AcquisitionSystem::start()
                                 "AcquisitionSystem::start");
   }
 
+  auto prv_ep_res = impl_->bus.create_endpoint(ws::EndpointConfig{
+      .name = "acquisition.preview",
+      .queue_capacity = kPreviewEndpointCapacity,
+      .overflow_policy = ws::OverflowPolicy::Reject,
+  });
+  if (!prv_ep_res.has_value()) {
+    discard_stop_drain(*wrk_ep_res);
+    discard_stop_drain(*ctrl_ep_res);
+    std::scoped_lock lk(impl_->state_mutex);
+    impl_->health = ws::systems::HealthStatus{
+        .state = ws::systems::Health::Failed,
+        .detail = ws::format_bus_error(prv_ep_res.error()),
+    };
+    return ws::unexpected_error(ws::systems::SystemErrorCode::StartFailed,
+                                ws::format_bus_error(prv_ep_res.error()),
+                                "AcquisitionSystem::start");
+  }
+
   auto ctrl_ep = std::move(*ctrl_ep_res);
   auto wrk_ep = std::move(*wrk_ep_res);
+  auto prv_ep = std::move(*prv_ep_res);
   std::vector<ws::RegistrationHandle> handles;
-  auto reg_res = impl_->register_bus_handlers(ctrl_ep, wrk_ep, handles);
+  auto reg_res = impl_->register_bus_handlers(ctrl_ep, wrk_ep, prv_ep, handles);
   if (!reg_res.has_value()) {
     for (auto& h : handles) {
       h.unsubscribe();
     }
+    discard_stop_drain(prv_ep);
     discard_stop_drain(wrk_ep);
     discard_stop_drain(ctrl_ep);
     std::scoped_lock lk(impl_->state_mutex);
@@ -2372,10 +3208,13 @@ auto AcquisitionSystem::start()
     return reg_res;
   }
 
+  impl_->start_internal_workers();
+
   {
     std::scoped_lock lk(impl_->state_mutex);
     impl_->control_endpoint = ctrl_ep;
     impl_->work_endpoint = wrk_ep;
+    impl_->preview_endpoint = prv_ep;
     impl_->bus_handles = std::move(handles);
     impl_->started = true;
     impl_->stopping = false;
@@ -2385,38 +3224,34 @@ auto AcquisitionSystem::start()
     };
   }
 
-  if (auto st = ctrl_ep->start_worker(); !st.has_value()) {
+  auto rollback_start = [&](const ws::BusError& err) {
     impl_->unsubscribe_all_handles();
+    impl_->stop_internal_workers();
+    discard_stop_drain(prv_ep);
     discard_stop_drain(wrk_ep);
     discard_stop_drain(ctrl_ep);
     std::scoped_lock lk(impl_->state_mutex);
     impl_->control_endpoint.reset();
     impl_->work_endpoint.reset();
+    impl_->preview_endpoint.reset();
     impl_->started = false;
     impl_->health = ws::systems::HealthStatus{
         .state = ws::systems::Health::Failed,
-        .detail = ws::format_bus_error(st.error()),
+        .detail = ws::format_bus_error(err),
     };
     return ws::unexpected_error(ws::systems::SystemErrorCode::StartFailed,
-                                ws::format_bus_error(st.error()),
+                                ws::format_bus_error(err),
                                 "AcquisitionSystem::start");
-  }
+  };
 
+  if (auto st = ctrl_ep->start_worker(); !st.has_value()) {
+    return rollback_start(st.error());
+  }
   if (auto st = wrk_ep->start_worker(); !st.has_value()) {
-    impl_->unsubscribe_all_handles();
-    discard_stop_drain(wrk_ep);
-    discard_stop_drain(ctrl_ep);
-    std::scoped_lock lk(impl_->state_mutex);
-    impl_->control_endpoint.reset();
-    impl_->work_endpoint.reset();
-    impl_->started = false;
-    impl_->health = ws::systems::HealthStatus{
-        .state = ws::systems::Health::Failed,
-        .detail = ws::format_bus_error(st.error()),
-    };
-    return ws::unexpected_error(ws::systems::SystemErrorCode::StartFailed,
-                                ws::format_bus_error(st.error()),
-                                "AcquisitionSystem::start");
+    return rollback_start(st.error());
+  }
+  if (auto st = prv_ep->start_worker(); !st.has_value()) {
+    return rollback_start(st.error());
   }
 
   return {};
@@ -2453,6 +3288,10 @@ bool AcquisitionSystem::flush_persistence(std::chrono::milliseconds timeout) {
     return true;
   }
   return store->flush_persistence(timeout);
+}
+
+std::uint64_t AcquisitionSystem::preview_frames_dropped() const noexcept {
+  return impl_->preview_dropped_count.load(std::memory_order_acquire);
 }
 
 }  // namespace ws::systems::acquisition

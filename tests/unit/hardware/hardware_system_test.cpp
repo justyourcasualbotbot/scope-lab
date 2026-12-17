@@ -36,6 +36,7 @@ namespace {
 
 using ws::systems::Health;
 using ws::systems::SystemErrorCode;
+using ws::systems::hardware::AbortCapture;
 using ws::systems::hardware::AcquireHardware;
 using ws::systems::hardware::AcquireLease;
 using ws::systems::hardware::AcquisitionConfig;
@@ -50,6 +51,7 @@ using ws::systems::hardware::ControlMode;
 using ws::systems::hardware::default_acquisition_config;
 using ws::systems::hardware::DeviceCapabilities;
 using ws::systems::hardware::ExecuteBlockCapture;
+using ws::systems::hardware::ExecutePreviewCapture;
 using ws::systems::hardware::FlexResBits;
 using ws::systems::hardware::ForceReleaseLease;
 using ws::systems::hardware::GetCapabilities;
@@ -294,10 +296,11 @@ class ControllableDriver final : public IOscilloscope {
     }
 
     if (hang_until_abort_.load(std::memory_order_acquire)) {
+      const std::uint32_t start_aborts =
+          abort_count_.load(std::memory_order_acquire);
       std::stop_callback cb(stop_token, [this]() {
         {
           std::scoped_lock lk(mutex_);
-          aborted_flag_ = true;
         }
         cv_.notify_all();
       });
@@ -306,11 +309,13 @@ class ControllableDriver final : public IOscilloscope {
       entered_capture_ = true;
       cv_.notify_all();
       cv_.wait(lk, [&]() {
-        return aborted_flag_ || stop_token.stop_requested() ||
+        return abort_count_.load(std::memory_order_acquire) != start_aborts ||
+               stop_token.stop_requested() ||
                !hang_until_abort_.load(std::memory_order_acquire);
       });
-      const bool was_aborted = aborted_flag_ || stop_token.stop_requested();
-      aborted_flag_ = false;
+      const bool was_aborted =
+          abort_count_.load(std::memory_order_acquire) != start_aborts ||
+          stop_token.stop_requested();
       entered_capture_ = false;
       if (was_aborted) {
         return std::unexpected(ws::make_error(
@@ -326,7 +331,6 @@ class ControllableDriver final : public IOscilloscope {
     abort_count_.fetch_add(1, std::memory_order_acq_rel);
     {
       std::scoped_lock lk(mutex_);
-      aborted_flag_ = true;
     }
     cv_.notify_all();
     inner_.abort_capture();
@@ -339,7 +343,6 @@ class ControllableDriver final : public IOscilloscope {
   void set_hang_until_abort(bool enabled) noexcept {
     {
       std::scoped_lock lk(mutex_);
-      aborted_flag_ = false;
       hang_until_abort_.store(enabled, std::memory_order_release);
     }
     cv_.notify_all();
@@ -364,7 +367,6 @@ class ControllableDriver final : public IOscilloscope {
   std::mutex mutex_;
   std::condition_variable cv_;
   bool entered_capture_ = false;
-  bool aborted_flag_ = false;
 };
 
 template <typename ReplyT, typename ReqT>
@@ -1620,4 +1622,116 @@ TEST_CASE(
     REQUIRE((!r2.has_value() || !r2->has_value()));
     REQUIRE((!r3.has_value() || !r3->has_value()));
   }
+}
+
+TEST_CASE(
+    "HardwareSystem AbortCapture & zero-copy ExecutePreviewCapture handoff",
+    "[hardware][system][preview][abort]") {
+  ws::Bus bus;
+  ControllableDriver* raw_driver = nullptr;
+  HardwareSystemOptions opts;
+  opts.driver_factory = [&]() -> std::unique_ptr<IOscilloscope> {
+    MockDriverConfig cfg;
+    cfg.variant = "5444DMSO";
+    cfg.profiles_dir = kProfilesDir;
+    auto drv = std::make_unique<ControllableDriver>(std::move(cfg));
+    raw_driver = drv.get();
+    return drv;
+  };
+  HardwareSystem hw(bus, std::move(opts));
+  REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
+  REQUIRE(hw.start().has_value());
+  REQUIRE(raw_driver != nullptr);
+
+  alignas(64) std::array<std::int16_t, 4096> analog_a{};
+  alignas(64) std::array<std::int16_t, 4096> digital_p0{};
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(analog_a);
+  target.digital[0] = std::span<std::int16_t>(digital_p0);
+
+  // 1. ExecutePreviewCapture fills caller-provided 64B-aligned spans directly.
+  {
+    auto prv_res = must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus, ExecutePreviewCapture{.target = target, .timeout_ms = 2000U});
+    REQUIRE(prv_res.has_value());
+    REQUIRE(prv_res->num_samples == 4096U);
+    REQUIRE(prv_res->analog_scale_count >= 1U);
+  }
+
+  // 2. AbortCapture command on hardware.control immediately aborts an in-flight
+  //    30 s ExecuteBlockCapture in < 1 s with CaptureAborted.
+  {
+    raw_driver->set_hang_until_abort(true);
+    auto cap_fut = std::async(std::launch::async, [&]() {
+      return bus.send_request<HardwareResult<CapturedBlockMetadata>>(
+          ExecuteBlockCapture{
+              .target = target, .timeout_ms = 30'000U, .request_id = "abort-1"},
+          {}, std::chrono::milliseconds{35'000});
+    });
+    REQUIRE(raw_driver->wait_until_in_capture(std::chrono::milliseconds{2000}));
+
+    const auto t0 = std::chrono::steady_clock::now();
+    REQUIRE(bus.send_command(AbortCapture{.reason = "unit test abort"})
+                .has_value());
+    auto cap_res = cap_fut.get();
+    const auto elapsed_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t0)
+            .count();
+    REQUIRE(cap_res.has_value());
+    REQUIRE_FALSE(cap_res->has_value());
+    REQUIRE(cap_res->error().code == HardwareErrorCode::CaptureAborted);
+    REQUIRE(elapsed_ms < 1000);
+    raw_driver->set_hang_until_abort(false);
+  }
+
+  // 3. ExecutePreviewCapture yields cleanly to ExecuteBlockCapture while
+  //    blocked inside the driver.
+  {
+    raw_driver->set_hang_until_abort(true);
+    auto prv_fut = std::async(std::launch::async, [&]() {
+      return bus.send_request<HardwareResult<CapturedBlockMetadata>>(
+          ExecutePreviewCapture{.target = target, .timeout_ms = 10'000U}, {},
+          std::chrono::milliseconds{15'000});
+    });
+    REQUIRE(raw_driver->wait_until_in_capture(std::chrono::milliseconds{2000}));
+
+    // Submit ExecuteBlockCapture while preview is hung; HardwareWorker MUST
+    // immediately abort the active preview capture with CaptureAborted!
+    auto blk_fut = std::async(std::launch::async, [&]() {
+      return bus.send_request<HardwareResult<CapturedBlockMetadata>>(
+          ExecuteBlockCapture{
+              .target = target, .timeout_ms = 2000U, .request_id = "preempt"},
+          {}, std::chrono::milliseconds{5000});
+    });
+
+    auto prv_res = prv_fut.get();
+    REQUIRE(prv_res.has_value());
+    REQUIRE_FALSE(prv_res->has_value());
+    REQUIRE(prv_res->error().code == HardwareErrorCode::CaptureAborted);
+
+    // Unblock the preempting block capture and confirm it completes cleanly.
+    raw_driver->set_hang_until_abort(false);
+    auto blk_res = blk_fut.get();
+    REQUIRE(blk_res.has_value());
+    REQUIRE(blk_res->has_value());
+  }
+
+  // 4. ExecutePreviewCapture honors HardwareState::Released.
+  {
+    auto rel = must_request<HardwareResult<HardwareLifecycleResult>>(
+        bus, ReleaseHardware{.reason = "test preview release"});
+    REQUIRE(rel.has_value());
+
+    auto prv_rel = must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus, ExecutePreviewCapture{.target = target, .timeout_ms = 2000U});
+    REQUIRE_FALSE(prv_rel.has_value());
+    REQUIRE(prv_rel.error().code == HardwareErrorCode::HardwareReleased);
+
+    auto acq = must_request<HardwareResult<HardwareLifecycleResult>>(
+        bus, AcquireHardware{.reason = "test preview reacquire"});
+    REQUIRE(acq.has_value());
+  }
+
+  REQUIRE(hw.stop().has_value());
 }
