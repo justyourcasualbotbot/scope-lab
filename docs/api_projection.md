@@ -1,6 +1,6 @@
 # scope-lab — API Projection (`scoped` Wire Contract)
 
-**Contract Version:** `0.1.0` (Stage 0.1 skeleton — updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
+**Contract Version:** `0.1.0` (Phase 1 complete — `TransportSystem` HTTP/WS/UDS routes not yet live on `dev`; updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
 **Machine-Readable Schemas:**
 - `schemas/common.schema.json` — shared enums, error payload, hardware config, sample metadata, plugin & diff types
 - `schemas/api.schema.json` — REST `/api/v1/*` request and response DTOs
@@ -50,7 +50,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
 | `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `source=ui\|agent` | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
 | `GET /api/v1/captures/{id}/raw` | Per mode | Yes | Query: `part=bin\|json` (`RawDownloadQuery`) | `application/octet-stream` (`part=bin`) or `CaptureRawSidecar` (`part=json`) | `OpenCaptureRawStream` | — |
-| `POST /api/v1/analyze` | Per mode | Yes (pure stateless) | `AnalyzeRequest` | `AnalyzeResponse` | `RunAnalysis` | `analysis.completed` |
+| `POST /api/v1/analyze` | Per mode | Yes (pure stateless) | `AnalyzeRequest` | `AnalyzeResponse` *(adds `math_output` in Phase 5 with `diff_channel`)* | `RunAnalysis` | `analysis.completed` |
 | `GET /api/v1/lock` | Per mode | Yes | — | `LeaseStatus` | Query active `LeaseLock` | — |
 | `POST /api/v1/lock` | Per mode | No (`renew` is idempotent) | `LockRequest` | `LockResponse` | `AcquireLease` / `ReleaseLease` | `lease.changed` |
 | `POST /api/v1/lock/force-release` | UDS or Bearer token | Yes | `ForceReleaseLockRequest` | `LockResponse` | `ForceReleaseLease` | `lease.changed` |

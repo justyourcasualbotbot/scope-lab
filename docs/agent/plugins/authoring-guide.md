@@ -82,6 +82,7 @@ Follow every step in order for a new plugin `<name>` (e.g. `diff_channel` / `DIF
    - Append `"<name>"` to both `values.enabled_plugins` and `fields.enabled_plugins.default`.
 6. **Commit a deterministic golden fixture (`tests/fixtures/`):**
    - Add compact `soa_int16_le_v1` `<fixture>.bin` + `CaptureRawSidecar` `<fixture>.json` loadable via `CaptureStore::get_capture_view()` (`mmap`, 64B-aligned).
+   - Reference the binary header and sidecar helpers in [`src/details/systems/acquisition/capture_store.h`](../../../src/details/systems/acquisition/capture_store.h) (`SoaBinHeader`, `encode_soa_bin_header`, `serialize_capture_sidecar_json`) and see [`tests/fixtures/analog_sine_clipped.json`](../../../tests/fixtures/analog_sine_clipped.json) as a concrete golden fixture example.
 7. **Write Catch2 unit tests (`tests/unit/analysis/`):**
    - Construct contexts directly via `PluginExecutionContext::for_full_capture(view, max_frames)` and via `AnalysisSystem` on `ws::Bus`.
    - Must cover all 4 mandatory scenarios (`docs/testing_spec.md` §8):

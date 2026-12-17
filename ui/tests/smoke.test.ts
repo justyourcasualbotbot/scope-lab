@@ -88,9 +88,9 @@ describe("SolidJS reactivity smoke", () => {
     const meta: UiBuildMetadata = {
       appName: "scope-lab",
       uiVersion: "0.1.0",
-      contractVersion: "1.0.0",
+      contractVersion: "0.1.0",
     };
     expect(meta.appName).toBe("scope-lab");
-    expect(meta.contractVersion).toBe("1.0.0");
+    expect(meta.contractVersion).toBe("0.1.0");
   });
 });

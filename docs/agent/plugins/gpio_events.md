@@ -67,6 +67,15 @@
 
 ## Invocation Examples
 
+### Current `dev` C++23 Invocation
+
+```cpp
+// In-process via ws::Bus (AnalysisSystem):
+auto res = ws::systems::analysis::run_analysis_sync(bus, ws::systems::analysis::RunAnalysis{
+    .request = {.capture_id = cap_id, .plugin = "gpio_events", .params_json = R"({"source":"digital","pins":[0,3,8]})"}});
+// Or direct plugin execution: auto ctx = ws::systems::analysis::PluginExecutionContext::for_full_capture(view);
+```
+
 ### `scope-cli analyze` *(Planned CLI Syntax)*
 
 ```bash
@@ -77,7 +86,7 @@ scope-cli analyze gpio_burst --plugin gpio_events --params '{"source":"digital",
 scope-cli analyze gpio_burst --plugin gpio_events --params '{"source":"analog","channel":"A","v_low":1.0,"v_high":2.0}'
 ```
 
-### `POST /api/v1/analyze`
+### `POST /api/v1/analyze` *(Planned / Upcoming Wire Contract — not yet live on `127.0.0.1:20700`; `schemas/api.schema.json#/definitions/AnalyzeRequest`)*
 
 Digital MSO mode:
 
@@ -181,6 +190,6 @@ Analog Schmitt mode:
 | `MissingInputChannel` | `analysis` | `400` | No MSO ports enabled (default digital), requested pin's port disabled, or analog `channel` absent from capture. |
 | `PluginDisabled` | `analysis` | `403` | Compiled in, but `"gpio_events"` absent from `analysis.enabled_plugins`. |
 | `PluginNotFound` | `analysis` | `404` | Not compiled into binary (e.g. `minimal` preset). |
-| `PluginExecutionFailed` | `analysis` | `500` | Analyzed viewport slice contains `0` samples. |
+| `PluginExecutionFailed` | `analysis` | `500` | Analyzed viewport slice contains `0` samples (direct `PluginExecutionContext` only; `RunAnalysis` rejects invalid or non-overlapping viewports upstream with `400 InvalidViewport`). |
 | `QueueFull` | `analysis` | `503` | `analysis.work` queue saturated. |
 | `CaptureNotFound` / `InvalidCaptureId` / `InvalidViewport` | `acquisition` | `404` / `400` | Upstream capture lookup or viewport validation failure. |

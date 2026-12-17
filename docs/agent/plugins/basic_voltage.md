@@ -34,13 +34,22 @@
 
 ## Invocation Examples
 
+### Current `dev` C++23 Invocation
+
+```cpp
+// In-process via ws::Bus (AnalysisSystem):
+auto res = ws::systems::analysis::run_analysis_sync(bus, ws::systems::analysis::RunAnalysis{
+    .request = {.capture_id = cap_id, .plugin = "basic_voltage", .params_json = R"({"channel":"A"})"}});
+// Or direct plugin execution: auto ctx = ws::systems::analysis::PluginExecutionContext::for_full_capture(view);
+```
+
 ### `scope-cli analyze` *(Planned CLI Syntax)*
 
 ```bash
 scope-cli analyze <capture_id> --plugin basic_voltage --params '{"channel":"A"}'
 ```
 
-### `POST /api/v1/analyze` *(Wire Contract: `schemas/api.schema.json#/definitions/AnalyzeRequest`)*
+### `POST /api/v1/analyze` *(Planned / Upcoming Wire Contract — not yet live on `127.0.0.1:20700`; `schemas/api.schema.json#/definitions/AnalyzeRequest`)*
 
 ```json
 {"capture_id":"analog_sine_clipped","plugin":"basic_voltage","params":{"channel":"A"}}
@@ -103,6 +112,6 @@ With optional viewport slice (`t_start_ns < t_end_ns`, ns relative to trigger `t
 | `MissingInputChannel` | `analysis` | `400` | Requested analog channel absent from capture or missing `ChannelScale`. |
 | `PluginDisabled` | `analysis` | `403` | Compiled in, but `"basic_voltage"` absent from `analysis.enabled_plugins`. |
 | `PluginNotFound` | `analysis` | `404` | Not compiled into binary (e.g. `minimal` preset). |
-| `PluginExecutionFailed` | `analysis` | `500` | Analyzed viewport slice contains `0` samples. |
+| `PluginExecutionFailed` | `analysis` | `500` | Analyzed viewport slice contains `0` samples (direct `PluginExecutionContext` only; `RunAnalysis` rejects invalid or non-overlapping viewports upstream with `400 InvalidViewport`). |
 | `QueueFull` | `analysis` | `503` | `analysis.work` queue saturated. |
 | `CaptureNotFound` / `InvalidCaptureId` / `InvalidViewport` | `acquisition` | `404` / `400` | Upstream capture lookup or viewport validation failure (preserved via `AnalyzeError::is_upstream_error()`). |

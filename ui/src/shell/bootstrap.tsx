@@ -7,7 +7,7 @@ import type { UiBuildMetadata } from "../types/index";
 export const UI_BUILD_METADATA: UiBuildMetadata = {
   appName: "scope-lab",
   uiVersion: "0.1.0",
-  contractVersion: "1.0.0",
+  contractVersion: "0.1.0",
 } as const;
 
 export function AppShell(): JSX.Element {

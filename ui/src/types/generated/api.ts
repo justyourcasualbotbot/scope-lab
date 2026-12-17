@@ -248,6 +248,7 @@ export interface CaptureRequest {
   num_samples?: number;
   config?: AcquisitionConfig;
   expected_config_revision?: number;
+  holder_id?: string;
   request_id?: string;
   persist?: boolean;
 }

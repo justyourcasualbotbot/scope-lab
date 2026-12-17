@@ -39,6 +39,7 @@ Each built-in plugin has a dedicated CMake option (`SCOPED_PLUGIN_<NAME>`), gate
 
 - In the `minimal` build preset (`SCOPED_ENABLE_PLUGINS=OFF`), zero built-in plugins are compiled or linked.
 - Requesting a plugin that was not compiled into the binary returns **`PluginNotFound`** (HTTP `404`).
+- Until the 4 upcoming plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`) are implemented, `ListPlugins` only returns the 3 implemented plugins (`basic_voltage`, `timing_edges`, `gpio_events`), and requesting any of the 4 upcoming IDs returns **`PluginNotFound`** (not `PluginDisabled`).
 
 ### Level 2 — Runtime Allowlist (Hot-Reloadable, No Restart Required)
 

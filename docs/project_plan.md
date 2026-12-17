@@ -43,7 +43,7 @@
 - **Stage gate:**
   - Gate 1: `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/generate_ui.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped) all pass with zero warnings.
   - Gate 2: `scripts/test.sh debug`, `scripts/test.sh minimal`, `scripts/test.sh dev-asan`, `scripts/test.sh dev-tsan`, `scripts/test_ui.sh` pass.
-  - Gate 3: `scripts/ci.sh` passes end-to-end inside `cpp23-web`; `scripts/portmap.sh status` verifies persistent claims `20700` & `20710` (and isolated `$PORTMAP_HOME` test passes).
+  - Gate 3: `scripts/ci.sh` passes end-to-end inside `cpp23-web`; `scripts/portmap.sh list` verifies persistent claims `20700` & `20710` (and isolated `$PORTMAP_HOME` test passes).
   - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (cold-consumer Testing Sub-Agent runs `tests/stage_0_1_user_test.md`) → **Gate 4B** (lead sign-off closes Phase 0: PR `dev -> main` + `phase/0`).
 
 ### Task `0.1.1`

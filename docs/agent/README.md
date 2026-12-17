@@ -6,6 +6,8 @@ Concise, token-efficient operational and plugin references for AI coding agents 
 - For workspace bootstrap, CMake presets, and contributor specs, see the [Developer & Contributor Guide](../dev/README.md).
 - For project overview and canonical commands, see the [Project README](../../README.md).
 
+> **Using `scope-lab` Today on `dev`:** `scope-cli` and `scoped` are not yet built. Agents currently interact with the engine in-process via C++23 `ws::Bus` (`ws::sys::{config,hardware,acquisition,analysis}`) and canonical repository wrappers under `scripts/` (see [`docs/dev/README.md`](../dev/README.md) and [`tests/integration/stage_1_3_phase1_pipeline_test.cpp`](../../tests/integration/stage_1_3_phase1_pipeline_test.cpp)).
+>
 > **Note:** References marked **Planned — coming soon** below will be published alongside their corresponding features. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 
 ## Agent Operation (`docs/agent/operation/`)
@@ -37,4 +39,5 @@ Every plugin delivers both a human guide under `docs/user/plugins/<name>.md` and
 - [Developer & Contributor Guide](../dev/README.md) — Docker workspace bootstrap, `$WS_ROOT`/`ws-libs`, `portmap`, CMake presets, and architecture specs
 - [API Projection](../api_projection.md) — wire DTO contracts, error codes, and binary WebSocket framing
 - [Services & Resources Register](../services.md) — `portmap` claims (`20700` / `20710`), UDS fallback paths, and auth env vars
+- [Agent Workflow](../agent_workflow.md) — multi-agent execution protocol, handoffs, and review gates
 - [AGENTS.md](../../AGENTS.md) — canonical scripts, C++23 build rules, feature toggles, and governance boundaries

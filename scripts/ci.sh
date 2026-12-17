@@ -9,7 +9,9 @@
 #     scripts/build.sh minimal
 #     scripts/test.sh debug
 #     scripts/test.sh minimal
+#     scripts/build.sh dev-asan
 #     scripts/test.sh dev-asan
+#     scripts/build.sh dev-tsan
 #     scripts/test.sh dev-tsan
 #     scripts/generate_ui.sh (deterministic clean-diff check)
 #     scripts/lint_ui.sh
@@ -132,11 +134,25 @@ check_generate_ui_deterministic() {
   # shellcheck disable=SC2064
   trap "rm -rf '$hash_dir'" RETURN
 
+  if [ -d "$PROJECT_ROOT/ui/src/types/generated" ]; then
+    (
+      cd "$PROJECT_ROOT"
+      find ui/src/types/generated -type f | sort | xargs -r sha256sum
+    ) >"$hash_dir/before.sha256"
+  fi
+
   "$SCRIPT_DIR/generate_ui.sh"
   (
     cd "$PROJECT_ROOT"
     find ui/src/types/generated -type f | sort | xargs -r sha256sum
   ) >"$hash_dir/run1.sha256"
+
+  if [ -f "$hash_dir/before.sha256" ]; then
+    if ! diff -u "$hash_dir/before.sha256" "$hash_dir/run1.sha256"; then
+      echo "error: ui/src/types/generated/ is out of date with schemas/*.schema.json; run scripts/generate_ui.sh" >&2
+      return 1
+    fi
+  fi
 
   "$SCRIPT_DIR/generate_ui.sh"
   (
@@ -147,15 +163,6 @@ check_generate_ui_deterministic() {
   if ! diff -u "$hash_dir/run1.sha256" "$hash_dir/run2.sha256"; then
     echo "error: consecutive scripts/generate_ui.sh runs produced non-deterministic output" >&2
     return 1
-  fi
-
-  if [ -d .git ] && command -v git >/dev/null 2>&1; then
-    if git ls-files --error-unmatch ui/src/types/generated/index.ts >/dev/null 2>&1; then
-      if ! git diff --exit-code -- ui/src/types/generated; then
-        echo "error: ui/src/types/generated/ is out of date with schemas/*.schema.json; run scripts/generate_ui.sh and commit" >&2
-        return 1
-      fi
-    fi
   fi
 
   echo "[ci:$MODE] Wire-type generation determinism & clean-diff check passed."
@@ -191,7 +198,9 @@ run_step "C++ build (debug)" "$SCRIPT_DIR/build.sh" debug
 run_step "C++ build (minimal, 0 plugins)" "$SCRIPT_DIR/build.sh" minimal
 run_step "C++ tests (debug)" "$SCRIPT_DIR/test.sh" debug
 run_step "C++ tests (minimal)" "$SCRIPT_DIR/test.sh" minimal
+run_step "C++ build (dev-asan: ASan+UBSan+LSan)" "$SCRIPT_DIR/build.sh" dev-asan
 run_step "C++ tests (dev-asan: ASan+UBSan+LSan)" "$SCRIPT_DIR/test.sh" dev-asan
+run_step "C++ build (dev-tsan: TSan)" "$SCRIPT_DIR/build.sh" dev-tsan
 run_step "C++ tests (dev-tsan: TSan)" "$SCRIPT_DIR/test.sh" dev-tsan
 run_step "UI wire codegen determinism & clean-diff" check_generate_ui_deterministic
 run_step "UI lint & typecheck (Biome + tsc)" "$SCRIPT_DIR/lint_ui.sh"
