@@ -299,3 +299,16 @@
 - **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-17`).
 - **Status:** Stage `1.2` (Protected `AcquisitionSystem`) **CLOSED** on `dev`. Ready for **Stage `1.3`** (`AnalysisSystem`, two-level `PluginRegistry`, Tier-1 plugins `basic_voltage`/`timing_edges`/`gpio_events`, golden fixtures, and mandatory dual User & Agent plugin docs — final stage of Phase 1).
 
+
+---
+
+## Task `1.3.1` — `AnalysisSystem`, Stateless Plugin Interfaces, `FloatScratchArena` & Two-Level `PluginRegistry` (`2026-12-17`)
+
+- **Scope:** Implemented `AnalysisSystem` (`ws-sys-analysis` / `ws::sys::analysis`): self-contained `include/system/systems/analysis/analysis_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation; all 6 `AnalysisErrorCode` values, structured `AnalyzeError`/`AnalyzeOutcome` preserving upstream `acquisition`/`bus` codes, `PluginKind`, `PluginDescriptor`, `DecodedPacket`, `MeasurementResult`, `MathChannelOutput`, `AnalyzeRequest`, `AnalyzeResult`, `ListPlugins`, `RunAnalysis`, `AnalysisCompleted`), stateless plugin contracts `include/system/systems/analysis/plugin_interfaces.h` (`IAnalysisPlugin`, `IMeasurementPlugin`, `IMathPlugin`, `IDecoderPlugin`, zero-alloc `PluginLogicSource`, `PluginExecutionContext`), Pimpl `include/system/systems/analysis/analysis_system.h` (with `run_analysis_sync()` helper and zero test-only hooks), 64-byte-aligned 4-slot `src/details/systems/analysis/float_scratch.h` (`FloatScratchArena`, `0` post-warmup allocs), thread-safe two-level `src/details/systems/analysis/plugin_registry.{h,cpp}` (`SCOPED_PLUGIN_ENABLED_<NAME>` + `SCOPED_PLUGIN_IMPL_<NAME>` compile-time gating + runtime `enabled_plugins` allowlist), `src/details/systems/analysis/plugin_context.cpp`, `src/systems/analysis/{analysis_system.cpp,CMakeLists.txt}`, root `CMakeLists.txt` wiring, and 7-case Catch2 suite `tests/unit/analysis/analysis_system_test.cpp`.
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `70/70` tests, `0` post-warmup arena & logic-source allocs verified)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `70/70` tests, `ws::kEnabledPluginCount == 0U` & `PluginNotFound` verified)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `70/70` tests, ASan+UBSan+LSan incl. `INT64_MIN`/`INT64_MAX` viewport clamp)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `70/70` tests, TSan concurrent `ListPlugins`/`RunAnalysis`/`ConfigChanged` stress)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `70/70` tests)
+- **Handoff:** `tmp/handoff/1.3.1.md`
