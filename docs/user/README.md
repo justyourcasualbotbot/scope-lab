@@ -6,6 +6,8 @@ Task-oriented guides for embedded firmware engineers installing, configuring, an
 - Looking for compact, token-efficient references for AI coding agents? See [Agent Documentation](../agent/README.md).
 - For the project overview and quick start, return to the [Project README](../../README.md).
 
+> **Status:** `scoped`, `scope-cli`, and the live browser UI are coming soon. Evaluators with the developer workspace configured can try the core C++23 engine, simulated hardware driver, and available plugins today via `scripts/test.sh debug -L integration`, `scripts/bench.sh`, or the interactive walkthrough in [`tests/stage_1_3_user_test.md`](../../tests/stage_1_3_user_test.md) — see the [Project README](../../README.md) for the full overview.
+>
 > **Note:** Guides marked **Planned — coming soon** below will be published as their corresponding features arrive. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 
 ## Getting Started (`docs/user/getting-started/`)

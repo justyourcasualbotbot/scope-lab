@@ -86,10 +86,10 @@ To customize which plugins are active on your bench without editing repository d
 > **Availability note:** The analysis engine and built-in measurement plugins below are implemented and ready. The HTTP/WebSocket daemon (`scoped`) and command-line client (`scope-cli`) are coming soon; examples below show the target REST and CLI syntax from the [API Projection](../../api_projection.md).
 
 - **Discover compiled & enabled plugins (including live parameter schemas):**
-  - REST API: `GET /api/v1/capabilities` (includes every compiled plugin's `id`, `kind`, `version`, `compiled`, `enabled`, `description`, and JSON Schema `params_schema`).
+  - REST API *(upcoming)*: `GET /api/v1/capabilities` (includes every compiled plugin's `id`, `kind`, `version`, `compiled`, `enabled`, `description`, and JSON Schema `params_schema`).
   - CLI *(upcoming)*: `scope-cli capabilities`
 - **Run a plugin on a capture:**
-  - REST API: `POST /api/v1/analyze` with `{ "capture_id", "plugin", "params", "t_start_ns", "t_end_ns" }`.
+  - REST API *(upcoming)*: `POST /api/v1/analyze` with `{ "capture_id", "plugin", "params", "t_start_ns", "t_end_ns" }`.
   - CLI *(upcoming)*: `scope-cli analyze <capture_id> --plugin <id> --params '<json>'`
 
 Every successful analysis returns a JSON response with `capture_id`, `plugin`, `kind`, `duration_us`, `measurements` (or `packets` for protocol decoders), and a `warnings` array (for non-fatal issues such as clipped ADC samples or truncated summaries).

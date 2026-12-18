@@ -39,6 +39,8 @@ mkdir -p "$WS_ROOT/ws-workspaces" "$WS_ROOT/ws-libs"
 
 Clone the `ws-workspaces/cpp23-web` workspace repository into `$WS_ROOT/ws-workspaces/cpp23-web/` and build the local `ws-workspaces-cpp23-web:latest` image:
 
+> **GitHub clone URLs:** The `git@github.com:` bootstrap commands below require SSH keys configured for GitHub; substitute `https://github.com/...` HTTPS URLs if cloning without SSH keys.
+
 ```bash
 git clone git@github.com:ws-workspaces/cpp23-web.git "$WS_ROOT/ws-workspaces/cpp23-web"
 (cd "$WS_ROOT/ws-workspaces/cpp23-web" && docker build -t ws-workspaces-cpp23-web:latest .)
@@ -122,7 +124,7 @@ Invoke only these canonical wrappers (never raw `cmake`, `ctest`, `vite`, or `bi
 ```bash
 # C++23 daemon, CLI & benchmarks (offline presets auto-delegate into cpp23-web)
 scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
-scripts/test.sh <preset>                            # CTest / Catch2 suites for <preset>
+scripts/test.sh <preset> [ctest-args...]            # CTest / Catch2 suites for <preset>
 scripts/lint.sh                                     # deps.json & path hygiene + clang-format --dry-run --Werror + clang-tidy preset
 scripts/bench.sh                                    # builds bench-release and runs tests/bench/
 scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)

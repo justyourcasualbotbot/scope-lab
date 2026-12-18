@@ -59,7 +59,7 @@ Use these repository wrapper scripts for all build, test, lint, UI, and port-res
 ```bash
 # C++23 daemon, CLI & benchmarks
 scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
-scripts/test.sh <preset>                            # unit/component test suites for <preset>
+scripts/test.sh <preset> [ctest-args...]            # unit/component test suites for <preset>
 scripts/lint.sh                                     # dependency & path checks + code formatting & static analysis (clang-format, clang-tidy)
 scripts/bench.sh                                    # builds bench-release and runs benchmarks in tests/bench/
 scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)
