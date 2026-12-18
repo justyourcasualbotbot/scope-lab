@@ -3,7 +3,6 @@
 #include <systems/analysis/plugin_interfaces.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +15,8 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "details/common/string_helpers.h"
 
 namespace ws::systems::analysis::plugins {
 
@@ -32,18 +33,6 @@ constexpr std::string_view kParamsSchemaJson =
 [[nodiscard]] AnalysisError make_plugin_error(AnalysisErrorCode code,
                                               std::string message) {
   return ws::make_error(code, std::move(message), std::string("analysis"));
-}
-
-[[nodiscard]] std::string_view trim_ascii(std::string_view sv) noexcept {
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
-    sv.remove_prefix(1);
-  }
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
-    sv.remove_suffix(1);
-  }
-  return sv;
 }
 
 struct TimingEdgesParams {
@@ -139,7 +128,7 @@ struct TimingEdgesParams {
 
 [[nodiscard]] AnalysisResult<TimingEdgesParams> parse_params(
     std::string_view params_json) {
-  const std::string_view trimmed = trim_ascii(params_json);
+  const std::string_view trimmed = ws::details::common::trim_ascii(params_json);
   if (trimmed.empty()) {
     return TimingEdgesParams{};
   }

@@ -716,10 +716,8 @@
 > 3. **Prioritize by impact vs. churn:** Group into (a) quick, zero-risk wins, (b) prerequisite deduplication/abstractions that stop debt from spreading, (c) larger structural splits or code compaction, and (d) stripping redundant/unnecessary tests while preserving invariant coverage.
 > 4. **Produce a short sequenced plan for lead approval** before modifying code.
 
-1. **Duplicated internal utility helpers**
-   - **Location:** `trim_ascii` (7 files: `src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp` + all 4 `src/systems/*/*_system.cpp`), `parse_json_int` / `parse_json_bool`, and `extract_tier1*` across 3–4 system files.
-   - **Starting-Point Ideas:** Extract a small internal header-only utility under `src/details/common/` (e.g., `string_helpers.h`, `json_helpers.h`) while keeping `include/user/` and `include/system/` untouched.
-   - **Trigger:** Start of Phase 2 (before `TransportSystem` and `scope-cli` introduce additional copies).
+1. ~~**Duplicated internal utility helpers**~~ — **Resolved (`2026-12-18`, Pre-Phase-2 Tech Debt Step 1)**
+   - **Resolution:** Extracted header-only internal utilities under `src/details/common/` (`string_helpers.h`, `json_helpers.h`, `config_helpers.h` in `ws::details::common`), migrated all 7 Phase 1 call sites (`src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp` and `src/systems/{config,hardware,acquisition,analysis}/*_system.cpp`) with zero edits to `include/user/` or `include/system/`, and added focused unit tests + compile-time `ws::config` isolation guardrail (`tests/unit/common/{common_no_config_test,common_helpers_test}.cpp`).
 
 2. **CI dependency duplication & floating container tag**
    - **Location:** `.github/workflows/ci.yml` (`ref: v0.2.0` repeated across 8 jobs / 24+ checkout steps; `ghcr.io/ws-workspaces/cpp23-web:latest`).

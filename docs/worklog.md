@@ -425,3 +425,21 @@
 - **Verification:**
   - `./scripts/ci.sh fast`: **PASS** (`140s`, `0` warnings; `scripts/lint.sh` [Clang 21 + `clang-tidy`], `debug` `81/81`, `minimal` `78/78`, `dev-asan` `81/81`, `dev-tsan` `81/81`, UI codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
   - Schema & policy checks: Draft 2020-12 validation of `deps.json` against `schemas/deps.schema.json` **PASS**; `cmake -P` negative/positive tests on `_scope_lab_verify_user_type_includes` **PASS** (`ws/error/error.h` accepted; `ws/config/*`, `ws/bus/*`, `ws/error/../*` rejected); `111/111` relative Markdown links valid across `docs/`/`README.md`/`AGENTS.md`; `0` residual `§` pointers in `docs/project_plan.md` lines 316+.
+
+
+---
+
+## Pre-Phase-2 Tech Debt Step 1 — Extract `src/details/common/` Internal Helpers (`2026-12-18`)
+
+- **Scope:** Resolved Tech Debt Backlog Item #1 ahead of Phase 2 (`TransportSystem` / `scope-cli`) with zero edits to `include/user/` or `include/system/` and zero behavioral changes to Phase 1 systems or plugins:
+  - **Header-only internal utilities (`ws::details::common`):**
+    - `src/details/common/string_helpers.h`: stdlib-only (`<string_view>`) `constexpr` `trim_ascii()` (`' '`, `'\t'`, `'\r'`, `'\n'`).
+    - `src/details/common/json_helpers.h`: `<nlohmann/json.hpp>` + `string_helpers.h` only (zero `ws-config` dependency) non-throwing `parse_json_int()` (strict signed 64-bit bounds check rejecting `UINT64_MAX`, booleans, floats, and strings), `parse_json_bool()`, and `parse_json_non_empty_string_array()`.
+    - `src/details/common/config_helpers.h`: `parse_json_object_string()`, `extract_tier1_values()`, `load_merged_system_config()` (with GCC 15 `std::optional<nlohmann::json>{std::in_place, ...}` wrapping), and `extract_error_field_path()`.
+  - **Mechanical call-site migration (7 files):** Removed duplicated local anonymous-namespace helpers and unused `<cctype>` includes across `src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp` (`string_helpers.h` only), `src/systems/config/config_system.cpp`, `src/systems/analysis/analysis_system.cpp`, and CODEOWNERS-protected `src/systems/{hardware/hardware_system,acquisition/acquisition_system}.cpp` (net ~440 duplicated lines removed across the 7 call sites).
+  - **Focused unit tests & compile-time isolation guardrail (`CMakeLists.txt`, `tests/unit/common/{common_no_config_test,common_helpers_test}.cpp`):** Added 8 new Catch2 test cases (`81 -> 89` in full presets, `78 -> 86` in `minimal`), including `scope_lab_common_no_config_test` linking only `nlohmann_json::nlohmann_json` + `Catch2::Catch2WithMain` (no `ws::config`) to enforce `string_helpers.h`/`json_helpers.h` isolation at compile time.
+  - **Backlog tracking (`docs/project_plan.md`):** Marked Tech Debt Backlog Item #1 as resolved while leaving Items #2–#4 intact.
+- **Verification:**
+  - `./scripts/ci.sh fast`: **PASS** (`73s`, `0` warnings; `scripts/lint.sh` [Clang 21 + `clang-tidy --warnings-as-errors=*`], `debug` `89/89`, `minimal` `86/86`, `dev-asan` `89/89`, `dev-tsan` `89/89`, UI codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
+  - `./scripts/test.sh clang-tidy`: **PASS** (`89/89` Clang 21 tests).
+  - `./scripts/lint.sh` & `./scripts/lint_ui.sh`: **PASS** (`0` warnings, `0` host absolute paths, `0` duplicate helper definitions remaining outside `src/details/common/`).

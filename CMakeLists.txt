@@ -107,6 +107,49 @@ if(BUILD_TESTING)
       TIMEOUT 10
   )
 
+  # Compile-time isolation guardrail: string_helpers.h and json_helpers.h must
+  # never pull in ws::config (or ws::bus / ws::error / scope_lab::system_headers).
+  add_executable(scope_lab_common_no_config_test
+    tests/unit/common/common_no_config_test.cpp
+  )
+  target_include_directories(scope_lab_common_no_config_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_common_no_config_test
+    PRIVATE
+      nlohmann_json::nlohmann_json
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_common_no_config_test)
+
+  catch_discover_tests(scope_lab_common_no_config_test
+    DISCOVERY_MODE PRE_TEST
+    PROPERTIES
+      TIMEOUT 30
+  )
+
+  add_executable(scope_lab_common_helpers_test
+    tests/unit/common/common_helpers_test.cpp
+  )
+  target_include_directories(scope_lab_common_helpers_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_common_helpers_test
+    PRIVATE
+      ws::config
+      nlohmann_json::nlohmann_json
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_common_helpers_test)
+
+  catch_discover_tests(scope_lab_common_helpers_test
+    DISCOVERY_MODE PRE_TEST
+    PROPERTIES
+      TIMEOUT 30
+  )
+
   add_executable(scope_lab_stage_1_1_integration_test
     tests/integration/stage_1_1_config_hardware_test.cpp
   )

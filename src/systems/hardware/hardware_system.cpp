@@ -3,7 +3,6 @@
 #include <ws/config/config_loader.h>
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/config_helpers.h"
+#include "details/common/json_helpers.h"
 #include "details/systems/hardware/device_profile.h"
 #include "details/systems/hardware/hardware_worker.h"
 #include "details/systems/hardware/ioscilloscope.h"
@@ -46,95 +47,6 @@ constexpr std::int64_t kMaxPreviewFps = 60;
 [[nodiscard]] HardwareError make_hw_error(HardwareErrorCode code,
                                           std::string message) {
   return ws::make_error(code, std::move(message), std::string(kSystemName));
-}
-
-[[nodiscard]] std::string_view trim_ascii(std::string_view sv) noexcept {
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
-    sv.remove_prefix(1);
-  }
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
-    sv.remove_suffix(1);
-  }
-  return sv;
-}
-
-[[nodiscard]] ws::ConfigResult<nlohmann::json> parse_json_object_string(
-    std::string_view text, std::string_view source) {
-  const std::string_view trimmed = trim_ascii(text);
-  if (trimmed.empty()) {
-    return nlohmann::json::object();
-  }
-  try {
-    nlohmann::json parsed = nlohmann::json::parse(trimmed);
-    if (!parsed.is_object()) {
-      return ws::unexpected_error(
-          ws::ConfigErrorCode::TypeMismatch,
-          "Hardware override payload must be a JSON object",
-          std::string(source));
-    }
-    return parsed;
-  } catch (const nlohmann::json::exception& ex) {
-    return ws::unexpected_error(
-        ws::ConfigErrorCode::ParseError,
-        std::string("Failed to parse hardware overrides JSON: ") + ex.what(),
-        std::string(source));
-  }
-}
-
-[[nodiscard]] ws::ConfigResult<nlohmann::json> extract_tier1_values(
-    const nlohmann::json& doc, std::string_view source) {
-  if (!doc.is_object()) {
-    return ws::unexpected_error(ws::ConfigErrorCode::TypeMismatch,
-                                "Hardware config root must be a JSON object",
-                                std::string(source));
-  }
-  if (const auto it = doc.find("values"); it != doc.end()) {
-    if (!it->is_object()) {
-      return ws::unexpected_error(
-          ws::ConfigErrorCode::TypeMismatch,
-          "Hardware config 'values' section must be a JSON object",
-          std::string(source));
-    }
-    return *it;
-  }
-  return doc;
-}
-
-[[nodiscard]] ws::ConfigResult<ws::Config> load_merged_hardware_config(
-    const ws::ConfigSchema& schema, const std::filesystem::path& config_path,
-    std::string_view tier1_overrides_json,
-    std::string_view user_overrides_json) {
-  auto doc_res = ws::load_json(config_path);
-  if (!doc_res.has_value()) {
-    return std::unexpected(std::move(doc_res.error()));
-  }
-  auto values_res = extract_tier1_values(*doc_res, config_path.string());
-  if (!values_res.has_value()) {
-    return std::unexpected(std::move(values_res.error()));
-  }
-  auto tier1_obj_res = parse_json_object_string(tier1_overrides_json,
-                                                "tier1:overrides:hardware");
-  if (!tier1_obj_res.has_value()) {
-    return std::unexpected(std::move(tier1_obj_res.error()));
-  }
-  const nlohmann::json merged_tier1 =
-      tier1_obj_res->empty() ? *values_res
-                             : ws::deep_merge(*values_res, *tier1_obj_res);
-
-  auto user_obj_res =
-      parse_json_object_string(user_overrides_json, "tier3:user:hardware");
-  if (!user_obj_res.has_value()) {
-    return std::unexpected(std::move(user_obj_res.error()));
-  }
-  std::optional<nlohmann::json> user_opt = std::nullopt;
-  if (!user_obj_res->empty()) {
-    user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
-  }
-  return ws::load_from_json(
-      schema, std::optional<nlohmann::json>{std::in_place, merged_tier1},
-      user_opt);
 }
 
 [[nodiscard]] std::optional<std::string> validate_driver(
@@ -337,38 +249,6 @@ void discard_stop_drain(const std::shared_ptr<ws::Endpoint>& endpoint) {
   }
 }
 
-[[nodiscard]] std::string extract_error_field_path(
-    std::string_view system_name, const ws::ConfigError& error) {
-  if (error.message.has_value()) {
-    constexpr std::string_view kKeyPrefix = "key '";
-    const auto pos = error.message->find(kKeyPrefix);
-    if (pos != std::string::npos) {
-      const auto start = pos + kKeyPrefix.size();
-      const auto end = error.message->find('\'', start);
-      if (end != std::string::npos && end > start) {
-        std::string path(system_name);
-        path.push_back('.');
-        path.append(error.message->substr(start, end - start));
-        return path;
-      }
-    }
-  }
-  return std::string(system_name);
-}
-
-[[nodiscard]] std::optional<std::int64_t> parse_json_int(
-    std::string_view raw_json) {
-  try {
-    const nlohmann::json parsed = nlohmann::json::parse(raw_json);
-    if (parsed.is_number_integer()) {
-      return parsed.get<std::int64_t>();
-    }
-  } catch (const nlohmann::json::exception&) {
-    return std::nullopt;
-  }
-  return std::nullopt;
-}
-
 struct HotConfigRejection {
   std::string field_path;
   std::string reason;
@@ -391,7 +271,8 @@ struct HotConfigRejection {
   auto apply_bounded =
       [&](std::uint32_t& dst, std::int64_t min_val,
           std::int64_t max_val) -> std::optional<HotConfigRejection> {
-    const auto parsed = parse_json_int(diff.new_value_json);
+    const auto parsed =
+        ws::details::common::parse_json_int(diff.new_value_json);
     if (!parsed.has_value()) {
       return make_reject(diff.field_path + " must be an integer");
     }
@@ -1493,11 +1374,12 @@ auto HardwareSystem::initialize(std::filesystem::path const& config_path,
         return;
       }
 
-      auto loaded = load_merged_hardware_config(
-          impl_->schema, config_path, impl_->options.tier1_overrides_json,
-          user_overrides_json);
+      auto loaded = ws::details::common::load_merged_system_config(
+          impl_->schema, config_path, kSystemName,
+          impl_->options.tier1_overrides_json, user_overrides_json);
       if (!loaded.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, loaded.error()),
+        fail_init(ws::details::common::extract_error_field_path(kSystemName,
+                                                                loaded.error()),
                   ws::format_config_error(loaded.error()));
         return;
       }
