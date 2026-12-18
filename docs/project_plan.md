@@ -691,3 +691,33 @@
 - **Tests:** Run `scripts/ci.sh deep` and verify zero broken relative links across `docs/user/` and `docs/agent/`.
 - **Depends on:** `5.2.1`.
 - **Handoff note:** Write `tmp/handoff/5.2.2.md` confirming final doc inventory and `v1.0.0` release readiness.
+
+---
+
+## Tech Debt & Follow-Up Backlog
+
+> **Mandatory Holistic Planning Rule — Do not execute deferred debt items piecemeal.** Before starting any debt-paydown pass, perform a **holistic review and re-planning pass across all open backlog items and upcoming phase work** (treating it like a mini project-planning step):
+> 1. **See the full picture first:** Inspect all open debt items alongside the next planned stage(s) so overlapping changes are spotted upfront.
+> 2. **Sequence to avoid wasted work:** Never refactor, split, or polish code that an upcoming feature or rewrite is about to replace or reshape — order dependency-enabling cleanups first and fold structural splits into the phase that touches those files.
+> 3. **Prioritize by impact vs. churn:** Group into (a) quick, zero-risk wins, (b) prerequisite deduplication/abstractions that stop debt from spreading, (c) larger structural splits or code compaction, and (d) stripping redundant/unnecessary tests while preserving invariant coverage.
+> 4. **Produce a short sequenced plan for lead approval** before modifying code.
+
+1. **Duplicated internal utility helpers**
+   - **Location:** `trim_ascii` (7 files: `src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp` + all 4 `src/systems/*/*_system.cpp`), `parse_json_int` / `parse_json_bool`, and `extract_tier1*` across 3–4 system files.
+   - **Starting-Point Ideas:** Extract a small internal header-only utility under `src/details/common/` (e.g., `string_helpers.h`, `json_helpers.h`) while keeping `include/user/` and `include/system/` untouched.
+   - **Trigger:** Start of Phase 2 (before `TransportSystem` and `scope-cli` introduce additional copies).
+
+2. **CI dependency duplication & floating container tag**
+   - **Location:** `.github/workflows/ci.yml` (`ref: v0.2.0` repeated across 8 jobs / 24+ checkout steps; `ghcr.io/ws-workspaces/cpp23-web:latest`).
+   - **Starting-Point Ideas:** Introduce a local composite action (e.g., `.github/actions/checkout-ws-libs`) that reads pinned tags directly from `deps.json`, and pin `cpp23-web` by immutable tag or digest.
+   - **Trigger:** Next `ws-libs` version bump or standalone Phase 2 CI hardening task.
+
+3. **Monolithic Phase 1 `.cpp` translation units**
+   - **Location:** `acquisition_system.cpp` (~3,390 lines), `capture_store.cpp` (~2,109), `config_system.cpp` (~1,923), `hardware_system.cpp` (~1,816), `device_profile.cpp` (~1,342).
+   - **Starting-Point Ideas:** Split by cohesive responsibility (e.g., config/hot-reload glue, `ws::Bus` handler registration, sidecar/binary I/O, driver lifecycle) to improve `clang-tidy`/LTO build times and narrow `CODEOWNERS` diffs.
+   - **Trigger:** Opportunistic — only when a later phase needs substantial edits to that subsystem (e.g., `hardware` during Phase 4 `PicoDriver`).
+
+4. **Test suite compaction & signal-to-noise audit**
+   - **Location:** `tests/unit/`, `tests/integration/`, `tests/stage_*_user_test.md`.
+   - **Starting-Point Ideas:** Audit for duplicated assertions across unit/integration suites and prune low-value or superseded tests whenever a subsystem is refactored, keeping edge-case, concurrency (TSan/ASan), and contract coverage intact.
+   - **Trigger:** During any major subsystem split or Phase 2/3 milestone review.

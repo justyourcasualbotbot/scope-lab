@@ -395,3 +395,19 @@
   - `scripts/generate_ui.sh`: **PASS** (deterministic `CaptureRequest.holder_id?: string` generated in `ui/src/types/generated/api.ts`).
   - `scripts/ci.sh deep`: **PASS** (`11s`, `0` warnings; `lint.sh`, `debug` `80/80`, `minimal` `77/77`, freshly built `dev-asan` `80/80`, freshly built `dev-tsan` `80/80`, Clang 21 `clang-tidy` `80/80`, `bench-release` `0` hot-path allocs & `10,509.9 MS/s` analog / `10,698.1 MS/s` analog raw / `9,184.8 MS/s` digital envelope / `4,372.9 MS/s` digital RLE, `-L integration` `5/5`, UI wire-codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB` / Vitest `4/4`, isolated host `PORTMAP_HOME` check).
   - Doc link & hygiene audit: **PASS** (`85/85` relative Markdown links valid across all modified docs, `0` host absolute paths across all modified files, `0` internal process jargon in `README.md` and `docs/user/`).
+
+
+---
+
+## Pre-Phase-1 Hygiene Fixes, Deferred Debt Backlog & Phase 2+ Guardrails (`2026-12-18`)
+
+- **Scope:**
+  - **Protected core `CaptureStore` (`src/details/systems/acquisition/capture_store.cpp`, `tests/unit/acquisition/capture_store_test.cpp`):** Preserved `errno` immediately after `::mmap()` returns `MAP_FAILED` before `bin_file->fd.reset()` (and handled `nullptr` mappings cleanly); switched atomic temp-file opens from `O_CREAT | O_TRUNC` to `O_CREAT | O_EXCL` (keeping `O_WRONLY | O_NOFOLLOW | O_CLOEXEC`) so stale `.bin.tmp`/`.json.tmp` files are never silently truncated; moved best-effort `fsync_fd(dir_fd)` directly after each `::renameat(...)` inside `write_bin_file_atomic()` and `write_json_file_atomic()` so `.bin` directory entry durability precedes `.json` commit publication; added Catch2 test verifying `O_EXCL` refuses pre-existing stale `.bin.tmp`/`.json.tmp` collisions without truncating or unlinking them.
+  - **File watcher (`src/details/systems/config/file_watcher.h`):** Removed `noexcept` from `compute_file_fingerprint()` and guarded `std::ifstream` I/O against `std::ios_base::failure`/`std::bad_alloc` so background watcher polls cannot trigger `std::terminate`.
+  - **Spec & planning docs (`docs/cpp23_tech_spec.md`, `docs/project_plan.md`, `docs/dev/README.md`, `AGENTS.md`):** Un-blockquoted the two `cpp` code fences in `docs/cpp23_tech_spec.md` (§15.2 & §15.3) so lambda snippets `[this, id = cmd.correlation_id](Result r)` and `[this](auto const& cmd)` are never parsed as broken relative Markdown links; appended `## Tech Debt & Follow-Up Backlog` (with the Mandatory Holistic Planning Rule and 4 deferred items) to `docs/project_plan.md` and linked it from `docs/dev/README.md`; added `## Maintainability & CI Hygiene (Going Forward)` to `AGENTS.md`.
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`).
+  - `scripts/ci.sh fast`: **PASS** (`62s`, `0` warnings; `debug` `81/81`, `minimal` `78/78`, `dev-asan` `81/81`, `dev-tsan` `81/81`, UI codegen/lint/build `4.43 KB` / Vitest `4/4`).
+  - `scripts/test.sh clang-tidy`: **PASS** (`81/81` Clang 21 tests).
+  - `scripts/bench.sh`: **PASS** (`0` hot-path allocs; `10,356.4 MS/s` analog / `10,513.0 MS/s` analog raw / `9,033.7 MS/s` digital envelope / `4,183.8 MS/s` digital RLE).
+  - Doc link & path hygiene audit: **PASS** (`0` broken relative Markdown links and `0` host absolute paths across all modified files).

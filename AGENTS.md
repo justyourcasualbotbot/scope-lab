@@ -49,6 +49,14 @@ All offline C++23 and UI commands run inside the `cpp23-web` workspace container
 - [API Projection](docs/api_projection.md) — planned REST `/api/v1/*` routes, binary WS framing, and wire error catalog
 - [Agent Workflow](docs/agent_workflow.md) — multi-agent execution protocol, handoffs, and review gates
 
+## Maintainability & CI Hygiene (Going Forward)
+
+- **Modular TUs from day one:** Aim to keep new `.cpp` files focused and cohesive (~400–800 lines). Split new Phase 2/3 components (`TransportSystem`, `ApiDispatcher`, `AuthMiddleware`, `scope-cli`, UI modules) by responsibility upfront instead of letting single files grow past ~1,000+ lines.
+- **Rule of Three for internal helpers:** When a non-trivial helper (string trimming, JSON validation, config extraction, error formatting) is needed in 3+ places, promote it to `src/details/common/` rather than copy-pasting. Never leak internal helpers into `include/user/` or `include/system/`.
+- **Single source of truth for CI & deps:** Do not hardcode dependency versions across multiple CI jobs or scripts — derive from `deps.json` and avoid floating `:latest` tags when updating CI workflows.
+- **Lean, high-signal tests:** Test public contracts, invariants, failure modes, and concurrency boundaries; avoid duplicating identical happy-path checks across multiple test layers, and remove obsolete tests when behavior changes.
+- **Log intentional debt immediately:** If a pragmatic shortcut is taken to finish a stage cleanly, append it to [`docs/project_plan.md`](docs/project_plan.md#tech-debt--follow-up-backlog)'s Tech Debt Backlog with a concrete trigger instead of leaving untracked debt.
+
 ## Hygiene & Governance
 
 - Never commit host absolute paths into project files.

@@ -11,6 +11,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <new>
 #include <stop_token>
 #include <string>
 #include <system_error>
@@ -29,7 +30,7 @@ struct FileFingerprint {
 };
 
 [[nodiscard]] inline FileFingerprint compute_file_fingerprint(
-    const std::filesystem::path& path) noexcept {
+    const std::filesystem::path& path) {
   FileFingerprint fp{};
   std::error_code ec;
   const auto status = std::filesystem::status(path, ec);
@@ -51,20 +52,26 @@ struct FileFingerprint {
   constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
   std::uint64_t hash = kFnvOffsetBasis;
 
-  std::ifstream input(path, std::ios::in | std::ios::binary);
-  if (input.is_open()) {
-    std::array<char, 4096> buffer{};
-    const auto buf_size = static_cast<std::streamsize>(buffer.size());
-    while (input.read(buffer.data(), buf_size) || input.gcount() > 0) {
-      const auto count = static_cast<std::size_t>(input.gcount());
-      for (std::size_t i = 0; i < count; ++i) {
-        hash ^= static_cast<std::uint8_t>(buffer[i]);
-        hash *= kFnvPrime;
-      }
-      if (input.eof()) {
-        break;
+  try {
+    std::ifstream input(path, std::ios::in | std::ios::binary);
+    if (input.is_open()) {
+      std::array<char, 4096> buffer{};
+      const auto buf_size = static_cast<std::streamsize>(buffer.size());
+      while (input.read(buffer.data(), buf_size) || input.gcount() > 0) {
+        const auto count = static_cast<std::size_t>(input.gcount());
+        for (std::size_t i = 0; i < count; ++i) {
+          hash ^= static_cast<std::uint8_t>(buffer[i]);
+          hash *= kFnvPrime;
+        }
+        if (input.eof()) {
+          break;
+        }
       }
     }
+  } catch (const std::ios_base::failure&) {
+    return FileFingerprint{};
+  } catch (const std::bad_alloc&) {
+    return FileFingerprint{};
   }
   fp.content_hash = hash;
   return fp;

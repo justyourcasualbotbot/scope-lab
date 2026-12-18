@@ -157,6 +157,7 @@ GitHub Actions ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) an
 - [Testing Spec](../testing_spec.md) — Four-Gate verification model, performance/memory budgets, and HIL strategy
 - [Git Workflow](../git_workflow.md) — `main`/`dev` branching model, commit conventions, and `CODEOWNERS` governance
 - [Project Plan](../project_plan.md) — phased delivery roadmap (`Phase 0–5`), stages, and task breakdown
+- [Tech Debt & Follow-Up Backlog](../project_plan.md#tech-debt--follow-up-backlog) — tracked deferred debt items and mandatory holistic re-planning rule
 - [Agent Workflow](../agent_workflow.md) — multi-agent execution protocol, handoffs, and review gates
 - [API Projection](../api_projection.md) — REST `/api/v1/*` routes, binary WebSocket framing, and wire error codes
 - [Services & Resources Register](../services.md) — `portmap` claims (`20700` / `20710`), UDS paths, auth env vars, and hardware allocations

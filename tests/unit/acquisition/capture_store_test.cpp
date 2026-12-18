@@ -1230,3 +1230,166 @@ TEST_CASE(
     store.release_ram_slabs();
   }
 }
+
+TEST_CASE(
+    "CaptureStore O_EXCL refuses pre-existing stale .tmp files without "
+    "truncation",
+    "[acquisition][capture_store][persistence][o_excl]") {
+  ScopedTempDir root;
+  const std::filesystem::path data_dir = root.path() / "captures";
+  std::filesystem::create_directories(data_dir);
+
+  auto pool_res = SlabPool::create(SlabPoolConfig{
+      .max_samples_per_capture = 128,
+      .preview_slab_count = 2,
+      .capture_ring_slabs = 4,
+  });
+  REQUIRE(pool_res.has_value());
+  auto& pool = *pool_res;
+
+  struct PersistOutcome {
+    CaptureId id;
+    bool success = false;
+    std::uint64_t bytes = 0;
+    std::optional<AcquisitionError> error;
+  };
+  std::mutex cb_mutex;
+  std::vector<PersistOutcome> outcomes;
+
+  CaptureStore store(
+      CaptureStoreConfig{
+          .data_dir = data_dir,
+          .max_ram_entries = 4,
+          .persist_captures = true,
+          .scan_existing_on_start = false,
+      },
+      [&](const CaptureId& id, bool success, std::uint64_t bytes_written,
+          std::optional<AcquisitionError> error) {
+        std::scoped_lock lock(cb_mutex);
+        outcomes.push_back(PersistOutcome{
+            .id = id,
+            .success = success,
+            .bytes = bytes_written,
+            .error = std::move(error),
+        });
+      });
+
+  // 1. Stale .bin.tmp sentinel must NOT be truncated or removed.
+  const std::string bin_sentinel = "STALE_BIN_TMP_SENTINEL_DO_NOT_TRUNCATE";
+  const std::filesystem::path stale_bin_tmp =
+      data_dir / "cap_stale_bin.bin.tmp";
+  {
+    std::ofstream out(stale_bin_tmp, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.is_open());
+    out << bin_sentinel;
+  }
+
+  {
+    auto slab = pool->acquire_capture();
+    REQUIRE(slab.has_value());
+    fill_deterministic_slab(*slab, 64, 11);
+    auto stored = store.store_capture(
+        std::move(*slab), make_test_summary("cap_stale_bin", 1000, 64));
+    REQUIRE(stored.has_value());
+    REQUIRE(store.flush_persistence(std::chrono::seconds(5)));
+  }
+
+  {
+    std::scoped_lock lock(cb_mutex);
+    REQUIRE(outcomes.size() == 1U);
+    CHECK(outcomes[0].id == "cap_stale_bin");
+    CHECK(!outcomes[0].success);
+    CHECK(outcomes[0].bytes == 0U);
+    const auto& err = outcomes[0].error;
+    REQUIRE(err.has_value());
+    if (err.has_value()) {
+      CHECK(err->code == AcquisitionErrorCode::PersistenceFailed);
+    }
+  }
+  REQUIRE(std::filesystem::exists(stale_bin_tmp));
+  const std::vector<std::uint8_t> bin_tmp_bytes =
+      read_file_bytes(stale_bin_tmp);
+  CHECK(std::string(bin_tmp_bytes.begin(), bin_tmp_bytes.end()) ==
+        bin_sentinel);
+  CHECK(!std::filesystem::exists(data_dir / "cap_stale_bin.bin"));
+  CHECK(!std::filesystem::exists(data_dir / "cap_stale_bin.json"));
+
+  auto meta_bin = store.get_metadata("cap_stale_bin");
+  REQUIRE(meta_bin.has_value());
+  CHECK(meta_bin->in_ram);
+  CHECK(!meta_bin->persisted);
+
+  // 2. Stale .json.tmp sentinel must NOT be truncated or removed.
+  const std::string json_sentinel = "STALE_JSON_TMP_SENTINEL_DO_NOT_TRUNCATE";
+  const std::filesystem::path stale_json_tmp =
+      data_dir / "cap_stale_json.json.tmp";
+  {
+    std::ofstream out(stale_json_tmp, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.is_open());
+    out << json_sentinel;
+  }
+
+  {
+    auto slab = pool->acquire_capture();
+    REQUIRE(slab.has_value());
+    fill_deterministic_slab(*slab, 64, 22);
+    auto stored = store.store_capture(
+        std::move(*slab), make_test_summary("cap_stale_json", 2000, 64));
+    REQUIRE(stored.has_value());
+    REQUIRE(store.flush_persistence(std::chrono::seconds(5)));
+  }
+
+  {
+    std::scoped_lock lock(cb_mutex);
+    REQUIRE(outcomes.size() == 2U);
+    CHECK(outcomes[1].id == "cap_stale_json");
+    CHECK(!outcomes[1].success);
+    CHECK(outcomes[1].bytes == 0U);
+    const auto& err = outcomes[1].error;
+    REQUIRE(err.has_value());
+    if (err.has_value()) {
+      CHECK(err->code == AcquisitionErrorCode::PersistenceFailed);
+    }
+  }
+  REQUIRE(std::filesystem::exists(stale_json_tmp));
+  const std::vector<std::uint8_t> json_tmp_bytes =
+      read_file_bytes(stale_json_tmp);
+  CHECK(std::string(json_tmp_bytes.begin(), json_tmp_bytes.end()) ==
+        json_sentinel);
+  CHECK(!std::filesystem::exists(data_dir / "cap_stale_json.json"));
+
+  auto meta_json = store.get_metadata("cap_stale_json");
+  REQUIRE(meta_json.has_value());
+  CHECK(meta_json->in_ram);
+  CHECK(!meta_json->persisted);
+
+  // 3. Removing stale .tmp files allows clean persistence with zero leftovers.
+  REQUIRE(std::filesystem::remove(stale_bin_tmp));
+  REQUIRE(std::filesystem::remove(stale_json_tmp));
+
+  {
+    auto slab = pool->acquire_capture();
+    REQUIRE(slab.has_value());
+    fill_deterministic_slab(*slab, 64, 33);
+    auto stored = store.store_capture(
+        std::move(*slab), make_test_summary("cap_stale_bin", 3000, 64));
+    REQUIRE(stored.has_value());
+    REQUIRE(store.flush_persistence(std::chrono::seconds(5)));
+  }
+
+  {
+    std::scoped_lock lock(cb_mutex);
+    REQUIRE(outcomes.size() == 3U);
+    CHECK(outcomes[2].id == "cap_stale_bin");
+    CHECK(outcomes[2].success);
+    CHECK(outcomes[2].bytes > kSoaBinHeaderSize);
+    CHECK(!outcomes[2].error.has_value());
+  }
+  CHECK(std::filesystem::exists(data_dir / "cap_stale_bin.bin"));
+  CHECK(std::filesystem::exists(data_dir / "cap_stale_bin.json"));
+  CHECK(!std::filesystem::exists(stale_bin_tmp));
+  CHECK(!std::filesystem::exists(data_dir / "cap_stale_bin.json.tmp"));
+
+  store.stop();
+  store.release_ram_slabs();
+}

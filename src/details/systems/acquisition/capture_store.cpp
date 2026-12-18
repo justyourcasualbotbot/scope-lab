@@ -1090,7 +1090,7 @@ struct MmapDeleter {
     const SoaBinHeader& header, const SlabHandle& slab) {
   const int raw_fd =
       ::openat(dir_fd, tmp_name.c_str(),
-               O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+               O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
   if (raw_fd < 0) {
     return std::unexpected(
         make_errno_error(AcquisitionErrorCode::PersistenceFailed,
@@ -1134,6 +1134,8 @@ struct MmapDeleter {
         make_errno_error(AcquisitionErrorCode::PersistenceFailed,
                          "Failed to atomically rename capture .bin file", err));
   }
+  // Best-effort directory fsync for crash-durable rename ordering.
+  (void)fsync_fd(dir_fd);
   return {};
 }
 
@@ -1142,7 +1144,7 @@ struct MmapDeleter {
     std::string_view json_text) {
   const int raw_fd =
       ::openat(dir_fd, tmp_name.c_str(),
-               O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+               O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
   if (raw_fd < 0) {
     return std::unexpected(make_errno_error(
         AcquisitionErrorCode::PersistenceFailed,
@@ -1178,6 +1180,8 @@ struct MmapDeleter {
         AcquisitionErrorCode::PersistenceFailed,
         "Failed to atomically rename capture .json sidecar", err));
   }
+  // Best-effort directory fsync for crash-durable rename ordering.
+  (void)fsync_fd(dir_fd);
   return {};
 }
 
@@ -1973,9 +1977,6 @@ AcquisitionResult<std::uint64_t> CaptureStore::write_capture_files(
     return std::unexpected(json_res.error());
   }
 
-  // Best-effort directory fsync for rename durability.
-  (void)fsync_fd(dir->fd.get());
-
   return layout->total_bytes + static_cast<std::uint64_t>(sidecar_json.size());
 }
 
@@ -2048,13 +2049,20 @@ AcquisitionResult<CaptureViewRef> CaptureStore::mmap_capture_from_disk(
 
   void* mapped = ::mmap(nullptr, map_length, PROT_READ, MAP_PRIVATE,
                         bin_file->fd.get(), 0);
+  if (mapped == MAP_FAILED) {
+    const int map_errno = errno;
+    bin_file->fd.reset();
+    return std::unexpected(
+        make_errno_error(AcquisitionErrorCode::PersistenceFailed,
+                         "Failed to mmap capture binary file", map_errno));
+  }
   // POSIX guarantees the mapping stays valid after closing the descriptor.
   bin_file->fd.reset();
 
-  if (mapped == MAP_FAILED || mapped == nullptr) {
+  if (mapped == nullptr) {
     return std::unexpected(
-        make_errno_error(AcquisitionErrorCode::PersistenceFailed,
-                         "Failed to mmap capture binary file", errno));
+        make_store_error(AcquisitionErrorCode::PersistenceFailed,
+                         "Failed to mmap capture binary file: null mapping"));
   }
 
   std::shared_ptr<const void> owner;
