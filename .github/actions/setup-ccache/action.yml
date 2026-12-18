@@ -16,8 +16,9 @@ runs:
       uses: actions/cache@v4
       with:
         path: ${{ github.workspace }}/.ccache
-        key: ${{ runner.os }}-ccache-${{ inputs.cache_key }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'deps.json') }}
+        key: ${{ runner.os }}-ccache-${{ inputs.cache_key }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'deps.json') }}-${{ github.sha }}
         restore-keys: |
+          ${{ runner.os }}-ccache-${{ inputs.cache_key }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'deps.json') }}-
           ${{ runner.os }}-ccache-${{ inputs.cache_key }}-
 
     - name: Ensure ccache and export compiler launcher
