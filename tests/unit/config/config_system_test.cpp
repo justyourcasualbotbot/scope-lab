@@ -763,16 +763,22 @@ TEST_CASE("ConfigSystem concurrent watcher, ReloadConfig, GetUiConfig and stop",
   REQUIRE(sys.start().has_value());
 
   std::atomic<bool> done{false};
+  std::atomic<bool> bad_theme{false};
+  std::atomic<bool> bad_poll_ms{false};
 
   std::thread reader([&]() {
     while (!done.load(std::memory_order_acquire)) {
       const auto snap = bus.send_request<UiConfigSnapshot>(
           GetUiConfig{}, {}, std::chrono::milliseconds{500});
       if (snap.has_value()) {
-        REQUIRE((snap->theme == "dark" || snap->theme == "light"));
+        if (snap->theme != "dark" && snap->theme != "light") {
+          bad_theme.store(true, std::memory_order_relaxed);
+        }
       }
       const auto settings = sys.settings();
-      REQUIRE(settings.watch_poll_ms >= 50);
+      if (settings.watch_poll_ms < 50) {
+        bad_poll_ms.store(true, std::memory_order_relaxed);
+      }
     }
   });
 
@@ -798,6 +804,9 @@ TEST_CASE("ConfigSystem concurrent watcher, ReloadConfig, GetUiConfig and stop",
   reloader.join();
   done.store(true, std::memory_order_release);
   reader.join();
+
+  REQUIRE_FALSE(bad_theme.load(std::memory_order_relaxed));
+  REQUIRE_FALSE(bad_poll_ms.load(std::memory_order_relaxed));
 
   REQUIRE(
       observer.ui_updated.wait_for_count(1, std::chrono::milliseconds{1000}));
