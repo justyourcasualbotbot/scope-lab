@@ -407,7 +407,7 @@ export interface ApiError {
   message: string;
   source: string;
   correlation_id: string;
-  recoverable: boolean;
+  severity: "recoverable" | "degraded" | "fatal";
 }
 /**
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema

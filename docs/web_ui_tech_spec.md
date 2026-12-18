@@ -1,22 +1,22 @@
 # web_ui_tech_spec.md — Technical Specification (Web/UI Guidelines)
 
-This document specifies how browser-based user interfaces are built for projects that follow `system_architecture_spec.md` (the architecture spec). It is a **companion document**: it applies only when a project includes a browser-based UI, and it is designed to be read alongside the architecture spec, never instead of it. When a project has no browser UI, this document is ignored in its entirety.
+This document specifies how browser-based user interfaces are built for any project in this family that exposes a browser transport surface — primarily paired with `system_architecture_spec.md` (for host-side services, operator consoles, and networked backends), or as a companion to `embedded_system_spec.md` (e.g. device/host web UIs and the Web Debug & Observability Tool in `embedded_system_spec.md` §15.1). It is a **companion document**: it applies only when a project includes a browser-based UI, and it is designed to be read alongside `base_tech_spec.md`, the matched language spec(s) (such as `typescript_tech_spec.md`), and its sibling architecture spec, never instead of them. When a project has no browser UI, this document is ignored in its entirety.
 
 This document is **domain-free and stack-free**. It describes layers, contracts, communication, and workflow for browser UIs. It mandates capabilities and contracts, never a specific programming language, framework, or tool. Where a concrete technology matters to a decision, the section lists the candidate options with selection criteria and a **recommended default** — the default is a starting position for the planning conversation, not a mandate.
 
 This document follows the same pattern as the architecture spec: universal defaults stated here, project-specific decision points marked explicitly, and all project-specific answers recorded in `docs/project_understanding.md`. The full catalog of planning-time questions — the questions an agent asks the project lead when a browser UI is in scope — is consolidated in Section 16. Every question carries its options and a recommendation, so the questioning rounds can be short: accept the default, or override with a reason.
 
-The boundary between the two specs is one line: **the architecture spec governs everything behind the transport surface; this spec governs everything in the browser; the API projection (Section 6) is the seam.** A concern that moves across that seam is a planning-time decision recorded in the project understanding — never improvised on either side.
+The boundary between the specs is one line: **the backend or bridge architecture spec (`system_architecture_spec.md` or `embedded_system_spec.md`) governs everything behind the transport surface; this spec governs everything in the browser; the API projection (Section 6) is the seam.** A concern that moves across that seam is a planning-time decision recorded in the project understanding — never improvised on either side.
 
 ## 0. Document Map — How This Doc Joins the Set
 
-This spec is a **universal companion**: like `system_architecture_spec.md`, it is written once and reused across projects. It does not add a per-project deliverable to the set; it adds a *decision surface* to the per-project docs that already exist. The set assembles in layers — base (`base_tech_spec.md`) → language spec(s) → architecture specs (this doc's parent, with its companions) — per `base_tech_spec.md` §1. Suggested row for the architecture spec's §0 map (the 1c architecture layer):
+This spec is a **universal companion**: like `system_architecture_spec.md` and `embedded_system_spec.md`, it is written once and reused across projects whenever a project exposes a browser transport surface (paired with `system_architecture_spec.md` for process-based backends, or with `embedded_system_spec.md` for device/host web UIs and the Web Debug & Observability Tool). It does not add a per-project deliverable to the set; it adds a *decision surface* to the per-project docs that already exist. The set assembles in layers — base (`base_tech_spec.md`) → language spec(s) (e.g. `typescript_tech_spec.md`) → architecture specs + companions (this doc) — per `base_tech_spec.md` §1, leaving a **selection record** at `docs/spec_selection.md` (which specs were matched and why, what was rejected, plus the planning reuse/extend/create library inventory per `base_tech_spec.md` §8) that seeds doc 2. Row `1c` in the layered family map:
 
 | # | Document | Path | Scope | Created |
 |---|---|---|---|---|
-| 1c | web_ui_tech_spec.md (this doc) | `docs/web_ui_tech_spec.md` | Universal web/UI guidelines — browser UI layers, transport binding, contract, config, workflow | Once, reused across projects — applies only when a browser UI is in scope |
+| 1c | web_ui_tech_spec.md (this doc) | `docs/web_ui_tech_spec.md` | Universal web/UI guidelines — browser UI layers, transport binding, contract, config, workflow (paired with `system_architecture_spec.md` or `embedded_system_spec.md`) | Once, reused across projects — applies only when a browser UI is in scope |
 
-**How per-project answers flow.** When a project's scope includes a browser UI, the questioning rounds for `project_understanding.md` (doc 2) work through this spec's Section 16 catalog. The answers — stack choices, binding rules, UX systems, serving model — are recorded in a dedicated `## UI` section of the project understanding (suggested skeleton in §16.3). From there, `project_plan.md` treats UI work like any other work: phased, staged, task-briefed under the architecture spec's §16 discipline.
+**How per-project answers flow.** When a project's scope includes a browser UI, doc 2 (`project_understanding.md`) reads the assembled spec set and `docs/spec_selection.md`, and its questioning rounds work through this spec's Section 16 catalog (inheriting concrete toolchain defaults from `typescript_tech_spec.md` when that language spec is in the set, §16.1–§16.2). The answers — stack choices, binding rules, UX systems, serving model — are recorded in a dedicated `## UI` section of the project understanding (suggested skeleton in §16.3). From there, `project_plan.md` treats UI work like any other work: phased, staged, task-briefed under `system_architecture_spec.md` §16's (and `base_tech_spec.md` §9's) discipline.
 
 **What this spec does NOT create.** No new per-project doc, no new log, no parallel plan — with one named exception: when D10(b) applies, the API projection is maintained as `docs/api_projection.md`, a contract artifact owned by the transport surface's plan stages and listed in the architecture spec's `docs/` layout (its §16.3) like any other planning artefact. Nothing else new appears. The UI is built by the same phases, gates, and task templates as the rest of the system. Where the architecture spec's four-gate model (§16.8) applies to a UI stage, the gates apply unchanged — Section 12 of this spec defines what "build" and "unit tests" mean for a UI artifact, and gate 4 (user testing) is, for a UI, the most natural gate in the model: the user clicks through the app.
 
@@ -95,7 +95,7 @@ This mirrors the architecture spec's own consumer rule. User code sees only the 
 > ```
 > The second version cannot be tested without a network, cannot survive a transport change (HTTP → WS, port change, auth addition), and duplicates state the state layer should own.
 
-**Physical layout.** The UI codebase lives under `ui/` at the project root — matching the directory the architecture spec's §16.3 layout already reserves — and builds to `ui/dist/`, the deployable static artifact (Section 13). That project root is the app: root directory = app name = repo name, and the app repository lives in the lead's GitHub account (the architecture spec's §17.2 repository topology). The canonical internal layout is fixed in Section 4.
+**Physical layout.** When matched, this spec owns the top-level `ui/` directory at the project root (per `system_architecture_spec.md` §16.3's rule that matched companion specs own their own top-level directories) — the UI codebase lives under `ui/` and builds to `ui/dist/`, the deployable static artifact (Section 13). That project root is the app: root directory = app name = repo name, and the app repository lives in the lead's GitHub account (`base_tech_spec.md` §3; `system_architecture_spec.md` §17.2 repository topology). The canonical internal layout is fixed in Section 4.
 
 ## 2. Core Principles
 
@@ -147,7 +147,7 @@ The UI never invents second names for contract concepts. If the backend calls th
 
 Every fallible UI operation — command submission, stream connection, config load, contract parse — produces a typed, displayable error value. Nothing throws past a layer boundary; nothing fails silently; no view is ever left in a state with no explanation.
 
-The wire error shape mirrors the architecture spec's `Error<Code>` (§2.7): a stable `code` the UI can branch on, optional human-readable `message` and `source`, the `correlation_id` that ties the failure to the attempt, and a `recoverable` hint where the backend knows one. Section 11 defines how these become pixels: the display map, severity mapping, and the never-blank-screen rule.
+The wire error shape mirrors the architecture spec's `Error<Code>` (§2.7, §11.2–§11.3): a stable `code` the UI can branch on, an optional `severity` (`"recoverable" | "degraded" | "fatal"`) carrying the backend's three-level classification, optional human-readable `message` and `source`, and the `correlation_id` that ties the failure to the attempt. Section 11 defines how these become pixels: the display map, severity mapping, and the never-blank-screen rule.
 
 ### 2.5 The UI Is Deployment-Agnostic
 
@@ -169,7 +169,7 @@ This spec mandates **nothing** about language, framework, or tooling. It mandate
 2. **A component model with declarative rendering.** Views are functions of state, not manual DOM surgery.
 3. **A reactive state mechanism.** State changes reach the views without hand-wired refresh calls (§8.2's unidirectional flow must be expressible naturally).
 4. **A build that emits static artifacts** with content-hashed filenames (§13.1).
-5. **A lockfile** — dependency pins are committed, exactly as `deps.json` pins are in the architecture spec (§13). "It worked with the versions I had" is not a build.
+5. **A lockfile-backed authoritative manifest** — dependency pins are committed in the UI's native manifest + lockfile (e.g. `ui/package.json` + `pnpm-lock.yaml`), following `base_tech_spec.md` §8's one-authoritative-manifest-per-dependency rule with shared machine caches under `$WS_ROOT/ws-cache/`. "It worked with the versions I had" is not a build.
 
 ### D1 — UI language
 
@@ -204,20 +204,28 @@ Options: a dev-server + bundler toolchain (instant HMR, static output — the de
 
 **Recommended default:** dev-server + bundler. The dev proxy to the backend (§13.2) and the content-hashed static output (§13.1) are non-negotiable deliverables; pick whichever tool provides both with the least ceremony.
 
+**Workspace containerization (`ws-workspaces`).** Projects decide at planning time whether the UI build and dev toolchain runs inside a shared containerized workspace from the `ws-workspaces` GitHub organisation (e.g. `ws-workspaces/web-ts-vite`, cloned directly into `$WS_ROOT/ws-workspaces/<workspace>/` and mounting `$WS_ROOT/ws-cache/`) or on a pinned host toolchain. During planning, scan both `$WS_ROOT/ws-workspaces/` and `gh repo list ws-workspaces` before authoring any new workspace container (`base_tech_spec.md` §3, §8), and record the container-vs-host decision in `project_understanding.md`.
+
 ### D5 — Package manager & pin policy
 
-One package manager for the project, lockfile committed, registry pinned. Dependencies are added deliberately: every new dependency is justified in the task brief that adds it, the same way `deps.json` entries are justified (architecture spec §13.3). Transitive security audits run in CI alongside the linter (D6).
+One package manager for the project, lockfile committed, registry pinned. Under `base_tech_spec.md` §3 & §8's **one-authoritative-manifest-per-dependency** rule:
+
+- **Sole authoritative manifest for UI packages:** the UI's native lockfile-backed manifest (`ui/package.json` + lockfile, e.g. `pnpm-lock.yaml`, or root `package.json` in a UI-only project) is the single authoritative manifest for every UI dependency — both third-party packages and promoted reusable UI base libraries. Shared machine caches live under `$WS_ROOT/ws-cache/` (e.g. `$WS_ROOT/ws-cache/pnpm`), never copied into the project's source tree.
+- **Multi-language `deps.json` index:** in multi-language repositories, root `deps.json` indexes the UI manifest via its top-level `native_manifests` map (e.g. `"ui": "ui/package.json"`) without duplicating any UI package pins, so `$WS_ROOT/ws-tools/sync` stays the single hydration entry point and phase-gate lifecycle reviews have one starting point.
+- **Deliberate additions & CI audits:** dependencies are added deliberately in manifest commits; every new dependency is justified in the task brief that adds it, the same way `deps.json` entries are justified (`system_architecture_spec.md` §13.3). Transitive security audits run in CI alongside the linter (D6).
+- **Reusable UI base libraries (`base_tech_spec.md` §8):** any reusable UI primitive or shell library (e.g. `ws-ui-shell-typescript`, `ws-ui-*-typescript`) follows `base_tech_spec.md` §8 end to end: developed in a standalone out-of-tree workshop repository outside `<project-root>/` (never linked from the workshop into the project build), promoted to `ws-base-libs` at first use with a pinned tag, and consumed through the UI's native lockfile-backed manifest identically to third-party packages. Before creating any UI base lib, run the **two mandatory live GitHub org inventory checkpoints** — checking both `$WS_ROOT/{ws-libs,ws-cache,ws-workspaces,ws-sandboxes}` and `gh repo list ws-base-libs`, `ws-workspaces`, `ws-sandboxes` by capability and language across both `<language>`-suffixed and legacy un-suffixed repos: (1) once during planning (recorded in `docs/spec_selection.md` and ratified in `docs/project_understanding.md`), and (2) before creating any base lib mid-project (with explicit lead sign-off). Phase-gate library lifecycle reviews (`base_tech_spec.md` §8) verify pin hygiene, unmerged extension branches, continued justification, and workshop cleanliness at every phase gate.
 
 ### D6 — Code quality tooling
 
 Formatter + linter + typecheck exist as **one canonical command**. There is one way to format, one place to fix, zero style debates in review.
 
-**Canonical command set (mirrors architecture spec §3.1).** Every surface — README, task briefs, user-test checklists, CI — invokes the same scripts; no surface invents its own invocation:
+**Canonical command set (mirrors architecture spec §3.1).** Every surface — README, task briefs, user-test checklists, CI — invokes the same scripts; no surface invents its own invocation. In multi-language repositories where another language owns top-level `scripts/build.sh`, browser UI scripts are scoped to `scripts/{generate,build,test,lint,dev}_ui.sh` so they never collide with backend or firmware scripts; standalone UI-only projects may use `scripts/{generate,build,test,lint,dev}.sh`:
 
-> **Good:**
+> **Good (multi-language repo; UI-only repos may drop the `_ui` suffix):**
 > ```text
+> scripts/generate_ui.sh       # projection/schemas → contract types (when D11 generates them)
 > scripts/build_ui.sh          # clean static build into ui/dist/
-> scripts/test_ui.sh           # unit + contract tests
+> scripts/test_ui.sh           # unit + contract tests (with finite timeouts)
 > scripts/lint_ui.sh           # format check + lint + typecheck
 > scripts/dev_ui.sh            # dev server, proxied to the backend
 > ```
@@ -251,14 +259,14 @@ ui/
 └── README.md
 ```
 
-**Boundary rules** (enforced by the toolchain where possible — lint rules on import paths are the UI's equivalent of CMake include-path scoping):
+**Boundary rules** (enforced by the toolchain where possible — lint rules on import paths are the UI's equivalent of build-enforced public/internal scoping):
 
 1. `views/` never imports `client/` — a component that opens a socket is a layering defect (§1's Good/Bad).
 2. `client/` never imports `state/` or `views/` — the client is a library: give it envelopes, get back results and callbacks.
-3. `types/` imports nothing — it is data definitions only, no logic, mirroring the architecture spec's rule for type headers (§7.6: "types and constexpr helpers only").
+3. `types/` imports nothing — it is data definitions only, no logic, mirroring the architecture spec's rule for shared-type surfaces (§7.6: "types and compile-time helpers only").
 4. Each layer's `details/` is private to that layer.
 5. Third-party UI dependencies are imported where they are used — except any dependency that *talks to the backend* (HTTP client, WS wrapper, auth helper): those are wrapped by exactly one module inside `client/`, mirroring the architecture spec's "any third-party lib that crosses system boundaries is wrapped by exactly one system" (§1).
-6. `shell/` is the composition root — the one place that wires `state/`, `client/`, `types/`, and `ui-kit/` together at bootstrap (the UI's `main.cpp`, §7.1). It contains no business rendering: that is `views/`' job.
+6. `shell/` is the composition root — the one place that wires `state/`, `client/`, `types/`, and `ui-kit/` together at bootstrap (the UI's user entry point, `system_architecture_spec.md` §7.3; §7.1). It contains no business rendering: that is `views/`' job.
 7. `ui-kit/` is presentational only — it imports `types/` and nothing else, never `client/`, `state/`, or `views/`.
 
 > **Good** — the pending-command lifecycle lives once, in `state/`:
@@ -310,7 +318,7 @@ Every command the UI sends carries the bus envelope from the architecture spec (
 }
 ```
 
-The envelope carries the architecture spec's full command header (§5.4) — `type`, `source`, `timestamp`, `correlation_id`, `expects_response`, and the optional `target` (absent here: UI commands are addressed through the transport surface, which routes them).
+The envelope carries the architecture spec's full command header (§5.4) — `type`, `source`, `timestamp`, `correlation_id`, `expects_response`, and the optional `target` (absent here: UI commands are addressed through the transport surface, which routes them). By default across this family, wire envelope and payload fields use `snake_case`, timestamps use ISO-8601 UTC strings, and command types use imperative `PascalCase`; the project's API projection/schema (§6) is the project-level tiebreaker if a project overrides any wire encoding or casing.
 
 Normative rules:
 
@@ -331,7 +339,7 @@ UI: projection applies order.created; pending entry resolves; view renders confi
 
 ### 5.3 Receiving Events — the Projection Registry
 
-Events arrive on the subscribed topics the projection declares, in the wire envelope below — the architecture spec's event structure (§5.3) projected per §5.5's wire rules. Both envelopes (§5.2's commands and these events) carry the universal header fields — `type`, `source`, `timestamp`, `correlation_id` — with `payload` as plain owning data:
+Events arrive on the subscribed topics the projection declares, in the wire envelope below — the architecture spec's event structure (§5.3) projected per §5.5's wire rules. Both envelopes (§5.2's commands and these events) carry the universal `snake_case` header fields — `type`, `source`, `timestamp` (ISO-8601 UTC by default), `correlation_id` — with lowercase dot-case past-tense event names (e.g. `"order.created"`) and `payload` as plain owning data (with the API projection/schema as the project-level tiebreaker):
 
 ```json
 {
@@ -379,9 +387,10 @@ The UI-side echo of the architecture spec's §5.8: everything crossing the wire 
 
 - **Payloads are plain structures**: no functions, no class instances, no circular references. If a type cannot be round-tripped through the wire unchanged, it is not a wire type — it belongs in `details/`.
 - **Nulls are explicit**: omit the field or use `null` — never an undefined/absent ambiguity for consumers to guess at.
-- **Timestamps are ISO-8601 UTC strings**; the UI formats to the user's locale at render time, never before.
-- **Enums are stable string literals** matching the backend's names (`"CARD_DECLINED"`, not `3`) — greppable, diffable, self-documenting in logs.
-- **Error payloads** mirror `Error<Code>`: `{ code, message?, source?, correlation_id?, recoverable? }`. The `code` is the stable key the UI branches on; `message` is display text, **never parsed** — the moment logic depends on the text of a message, the backend can no longer fix a typo.
+- **Wire JSON field casing is `snake_case` by default** across envelopes and payloads (`correlation_id`, `expects_response`, `order_id`), matching `system_architecture_spec.md` §5.3–§5.4; the API projection/schema (§6) is the project-level tiebreaker if a project opts into another convention.
+- **Timestamps are ISO-8601 UTC strings** by default (the API projection/schema is the project-level tiebreaker if a numeric epoch format is chosen); the UI formats to the user's locale at render time, never before.
+- **Enums and error codes are stable string literals** matching the backend's names (`"CardDeclined"`, not `3` — `PascalCase` by default to match the family's language specs, with the API projection fixing the exact wire spelling per project) — greppable, diffable, self-documenting in logs.
+- **Error payloads** mirror `Error<Code>` and `system_architecture_spec.md` §11.2–§11.3: `{ code, severity?, message?, source?, correlation_id? }` where `severity` is `"recoverable" | "degraded" | "fatal"` (on wire failure events, `correlation_id` may sit on the outer event envelope alongside `error: { code, severity, message?, source? }`, as fixed by the projection). The `code` is the stable key the UI branches on; `message` is display text, **never parsed** — the moment logic depends on the text of a message, the backend can no longer fix a typo.
 
 ### 5.6 Reconnection and Resilience
 
@@ -416,7 +425,7 @@ If a view needs something not in the projection, the projection grows first — 
 
 ### 6.3 The Error Display Map
 
-The UI maintains one table mapping every projected error code to its presentation: a user-safe message key and a severity route. Unknown codes hit the fallback: generic message + detail disclosure (§11.3). The map is UI code, but its keys come from the projection — when the projection adds a code, the map is updated in the same change that regenerates the client. This is the same discipline as the architecture spec's catalog policy: two places, one change, no drift.
+The UI maintains one table mapping every projected error code to its presentation: a user-safe message key and a severity route (`"recoverable" | "degraded" | "fatal"`, aligned with §11.2). Unknown codes hit the fallback: generic message + detail disclosure (§11.3), honoring the wire payload's `severity` when present. The map is UI code, but its keys come from the projection — when the projection adds a code, the map is updated in the same change that regenerates the client. This is the same discipline as the architecture spec's catalog policy: two places, one change, no drift.
 
 ### 6.4 Contract Versioning and the Change Checklist
 
@@ -434,9 +443,9 @@ Within a version, surface changes are **additive**: new topics, new optional fie
 
 ## 7. App Shell and Navigation
 
-### 7.1 The Bootstrap — the UI's `main.cpp`
+### 7.1 The Bootstrap — the UI's User Entry Point
 
-The shell bootstrap is the analogue of the architecture spec's ~15-line `main.cpp` (§7.3): it starts the world and does nothing else. Roughly:
+The shell bootstrap is the UI's user entry point (`system_architecture_spec.md` §7.3) — a thin ~15-line composition root that starts the world and does nothing else. Roughly:
 
 ```text
 bootstrap():
@@ -566,17 +575,17 @@ Every async view implements `loading | empty | error | data`. **No blank screens
 
 ### 11.2 Severity Mapping
 
-Backend error categories (architecture spec §11.3) map to UI presentations:
+Backend error categories (`system_architecture_spec.md` §11.2–§11.3) — carried on the wire as `severity: "recoverable" | "degraded" | "fatal"` — map directly to UI presentations:
 
-| Situation / severity | Presentation | Recovery affordance |
+| Situation / wire `severity` | Presentation | Recovery affordance |
 |---|---|---|
-| Recoverable — a command failed, a timeout fired | Inline, at the action site: message + what to do | **Retry** re-sends with a fresh correlation id |
-| Degraded — stream disconnected, stale data, partial capability | Persistent banner at shell level | Reconnect / refresh snapshot; the rest of the UI stays usable |
-| Fatal — config failed to load, boot contract violated | Full-screen state; the app cannot proceed | Reload; detail disclosure for support (§11.3) |
+| `"recoverable"` — a command failed, a timeout fired | Inline, at the action site: message + what to do | **Retry** re-sends with a fresh correlation id |
+| `"degraded"` — stream disconnected, stale data, partial capability | Persistent banner at shell level | Reconnect / refresh snapshot; the rest of the UI stays usable |
+| `"fatal"` — config failed to load, boot contract violated | Full-screen state; the app cannot proceed | Reload; detail disclosure for support (§11.3) |
 
 ### 11.3 Presenting Backend Errors
 
-The display map (§6.3) turns `{code, message?, source?, correlation_id?, recoverable?}` into pixels:
+The display map (§6.3) turns `{ code, severity?, message?, source?, correlation_id? }` (where `severity` is `"recoverable" | "degraded" | "fatal"`) into pixels:
 
 1. Look up `code` in the display map → user-safe message + severity route.
 2. **Unknown code** → generic message ("Something went wrong") + a **detail disclosure** containing the raw `message`, `source`, `correlation_id`, and timestamp. The disclosure exists so a user pasting its contents to support is instantly actionable — the correlation id is copyable.
@@ -588,27 +597,27 @@ The display map (§6.3) turns `{code, message?, source?, correlation_id?, recove
 
 ## 12. Testing the UI
 
-The UI joins the architecture spec's testing discipline (§6.4) and its four-gate model (§16.8) — it does not invent its own. The universal rules below say **what must be testable**; the project's `testing_spec.md` (doc 3) says when, how, and on which gates, exactly as it does for C++ code.
+The UI joins the family's testing discipline (`base_tech_spec.md` §13; `system_architecture_spec.md` §6.4) and its four-gate model (`base_tech_spec.md` §9; `system_architecture_spec.md` §16.8) — it does not invent its own. Time is a test dimension (`base_tech_spec.md` §13): every test that can hang carries an explicit finite timeout, and performance budgets (D14) are verified with explicit headroom. The universal rules below say **what must be testable**; the project's `testing_spec.md` (doc 3) says when, how, and on which gates, exactly as it does for backend or firmware code.
 
 ### 12.1 Three Levels
 
-1. **Contract tests** — the transport client and projection registry against a scripted mock transport: envelope shapes (§5.2), correlation lifecycle (send → resolve; timeout → terminal; late response → dropped and logged), reconnection → re-snapshot (§5.6), registry topic → projection updates (§5.3). This level is the UI's equivalent of testing a system standalone against an in-process bus — no real backend, no network, deterministic.
-2. **View tests** — a view renders all four states (§11.1) from given projection inputs; the error display map resolves known codes and the fallback handles unknown ones (§11.3); keyboard paths work; a11y names exist. No network — state comes from fixtures shaped by the contract types.
-3. **End-to-end smoke** — the real backend, real transport: the happy path and one failure path of each critical flow. Deliberately shallow: it exists to catch integration drift (auth, proxying, serving, contract pairing), not to re-test logic the lower levels already own.
+1. **Contract tests** — the transport client and projection registry against a scripted mock transport: envelope shapes (§5.2), correlation lifecycle (send → resolve; timeout → terminal; late response → dropped and logged), reconnection → re-snapshot (§5.6), registry topic → projection updates (§5.3). This level is the UI's equivalent of testing a system standalone against an in-process bus — no real backend, no network, deterministic, running under explicit finite per-test and hook timeouts (with deterministic fake timers wherever command timeouts, reconnect backoff, or render-cadence batching are exercised).
+2. **View tests** — a view renders all four states (§11.1) from given projection inputs; the error display map resolves known codes and the fallback handles unknown ones (§11.3); keyboard paths work; a11y names exist. No network — state comes from fixtures shaped by the contract types, running under the same explicit finite per-test and hook timeouts so no dangling promise or open handle can stall CI.
+3. **End-to-end smoke** — the real backend, real transport: the happy path and one failure path of each critical flow. Deliberately shallow: it exists to catch integration drift (auth, proxying, serving, contract pairing), not to re-test logic the lower levels already own. Every e2e test, navigation, and action runs under explicit finite timeouts so stalled backends or missing elements fail loudly instead of hanging.
 
 ### 12.2 Tooling and Targets
 
-**D19 — test tooling & browser targets.** Runner and e2e tool are free choices; the recommendation is: the same runner for levels 1–2, one e2e tool for level 3, and an **evergreen browser policy** — current and previous major versions of the evergreen browsers (plus any explicit customer requirement, recorded). CI runs levels 1–2 on every change and level 3 on stage/phase gates, mirroring how the architecture spec scopes integration tests to gates 3–4.
+**D19 — test tooling & browser targets.** Runner and e2e tool are free choices; the recommendation is: the same runner for levels 1–2 (configured with explicit finite per-test and hook timeouts), one e2e tool for level 3 (configured with explicit finite per-test and action timeouts), and an **evergreen browser policy** — current and previous major versions of the evergreen browsers (plus any explicit customer requirement, recorded). Explicit timeout budgets and any CI performance-budget thresholds (D14) are recorded in `project_understanding.md` and `testing_spec.md`. CI runs levels 1–2 on every change and level 3 on stage/phase gates, mirroring how the architecture spec scopes integration tests to gates 3–4.
 
 ### 12.3 Always-Tested List
 
 Whatever the tooling, these behaviors are pinned by tests in every project:
 
 - Unknown error code → fallback presentation (the map's default arm).
-- Disconnect → stale indicator; reconnect → re-snapshot → consistent view.
+- Disconnect → stale indicator; reconnect → re-snapshot → consistent view (verified within finite test timeouts).
 - Every view's four states render (even if only via fixtures).
 - Config fail-loud behavior (§14.2) — an invalid Tier 1 key is visible in dev.
-- Command timeout → terminal state → retry affordance.
+- Command timeout → terminal state → retry affordance (verified deterministically within finite test timeouts).
 
 ### 12.4 The Four Gates on a UI Artifact
 
@@ -616,16 +625,18 @@ The architecture spec's gates (§16.8) map onto UI checkpoints as follows; a UI 
 
 | Gate | For a UI artifact |
 |---|---|
-| 1 — Build | Clean static build into `ui/dist/` **plus** the lint/format/typecheck pass — the canonical `scripts/*_ui.sh` set (§3, D6), one invocation everywhere |
-| 2 — Unit tests | Levels 1–2 (contract tests + view tests) passing |
-| 3 — Integration | Level 3 (end-to-end smoke) passing against the real backend |
-| 4 — User test | The user clicks through the real app against the real backend from the user-test checklist — the gate-4 checklist grows per §16.8's phase-scoped cadence |
+| 1 — Build | Clean static build into `ui/dist/` **plus** the lint/format/typecheck pass — the canonical `scripts/*_ui.sh` set (or `scripts/*.sh` in UI-only repos; §3, D6), one invocation everywhere |
+| 2 — Unit tests | Levels 1–2 (contract tests + view tests) passing within explicit finite per-test and hook timeouts |
+| 3 — Integration | Level 3 (end-to-end smoke) passing against the real backend within explicit finite e2e timeouts |
+| 4 — User test | The user clicks through the real app against the real backend from the user-test checklist — the gate-4 checklist grows per §16.8's phase-scoped cadence (`base_tech_spec.md` §13) |
+
+**Phase-gate pass criteria (`base_tech_spec.md` §9; `system_architecture_spec.md` §16.8).** A phase containing UI work closes its phase gate only when: (1) every constituent task has closed gates 1–2 and every constituent stage has closed its stage gate (including gate 3 e2e smoke where applicable), (2) the phase's library lifecycle review has run across the UI's native lockfile-backed manifest and any reusable UI base libraries (pin hygiene, branch-ref register, continued justification, and workshop cleanliness — `base_tech_spec.md` §8), (3) the lead has executed and signed off on the accumulated phase-scoped gate-4 user-test checklist against the running app, and (4) the closing commit is tagged.
 
 ## 13. Build, Serving, and Deployment
 
 ### 13.1 The Artifact
 
-The build emits **static files with content-hashed filenames** into `ui/dist/` — gitignored, rebuilt by `scripts/build_ui.sh` (D6), never hand-edited. One build serves all environments (§2.5): the artifact contains no environment names, no baked API URLs, no per-deployment branches.
+The build emits **static files with content-hashed filenames** into `ui/dist/` — gitignored, rebuilt by `scripts/build_ui.sh` (or `scripts/build.sh` in UI-only repos; D6), never hand-edited. One build serves all environments (§2.5): the artifact contains no environment names, no baked API URLs, no per-deployment branches.
 
 ### 13.2 Serving
 
@@ -633,7 +644,7 @@ The build emits **static files with content-hashed filenames** into `ui/dist/` �
 
 | Option | Fits | Notes |
 |---|---|---|
-| **Transport system serves `ui/dist/`** (recommended default) | Operator consoles, internal tools, single-deployment products | Zero extra infrastructure — the transport surface ships the UI the way it ships the API. Matches the architecture spec's §16.3 note. |
+| **Transport system serves `ui/dist/`** (recommended default) | Operator consoles, internal tools, single-deployment products | Zero extra infrastructure — the transport surface ships the UI the way it ships the API, serving the `ui/dist/` artifact owned by this spec (§1, §4). |
 | Separate static host / CDN | Public traffic, many concurrent users, geographic spread | The artifact is still environment-agnostic; only config (§13.3) and cache headers change. |
 | Dev server with proxy | Development only | Proxies API + streams to the backend, so dev paths equal prod paths. |
 
@@ -669,13 +680,13 @@ The UI declares its config schema: every key, its type, its default, and whether
 
 **Where `config/ui.json` lives.** It is a UI-owned Tier-1 file: it ships with the UI artifact and is served by the transport surface (§13.3); the UI's config module is its sole reader and validator (this section). If hot changes are in scope, the project decides at planning time which watcher emits `config.changed` for it — the transport surface or the architecture's config system — and records that in the project understanding's UI section (§16.3); the UI consumes the diff the same way either way (§5.3).
 
-### 14.2 Fail Loud (mirrors architecture spec §8.3, with one declared softening)
+### 14.2 Fail Loud (mirrors architecture spec §8.3, with one declared browser deviation)
 
-The architecture spec's fail-loud rule is reject-and-report: a bad value is refused, named, and escalated — never silently ignored. The UI applies exactly that rule to everything the user controls, and deliberately softens only the one case where rejection is impossible:
+`base_tech_spec.md` §7 (and `system_architecture_spec.md` §8.3) fixes the family's fail-loud rule: a non-whitelisted or invalid value is rejected and named — never silently ignored. The UI applies that rule without softening to everything the user controls, and records one **explicit deliberate browser deviation from `base_tech_spec.md` §7** (per `base_tech_spec.md`'s preamble) for Tier 1 runtime config where aborting backend startup is impossible:
 
-- **Tier 2 (user preferences) — the architecture's semantics, no softening.** Writes go only to whitelisted keys; an unknown key is **rejected and surfaced** (a visible error, never a swallowed log) — the whitelist is never a silent filter. This is the direct analogue of the architecture spec's user-override whitelist (its §8.3 fail-loud clause, which is aimed at the user tier — and this spec follows that placement).
-- **Unknown Tier 1 key** → development: console error + visible indicator; production: a visible degraded-config indicator + log, then continue with the default. This is the one softening, stated as such: a browser cannot abort startup the way the app does on a rejected override, and a blank screen for one stray key is a worse failure than a degraded banner — but the degradation is *shown*, never logged-only. Silently ignoring it would convince the operator a setting took effect when it didn't — the exact failure the architecture spec rejects.
-- **Invalid value** → fall back to the default + log + the same visible indicator; never accept-and-guess.
+- **Tier 2 (user preferences) — strict `base_tech_spec.md` §7 semantics, no deviation.** Writes go only to whitelisted keys; an unknown key is **rejected and surfaced** (a visible error, never a swallowed log) — the whitelist is never a silent filter. This is the direct analogue of the architecture spec's user-override whitelist (its §8.3 fail-loud clause, which is aimed at the user tier — and this spec follows that placement).
+- **Unknown Tier 1 key *(deliberate browser deviation from `base_tech_spec.md` §7)*** → development: console error + visible indicator; production: a mandatory visible degraded-config indicator + structured log, then continue with the Tier 0 default. **Rationale:** a browser tab cannot abort backend startup the way a backend process aborts `initialize()` on a rejected config, and turning one stray Tier 1 key into a blank fatal screen is a worse operator failure than a degraded banner — but the degradation is **always shown**, never logged-only. Silently ignoring it would convince the operator a setting took effect when it didn't — the exact failure `base_tech_spec.md` §7 forbids.
+- **Invalid Tier 1 value** → fall back to the Tier 0 default + structured log + the same mandatory visible degraded-config indicator; never accept-and-guess.
 
 ### 14.3 Reload Semantics (mirrors §8.4's `requires_restart`)
 
@@ -763,7 +774,8 @@ This section is the document's ask-the-user centerpiece: every decision point ma
 ### 16.1 How to Run the Rounds
 
 - **Targeted, not exhaustive** — the same rule the architecture spec sets for questioning rounds (§0.1). Two to four rounds: round one covers scope and stack (Group A + the serving model D20, which shapes everything); round two covers contract binding and state (Groups B–C); round three covers UX systems and testing (Groups D–E); leftovers close in a final pass.
-- **Stack acceptance comes first (architecture spec §0.1).** Before the UI rounds, the lead's stack state — full, partial, or none — is established and the stack is reviewed with options, a recommendation, and stated concerns; the lead decides, the discussion is mandatory. Group A's answers fill in the UI slice of that accepted stack, and any place where the UI stack sits badly against the accepted backend stack (contract generation, shared languages, serving model) is exactly the kind of concern the acceptance discussion must surface.
+- **Stack acceptance comes first (`base_tech_spec.md` §2; `system_architecture_spec.md` §0.1 — dual-entry rule).** Stack acceptance is settled at the first point it is needed: normally doc 2's first round, or during doc 1's assembly whenever the language layer cannot close without it (because language specs follow the project's languages). In either case, the lead's stack state — full, partial, or none — is established and the stack is reviewed with options, a recommendation, and stated concerns; the lead decides, the discussion is mandatory (an *accepted* stack, not an *agreed* one), and the decision, options considered, and any stated objections are recorded in `project_understanding.md`. When stack acceptance happened during doc 1's assembly, doc 2's first round **ratifies** it (re-stating the decision and its recorded objections) rather than re-opening it, unless the lead explicitly revisits. Group A's answers fill in the UI slice of that accepted stack, and any place where the UI stack sits badly against the accepted backend stack (contract generation, shared languages, serving model) is exactly the kind of concern the acceptance discussion must surface.
+- **Language-spec defaults handoff (`typescript_tech_spec.md`).** When `typescript_tech_spec.md` is also in the assembled spec set, it supplies the concrete defaults for **D1** (TypeScript 5.x strict ESM), **D4** (Vite + `tsc --noEmit`), **D5** (`pnpm` + committed `pnpm-lock.yaml` + `$WS_ROOT/ws-cache/pnpm`), **D6** (Biome + `tsc --noEmit` via canonical scripts), and **D19** (Vitest + one e2e tool with finite timeouts, evergreen browser policy) — doc-2 questioning rounds inherit those defaults rather than re-asking them unless the lead overrides.
 - **Every question arrives with its options and a recommendation** — the lead accepts a default or overrides with a reason. This spec's recommended defaults are chosen so that accepting all of them yields a coherent, conservative product.
 - **Every answer is recorded in the project understanding before doc 2 is accepted** — the self-sufficiency rule (§0): no later work depends on conversation history.
 - **Unanswered items default to the recommendation and are flagged** as `assumed default` in the project understanding — visible assumptions, never silent ones.
@@ -774,12 +786,12 @@ This section is the document's ask-the-user centerpiece: every decision point ma
 
 | ID | Question | Options (condensed) | Recommended default |
 |---|---|---|---|
-| D1 | UI language | Typed-to-JS language / untyped JS | Typed |
+| D1 | UI language *(concrete default supplied by `typescript_tech_spec.md` when in set)* | Typed-to-JS language / untyped JS | Typed |
 | D2 | Component model / framework | vdom libs / fine-grained reactivity / framework-free | Team's existing expertise; else vdom for forms-heavy, fine-grained for stream-dense |
 | D3 | State approach | Server-state projection layer + local view state / single store / component-local only | Dedicated projection layer |
-| D4 | Build tooling | Dev-server + bundler / framework toolchain / no-build ESM | Dev-server + bundler |
-| D5 | Package manager & pins | npm / pnpm / yarn — lockfile committed | One manager + committed lockfile |
-| D6 | Quality tooling | Formatter + linter + typecheck as one command | Canonical `scripts/*_ui.sh` set |
+| D4 | Build tooling & workspace container *(concrete default supplied by `typescript_tech_spec.md` when in set)* | Dev-server + bundler / framework toolchain / no-build ESM; `ws-workspaces` container (e.g. `web-ts-vite`) vs. pinned host | Dev-server + bundler; scan `$WS_ROOT/ws-workspaces/` and `gh repo list ws-workspaces` during planning |
+| D5 | Package manager, pins & UI base libs *(concrete default supplied by `typescript_tech_spec.md` when in set)* | npm / pnpm / yarn — sole authoritative native manifest + committed lockfile (`$WS_ROOT/ws-cache/`); root `deps.json` `native_manifests` index in multi-language repos | One manager + committed lockfile; UI base libs via `ws-base-libs` after two-checkpoint inventory |
+| D6 | Quality tooling & canonical scripts *(concrete default supplied by `typescript_tech_spec.md` when in set)* | Formatter + linter + typecheck as one command | Canonical `scripts/*_ui.sh` set (or `scripts/*.sh` in UI-only repos) |
 
 **Group B — Contract & Communication** (§5, §6)
 
@@ -812,7 +824,7 @@ This section is the document's ask-the-user centerpiece: every decision point ma
 
 | ID | Question | Options (condensed) | Recommended default |
 |---|---|---|---|
-| D19 | Test tooling & browser targets | Runner choice / e2e tool / evergreen vs explicit browser list | One runner for L1–2, one e2e tool, evergreen + recorded extras |
+| D19 | Test tooling, finite timeouts & browser targets *(concrete default supplied by `typescript_tech_spec.md` when in set)* | Runner choice + finite timeouts / e2e tool + finite timeouts / evergreen vs explicit browser list | One runner for L1–2, one e2e tool, explicit finite timeouts on all tiers, evergreen + recorded extras |
 
 **Group F — Build, Serving & Config** (§13, §14)
 
@@ -826,7 +838,7 @@ This section is the document's ask-the-user centerpiece: every decision point ma
 ```text
 ## UI (browser) — only when a browser UI is in scope
 - Scope & users: who uses the UI, from where, on what networks
-- Stack (D1–D6): the chosen answers + any overrides with reasons
+- Stack (D1–D6): the chosen answers (plus workspace container decision, native manifest / `$WS_ROOT/ws-cache/` setup, and ratified UI base-lib reuse/extend/create inventory from `docs/spec_selection.md`) + any overrides with reasons
 - Contract binding (D7–D11): channel split, sync pattern, projection location,
   generation choice — plus a pointer to the projection itself
 - Views & routes (D12 + behavior contracts): per-view behavior contracts at
@@ -858,24 +870,30 @@ Every mechanism in this document exists because the architecture spec has a coun
 | Transport system's HTTP/WebSocket servers | The UI's only touchpoint (§1, §5.1) |
 | Events: past-tense, broadcast, correlation ids (§5.3, §5.5) | Projection registry — event → state update in one place (§5.3) |
 | Commands: imperative, one handler, `expects_response` (§5.4) | User intent → command; pending table; terminal timeouts (§5.2) |
-| `Error<Code>` values with code/message/source (§2.7, §11) | Wire error shape → display map + severity mapping (§5.5, §6.3, §11) |
-| Error severity: Recoverable / Degraded / Fatal (§11.3) | Inline retry / shell banner / full-screen state (§11.2) |
-| Three-tier config + user-override whitelist (§8.1, §8.3) | UI config tiers + fail-loud rules (§14) |
+| `Error<Code>` values with code/message/source (§2.7, §11) | Wire error shape `{ code, severity?, message?, source?, correlation_id? }` → display map + severity mapping (§5.5, §6.3, §11) |
+| Error severity: Recoverable / Degraded / Fatal (§11.2–§11.3) | Wire `severity: "recoverable" \| "degraded" \| "fatal"` → inline retry / shell banner / full-screen state (§11.2) |
+| Three-tier config + user-override whitelist (§8.1, §8.3) | UI config tiers + fail-loud rules, with §14.2's declared Tier 1 browser deviation (§14) |
 | `requires_restart` escalation (§8.4) | `requires_reload` affordance (§14.3) |
 | Hot reload via field-level diff (§8.4) | `config.changed` diff applied through the registry (§5.3, §14.3) |
 | Ring buffers with overflow policies (§5.2, §5.7) | Bounded client history; coalescing to render cadence (§8.3, §9) |
-| Serialization constraints for Stage 3+ (§5.8) | Wire rules: plain owning data, ISO-8601, stable strings (§5.5) |
+| Serialization constraints for Stage 3+ (§5.8) | Wire rules: plain owning data, `snake_case` envelopes, ISO-8601 UTC timestamps, stable `PascalCase` error codes — projection is tiebreaker (§5.5) |
 | Deployment stages, no forced end stage (§2.5) | Serving options, no forced CDN (§13.2) |
-| `deps.json` pin discipline (§13) | Committed lockfile, deliberate dependency additions (§3) |
-| Four-gate model: build / unit / integration / user test (§16.8) | UI joins the same gates — the user test is the user clicking the app (§12) |
-| Canonical command set, one vocabulary (§3.1) | `scripts/*_ui.sh` — one invocation everywhere (§3) |
-| `ui/` in the §16.3 layout tree | The canonical UI root and its internal layers (§4) |
+| One-authoritative-manifest discipline: `deps.json` + `$WS_ROOT/ws-libs/` for unmanaged ecosystems, `native_manifests` index (§13; `base_tech_spec.md` §8) | Native lockfile-backed UI manifest (`ui/package.json` + lockfile) with `$WS_ROOT/ws-cache/` as sole authoritative manifest for UI packages (indexed in root `deps.json` `native_manifests` without duplicating pins); reusable UI base libs follow `ws-base-libs` standalone workshop → promote → manifest flow (§3) |
+| Four-gate model & phase-gate pass criteria: build / unit / integration / user test (`base_tech_spec.md` §9, §13; §16.8) | UI joins the same gates (with explicit finite test timeouts and phase-gate library lifecycle reviews) — the user test is the user clicking the app (§12) |
+| Canonical command set, one vocabulary (§3.1) | `scripts/*_ui.sh` (or `scripts/*.sh` in UI-only repos) — one invocation everywhere (§3) |
+| Companion top-level directories in the §16.3 layout tree | This spec owns the top-level `ui/` root and its internal layers when matched (§1, §4) |
 
-**Precedence and conflicts.** The architecture spec governs everything behind the transport surface; this spec governs everything in the browser; the projection is the seam. When a change moves a concern across the seam — "the UI computes the total" becomes "the backend emits the total" — that is a planning decision, recorded in the project understanding, made once, never improvised mid-task on either side. If the two specs ever appear to conflict, the more restrictive contract applies until planning resolves it — the same posture the architecture spec takes toward its own accepted docs (§0.1): a statement that contradicts an accepted doc is wrong until the doc is changed.
+**Precedence and conflicts.** `base_tech_spec.md` is the root authority for the entire family: where any layer appears to conflict with `base_tech_spec.md`, `base_tech_spec.md`'s rule stands until the lead deliberately amends it (`base_tech_spec.md` preamble & §14), unless a spec states and justifies an explicit deviation (such as §14.2's Tier 1 browser fallback). Across the browser/backend seam, the sibling architecture spec (`system_architecture_spec.md` or `embedded_system_spec.md`) governs everything behind the transport surface; this spec governs everything in the browser; the API projection (§6) is the seam. When a change moves a concern across the seam — "the UI computes the total" becomes "the backend emits the total" — that is a planning decision, recorded in the project understanding, made once, never improvised mid-task on either side. If this spec and its sibling architecture spec ever appear to conflict at the seam (without contradicting `base_tech_spec.md`), the more restrictive contract applies until planning resolves it — the same posture the architecture spec takes toward its own accepted docs (§0.1): a statement that contradicts an accepted doc is wrong until the doc is changed.
 
-**Adoption checklist for a new project.** (1) Add row 1c to the architecture spec's §0 map (the architecture layer). (2) If a browser UI is in scope, run §16.1's rounds during doc 2 planning; record answers per §16.3. (3) Treat the projection (§6) as a first-class deliverable of the transport surface's plan stages. (4) Let the UI's plan stages (views, state, client, contract types) flow through the same Phase → Stage → Task discipline as everything else, with §12's test levels as the minimum tests and the existing four gates unchanged.
+**Adoption checklist for a new project.** (1) Record `web_ui_tech_spec.md` (with evidence of the browser transport surface) in `docs/spec_selection.md` when assembling doc 1 (row `1c` already appears in `system_architecture_spec.md` §0's family map). (2) If a browser UI is in scope, run §16.1's rounds during doc 2 planning (inheriting concrete D1, D4, D5, D6, and D19 defaults when `typescript_tech_spec.md` is in the set); record answers per §16.3. (3) Treat the projection (§6) as a first-class deliverable of the transport surface's plan stages. (4) Let the UI's plan stages (views, state, client, contract types) flow through the same Phase → Stage → Task discipline as everything else, with §12's test levels, finite timeouts, and phase-gate pass criteria unchanged.
 
 ---
+
+## Amendments
+
+| What broke | Why | Rule | Where |
+|---|---|---|---|
+| *(None recorded yet — failure-mode-first entries land here per `base_tech_spec.md` §14.)* | — | — | — |
 
 ## Change Log
 
@@ -892,9 +910,4 @@ Every mechanism in this document exists because the architecture spec has a coun
 | Stack-acceptance cross-reference (architecture spec §0.1) added to the planning rounds; project-root-is-the-app and repository-topology cross-references added | §16.1, §1 |
 | Broken internal pointers repaired (`flag_reload` §14.4 → §14.3; fail-loud §14.3 → §14.2) | §5.3, §12.3 |
 | Language-split cross-references: the architecture spec is now `system_architecture_spec.md` (language-agnostic) and C++23 mechanics live in `cpp23_tech_spec.md`; §0's suggested map row joins the layered set as a 1c architecture-layer row; §1 concept map restated language-neutral where it named C++ artifacts | §0, §1, §6, §17 |
-
-
-
-
-
-
+| Reconciled with `base_tech_spec.md`, `system_architecture_spec.md`, `embedded_system_spec.md`, and `typescript_tech_spec.md`: broadened pairing beyond `system_architecture_spec.md` to cover any browser transport surface including `embedded_system_spec.md` device/host UIs and Web Debug & Observability Tool (Preamble, §0); fixed stale `ui/` pointers so this spec owns `ui/` when matched (§1, §13.2, §17); aligned manifest authority to one-authoritative-manifest-per-dependency (`ui/package.json` + lockfile + `$WS_ROOT/ws-cache/`, indexed via root `deps.json` `native_manifests`), added `ws-workspaces` planning scan, and aligned reusable UI base libs to `ws-base-libs` standalone workshops, two-checkpoint live GitHub org scans, and phase-gate lifecycle reviews (§3, §12.4, §16, §17); added `docs/spec_selection.md`, dual-entry stack acceptance, multi-language vs. UI-only script naming, `typescript_tech_spec.md` D1/D4/D5/D6/D19 defaults handoff, and updated Adoption Checklist item 1 (§0, §3, §16.1–§16.2, §17); replaced wire `recoverable?` with 3-level `severity?: "recoverable" \| "degraded" \| "fatal"`, standardized error-code casing to `PascalCase` (`"CardDeclined"`), and confirmed wire defaults with API projection as tiebreaker (§2.4, §5.2–§5.3, §5.5, §6.3, §11.2–§11.3, §17); formalized §14.2 Tier-1 softening as a deliberate browser deviation from `base_tech_spec.md` §7 and restored `base_tech_spec.md` as root authority in §17 precedence; added explicit finite test timeouts and phase-gate pass criteria (§12.1–§12.4); removed residual C++ phrasing (§4, §7.1, §12); added `## Amendments` lane (`base_tech_spec.md` §14) | Preamble, §0–§7, §11–§14, §16–§17, Amendments |

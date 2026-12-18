@@ -10,6 +10,7 @@
     "project",
     "workspace",
     "ws_libs",
+    "native_manifests",
     "system_packages",
     "optional_sdks"
   ],
@@ -80,6 +81,16 @@
             "type": "string"
           }
         }
+      }
+    },
+    "native_manifests": {
+      "type": "object",
+      "description": "Pin-free index of ecosystem-native dependency manifests (e.g. package.json) that are sole authorities for their ecosystems.",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^/].*"
       }
     },
     "system_packages": {

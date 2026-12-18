@@ -190,7 +190,7 @@ expected_bytes = 40 + (16 * N_a) + (4 * N_a * B) + (digital_mask != 0 ? 6 * B : 
 
 ## 5. Error Payload & Catalog
 
-All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/common.schema.json#/definitions/ApiError`):
+All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/common.schema.json#/definitions/ApiError`), with `severity` set to `"recoverable" | "degraded" | "fatal"` matching the `Recoverable` / `Degraded` / `Fatal` Severity column in §5.1–§5.5:
 
 ```json
 {
@@ -198,7 +198,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
   "message": "Browser holds exclusive Manual write lease (holder: browser-1)",
   "source": "hardware",
   "correlation_id": "corr-0192...",
-  "recoverable": true
+  "severity": "recoverable"
 }
 ```
 

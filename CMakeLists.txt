@@ -73,7 +73,6 @@ target_link_libraries(scope_lab_system_headers
 # System shared-type headers (relative to include/system/) concatenated verbatim into
 # build/<preset>/generated/include/user/user_types.h with named include guards preserved.
 set(SCOPED_USER_TYPE_HEADERS
-  systems/config/config_types.h
   systems/hardware/hardware_types.h
   systems/acquisition/acquisition_types.h
   systems/analysis/analysis_types.h

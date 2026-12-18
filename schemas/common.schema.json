@@ -223,7 +223,7 @@
       "description": "Canonical structured wire error payload compatible with ws-error-typescript.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["code", "message", "source", "correlation_id", "recoverable"],
+      "required": ["code", "message", "source", "correlation_id", "severity"],
       "properties": {
         "code": { "$ref": "#/definitions/ApiErrorCode" },
         "message": {
@@ -238,8 +238,9 @@
           "type": "string",
           "minLength": 1
         },
-        "recoverable": {
-          "type": "boolean"
+        "severity": {
+          "type": "string",
+          "enum": ["recoverable", "degraded", "fatal"]
         }
       }
     },

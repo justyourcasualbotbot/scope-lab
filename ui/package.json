@@ -21,7 +21,7 @@
     "@tanstack/solid-virtual": "3.13.59",
     "solid-js": "1.9.20",
     "uplot": "1.6.32",
-    "ws-error-typescript": "git+https://github.com/ws-base-libs/ws-error-typescript.git#6125847da2e3b09c8d0ee5c4a945d7641cc53d9d"
+    "ws-error-typescript": "git+https://github.com/ws-base-libs/ws-error-typescript.git#v0.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",

@@ -31,13 +31,10 @@
       "cmake_alias": "ws::bus",
       "language": "cpp23",
       "required": true
-    },
-    "ws-error-typescript": {
-      "version": "v0.1.0",
-      "subpath": "ws-libs/ws-error-typescript",
-      "language": "typescript",
-      "required": true
     }
+  },
+  "native_manifests": {
+    "ui": "ui/package.json"
   },
   "system_packages": {
     "Boost": {

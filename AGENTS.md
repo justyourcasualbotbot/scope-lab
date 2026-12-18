@@ -39,7 +39,7 @@ All offline C++23 and UI commands run inside the `cpp23-web` workspace container
 - **Feature Toggles & Plugin Registry Nuance:** `SCOPED_DRIVER_PICO` (`OFF` by default; `ON` in `pico-release`, `PicoDriver` not yet implemented) and 7 declared `SCOPED_PLUGIN_<NAME>` toggles (`SCOPED_PLUGIN_ENABLED_*`; all `OFF` in `minimal` via `SCOPED_ENABLE_PLUGINS=OFF`). Only the 3 Tier-1 plugins are currently implemented (`SCOPED_PLUGIN_IMPL_*`); `ListPlugins` only returns implemented plugins and requesting the 4 upcoming Tier-1.5 IDs returns `PluginNotFound`.
 - **Structured Upstream Errors:** `CaptureError` and `AnalyzeError` preserve originating domains and machine-readable codes via `is_upstream_error()`, `wire_domain()`, and `wire_code()` — **never** scrape human-readable `message` strings.
 - **Zero Hot-Path Heap Allocations:** `SlabPool`, `MockDriver`, `LogicSource`, the SIMD analog decimator, and digital RLE/envelope compression must perform `0` heap allocations on the hot path after warmup.
-- **Base Libraries (`deps.json`):** Reused from `$WS_ROOT/ws-libs/` (`ws-error-cpp23`, `ws-config-cpp23`, `ws-bus-cpp23`, `ws-error-typescript`) — never vendored.
+- **Base Libraries (`deps.json` & `ui/package.json`):** C++23 base libraries (`ws-error-cpp23`, `ws-config-cpp23`, `ws-bus-cpp23`) are pinned in `deps.json` and reused from `$WS_ROOT/ws-libs/` — never vendored. `deps.json` indexes `native_manifests.ui -> ui/package.json`, which is the sole authoritative manifest for TypeScript dependencies (`ws-error-typescript`).
 
 ## Documentation Pointers
 

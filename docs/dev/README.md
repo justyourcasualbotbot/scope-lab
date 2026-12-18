@@ -52,23 +52,21 @@ Every offline wrapper in `scripts/*.sh` automatically delegates into `$WS_ROOT/w
 
 #### Shared Base Libraries (`$WS_ROOT/ws-libs/`)
 
-Clone or sync the shared libraries from the `ws-base-libs` organization into `$WS_ROOT/ws-libs/` at the exact tags pinned in [`deps.json`](../../deps.json) (never vendored into this repository):
+Clone or sync the C++23 shared libraries from the `ws-base-libs` organization into `$WS_ROOT/ws-libs/` at the exact tags pinned in [`deps.json`](../../deps.json) (never vendored into this repository):
 
 | Library | Pinned Tag | Target Path | Purpose |
 |---|---|---|---|
 | `ws-error-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-error-cpp23` | C++23 `ws::error` structured error types |
 | `ws-config-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-config-cpp23` | C++23 `ws::config` three-tier config loader |
 | `ws-bus-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-bus-cpp23` | C++23 `ws::bus` internal message bus |
-| `ws-error-typescript` | `v0.1.0` | `$WS_ROOT/ws-libs/ws-error-typescript` | TypeScript error contract shared with `ui/` |
 
 ```bash
 git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-error-cpp23.git "$WS_ROOT/ws-libs/ws-error-cpp23"
 git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-config-cpp23.git "$WS_ROOT/ws-libs/ws-config-cpp23"
 git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-bus-cpp23.git "$WS_ROOT/ws-libs/ws-bus-cpp23"
-git clone --branch v0.1.0 git@github.com:ws-base-libs/ws-error-typescript.git "$WS_ROOT/ws-libs/ws-error-typescript"
 ```
 
-> **`ws-error-typescript` & `ui/node_modules` note:** [`deps.json`](../../deps.json) tracks `$WS_ROOT/ws-libs/ws-error-typescript` (`v0.1.0`) for workspace hygiene, while [`ui/package.json`](../../ui/package.json) pins it directly via HTTPS git commit SHA (`git+https://github.com/ws-base-libs/ws-error-typescript.git#6125847da2e3b09c8d0ee5c4a945d7641cc53d9d`). Local edits under `$WS_ROOT/ws-libs/ws-error-typescript` therefore do **not** affect `ui/`. All five `scripts/*_ui.sh` wrappers automatically run `pnpm --dir ui install --frozen-lockfile` inside `cpp23-web` whenever `ui/node_modules` is missing (requiring network access once on a fresh checkout; subsequent runs are offline).
+> **`ws-error-typescript` & `ui/node_modules` note:** [`deps.json`](../../deps.json) indexes `native_manifests.ui -> ui/package.json` without duplicating TypeScript pins; [`ui/package.json`](../../ui/package.json) is the sole authoritative manifest and pins `ws-error-typescript` directly to tag `#v0.1.0` (`git+https://github.com/ws-base-libs/ws-error-typescript.git#v0.1.0`, locked to commit `6125847da2e3b09c8d0ee5c4a945d7641cc53d9d` in `ui/pnpm-lock.yaml`). All five `scripts/*_ui.sh` wrappers automatically run `pnpm --dir ui install --frozen-lockfile` inside `cpp23-web` whenever `ui/node_modules` is missing (requiring network access once on a fresh checkout; subsequent runs are offline).
 
 ### 3. Host `portmap` (`>= 1.2.0`)
 
