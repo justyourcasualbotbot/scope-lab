@@ -31,7 +31,9 @@ on_signal() {
 }
 
 if [ "${WS_WORKSPACE:-}" = "cpp23-web" ]; then
-  export pnpm_config_store_dir="${pnpm_config_store_dir:-/tmp/.pnpm-store}"
+  # shellcheck source=scripts/_in_workspace.sh
+  source "$SCRIPT_DIR/_in_workspace.sh"
+  export pnpm_config_store_dir="$(resolve_pnpm_store_dir)"
   cd "$PROJECT_ROOT"
 
   if [ ! -d "ui/node_modules" ]; then

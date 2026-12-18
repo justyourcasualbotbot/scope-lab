@@ -85,7 +85,7 @@ scan_targets = [
     root / "AGENTS.md",
     root / "CODEOWNERS",
 ]
-for directory in ("cmake", "include", "src", "tests", "scripts", "schemas"):
+for directory in ("app", "cmake", "include", "src", "tests", "scripts", "schemas"):
     d = root / directory
     if d.is_dir():
         scan_targets.extend(p for p in d.rglob("*") if p.is_file())
@@ -101,9 +101,18 @@ for path in scan_targets:
 PY
 
 echo "[lint] Checking clang-format..."
-mapfile -t CPP_FILES < <(
-  find include src tests -type f \( -name '*.h' -o -name '*.cpp' \) 2>/dev/null | sort
-)
+CPP_SCAN_DIRS=()
+for d in app include src tests; do
+  if [ -d "$d" ]; then
+    CPP_SCAN_DIRS+=("$d")
+  fi
+done
+CPP_FILES=()
+if [ "${#CPP_SCAN_DIRS[@]}" -gt 0 ]; then
+  mapfile -t CPP_FILES < <(
+    find "${CPP_SCAN_DIRS[@]}" -type f \( -name '*.h' -o -name '*.cpp' \) | sort
+  )
+fi
 if [ "${#CPP_FILES[@]}" -gt 0 ]; then
   clang-format --style=file --fallback-style=Google --dry-run --Werror "${CPP_FILES[@]}"
 fi

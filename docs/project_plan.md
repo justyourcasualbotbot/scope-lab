@@ -716,16 +716,15 @@
 > 3. **Prioritize by impact vs. churn:** Group into (a) quick, zero-risk wins, (b) prerequisite deduplication/abstractions that stop debt from spreading, (c) larger structural splits or code compaction, and (d) stripping redundant/unnecessary tests while preserving invariant coverage.
 > 4. **Produce a short sequenced plan for lead approval** before modifying code.
 
-1. ~~**Duplicated internal utility helpers**~~ — **Resolved (`2026-12-18`, Pre-Phase-2 Tech Debt Step 1)**
-   - **Resolution:** Extracted header-only internal utilities under `src/details/common/` (`string_helpers.h`, `json_helpers.h`, `config_helpers.h` in `ws::details::common`), migrated all 7 Phase 1 call sites (`src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp` and `src/systems/{config,hardware,acquisition,analysis}/*_system.cpp`) with zero edits to `include/user/` or `include/system/`, and added focused unit tests + compile-time `ws::config` isolation guardrail (`tests/unit/common/{common_no_config_test,common_helpers_test}.cpp`).
+### Resolved
 
-2. **CI dependency duplication & floating container tag**
-   - **Location:** `.github/workflows/ci.yml` (`ref: v0.2.0` repeated across 8 jobs / 24+ checkout steps; `ghcr.io/ws-workspaces/cpp23-web:latest`).
-   - **Starting-Point Ideas:** Introduce a local composite action (e.g., `.github/actions/checkout-ws-libs`) that reads pinned tags directly from `deps.json`, and pin `cpp23-web` by immutable tag or digest.
-   - **Trigger:** Next `ws-libs` version bump or standalone Phase 2 CI hardening task.
+1. ~~**Duplicated internal utility helpers**~~ — **Resolved (`2026-12-18`, Pre-Phase-2 Tech Debt Step 1):** Extracted header-only internal utilities under `src/details/common/` (`string_helpers.h`, `json_helpers.h`, `config_helpers.h` in `ws::details::common`), migrated all 7 Phase 1 call sites with zero edits to `include/user/` or `include/system/`, and added focused unit tests + compile-time `ws::config` isolation guardrail.
+2. ~~**CI dependency duplication & floating container tag**~~ — **Resolved (`2026-12-18`, Pre-Phase-2 Tech Debt Step 2):** Added local composite actions `.github/actions/{checkout-ws-libs,setup-ccache}`, pinned all 8 CI jobs in `.github/workflows/ci.yml` to `ghcr.io/ws-workspaces/cpp23-web:sha-30292ff` with `ccache` + `pnpm` store caching, added `app/` lint coverage to `scripts/lint.sh`, and aligned `pnpm_config_store_dir` across all 5 `scripts/*_ui.sh` wrappers via `resolve_pnpm_store_dir()` in `scripts/_in_workspace.sh`.
 
-3. **Monolithic Phase 1 `.cpp` translation units**
-   - **Location:** `acquisition_system.cpp` (~3,390 lines), `capture_store.cpp` (~2,109), `config_system.cpp` (~1,923), `hardware_system.cpp` (~1,816), `device_profile.cpp` (~1,342).
+### Open
+
+3. **Monolithic Phase 1 source & header files (>1,000 lines)**
+   - **Location:** `src/systems/acquisition/acquisition_system.cpp` (~3,390 L), `src/details/systems/acquisition/capture_store.cpp` (~2,109 L), `src/systems/config/config_system.cpp` (~1,923 L), `src/systems/hardware/hardware_system.cpp` (~1,816 L), `src/details/systems/hardware/device_profile.cpp` (~1,342 L), `src/details/systems/hardware/hardware_worker.cpp` (~1,171 L), `src/systems/analysis/analysis_system.cpp` (~1,113 L), `include/system/systems/acquisition/acquisition_types.h` (~1,011 L).
    - **Starting-Point Ideas:** Split by cohesive responsibility (e.g., config/hot-reload glue, `ws::Bus` handler registration, sidecar/binary I/O, driver lifecycle) to improve `clang-tidy`/LTO build times and narrow `CODEOWNERS` diffs.
    - **Trigger:** Opportunistic — only when a later phase needs substantial edits to that subsystem (e.g., `hardware` during Phase 4 `PicoDriver`).
 

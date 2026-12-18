@@ -443,3 +443,22 @@
   - `./scripts/ci.sh fast`: **PASS** (`73s`, `0` warnings; `scripts/lint.sh` [Clang 21 + `clang-tidy --warnings-as-errors=*`], `debug` `89/89`, `minimal` `86/86`, `dev-asan` `89/89`, `dev-tsan` `89/89`, UI codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
   - `./scripts/test.sh clang-tidy`: **PASS** (`89/89` Clang 21 tests).
   - `./scripts/lint.sh` & `./scripts/lint_ui.sh`: **PASS** (`0` warnings, `0` host absolute paths, `0` duplicate helper definitions remaining outside `src/details/common/`).
+
+
+---
+
+## Pre-Phase-2 Tech Debt Step 2 — CI Hardening, Lint Coverage, `pnpm` Store Alignment & Backlog Update (`2026-12-18`)
+
+- **Scope:** Resolved Tech Debt Backlog Item #2 and hardened CI/scripts ahead of Phase 2 (`TransportSystem` / `scoped` / `scope-cli`):
+  - **Local composite actions:**
+    - `.github/actions/checkout-ws-libs/action.yml`: parses pinned `cpp23` entries from `deps.json` (failing loud if the expected `{"ws-error-cpp23", "ws-config-cpp23", "ws-bus-cpp23"}` set ever drifts) and runs `actions/checkout@v4` with zero hardcoded `v0.2.0` refs anywhere in `.github/`.
+    - `.github/actions/setup-ccache/action.yml`: restores/saves job-scoped `${{ github.workspace }}/.ccache` via `actions/cache@v4`, installs `ccache` cleanly inside root CI containers when absent, exports `CCACHE_*` + `CMAKE_CXX_COMPILER_LAUNCHER=ccache` into `$GITHUB_ENV` (gracefully skipping if unavailable), and zeroes per-run stats.
+  - **CI workflow hardening (`.github/workflows/ci.yml`):** Pinned all 8 jobs from `:latest` to immutable `ghcr.io/ws-workspaces/cpp23-web:sha-30292ff`, replaced 21 hardcoded `ws-libs` checkout steps across the 7 C++ jobs with `./.github/actions/checkout-ws-libs`, added distinct `./.github/actions/setup-ccache` keys across all 7 C++ jobs, and added `actions/cache@v4` for `${{ env.pnpm_config_store_dir }}` in `fast-ui` and `deep-ui-e2e`.
+  - **Lint coverage (`scripts/lint.sh`):** Added `"app"` to the forbidden-host-path scan loop and updated `clang-format` directory discovery to check existing directories in `app include src tests` dynamically (ready for Stage `2.2` `app/main.cpp`).
+  - **`pnpm` store alignment (`scripts/_in_workspace.sh`, `scripts/{generate,lint,build,test,dev}_ui.sh`):** Added `resolve_pnpm_store_dir()` (preserving explicit `pnpm_config_store_dir` overrides, defaulting to `$WS_ROOT/ws-cache/pnpm` when writable, and falling back to `/tmp/.pnpm-store`) and wired all 5 UI wrappers to `export pnpm_config_store_dir="$(resolve_pnpm_store_dir)"`.
+  - **Backlog tracking (`docs/project_plan.md`):** Moved Backlog Items #1 and #2 into a concise `Resolved` subsection and added the 3 additional >1,000-line files (`hardware_worker.cpp`, `analysis_system.cpp`, `acquisition_types.h`) to open Backlog Item #3.
+- **Verification:**
+  - YAML validation & hygiene (`.github/workflows/ci.yml`, `.github/actions/{checkout-ws-libs,setup-ccache}/action.yml`): **PASS** (`PyYAML`, `0` hardcoded `v0.2.0` or `:latest` refs in `.github/`, `8/8` jobs pinned to `sha-30292ff`, `7/7` `checkout-ws-libs` & distinct `setup-ccache` keys, `2/2` `pnpm` cache jobs, positive + negative `deps.json` pin-extraction dry-run, `setup-ccache` `bash -n`).
+  - `bash -n` on all 7 modified `scripts/*.sh` & `resolve_pnpm_store_dir` matrix (explicit override -> `/custom/store`, inside `cpp23-web` -> `/ws/ws-cache/pnpm`, missing/unwritable `WS_ROOT` -> `/tmp/.pnpm-store`): **PASS**.
+  - `./scripts/ci.sh fast`: **PASS** (`10s`, `0` warnings; `scripts/lint.sh`, `debug` `89/89`, `minimal` `86/86`, `dev-asan` `89/89`, `dev-tsan` `89/89`, UI wire-codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
+  - `./scripts/lint.sh` & `./scripts/lint_ui.sh`: **PASS** (`0` warnings, `0` host absolute paths).
