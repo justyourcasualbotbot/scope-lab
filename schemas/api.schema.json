@@ -230,6 +230,7 @@
         "num_samples": { "type": "integer", "minimum": 1 },
         "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
         "expected_config_revision": { "type": "integer", "minimum": 0 },
+        "holder_id": { "type": "string", "minLength": 1 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "persist": { "type": "boolean" }
       }

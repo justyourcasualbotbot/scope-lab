@@ -4,6 +4,20 @@ Contributor onboarding, offline workspace bootstrap, CMake presets, canonical sc
 
 For end-user documentation, see [User Documentation](../user/README.md). For AI agent operational references, see [Agent Documentation](../agent/README.md). For the project overview, see the root [README](../../README.md).
 
+## Current Architecture & C++23 Library Usage on `dev`
+
+- **What builds today:**
+  - C++23 system libraries: `ws::sys::config`, `ws::sys::hardware` (`MockDriver` only), `ws::sys::acquisition`, and `ws::sys::analysis` plus the 3 Tier-1 measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`).
+  - Benchmark binary: `acquisition_bench` (`build/<preset>/bench/acquisition_bench`).
+  - Phase 0 `ui/` SolidJS/Vite placeholder scaffold at [`ui/src/shell/bootstrap.tsx`](../../ui/src/shell/bootstrap.tsx).
+- **Not yet implemented:** `include/user/user_api.h` (only generated `user_types.h` exists), `app/main.cpp`, `src/app/app_api.cpp`, `ws::sys::transport`, `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+- **Minimal 4-system wiring pattern on `ws::Bus`:**
+  1. **Startup order:** Construct and initialize/start systems in order: `ConfigSystem` -> `HardwareSystem` -> `AcquisitionSystem` -> `AnalysisSystem`.
+  2. **Tier-1 vs. Tier-2 overrides:** Load `config/app.config.json` (or `config/ci.config.json`) via `ConfigSystem::load_app_config(...)`. Pass Tier-1 system overrides via `*SystemOptions::tier1_overrides_json = config_sys.extract_tier1_overrides("<system>")` at construction, and pass Tier-2 user overrides via `sys.initialize(manifest->systems.at("<system>").config_path, config_sys.extract_system_overrides("<system>"))`.
+  3. **In-process capture & analysis helpers:** Use `ws::systems::acquisition::request_capture_sync(bus, RequestCapture{...})` and `ws::systems::analysis::run_analysis_sync(bus, RunAnalysis{...})` (preserves structured upstream error domains/codes via `is_upstream_error()`, `wire_domain()`, `wire_code()`).
+  4. **Reverse-order teardown:** Stop in strict reverse order — `AnalysisSystem::stop()` -> `AcquisitionSystem::stop()` -> `HardwareSystem::stop()` -> `ConfigSystem::stop()` -> `bus.stop_and_drain()`.
+  - **Canonical runnable example:** See [`tests/integration/stage_1_3_phase1_pipeline_test.cpp`](../../tests/integration/stage_1_3_phase1_pipeline_test.cpp) for the complete 4-system startup, capture, analysis, hot-reload, and reverse-order teardown flow.
+
 ## Prerequisites & Workspace Bootstrap
 
 All offline C++23 builds, sanitizers, static analysis, benchmarks, and UI commands execute inside the shared `cpp23-web` Docker workspace container (`WS_WORKSPACE=cpp23-web`) rather than requiring compilers and Node toolchains on the host.
@@ -24,6 +38,8 @@ mkdir -p "$WS_ROOT/ws-workspaces" "$WS_ROOT/ws-libs"
 #### Containerized Build & Test Workspace (`ws-workspaces/cpp23-web`)
 
 Clone the `ws-workspaces/cpp23-web` workspace repository into `$WS_ROOT/ws-workspaces/cpp23-web/` and build the local `ws-workspaces-cpp23-web:latest` image:
+
+> **GitHub clone URLs:** The `git@github.com:` bootstrap commands below require SSH keys configured for GitHub; substitute `https://github.com/...` HTTPS URLs if cloning without SSH keys.
 
 ```bash
 git clone git@github.com:ws-workspaces/cpp23-web.git "$WS_ROOT/ws-workspaces/cpp23-web"
@@ -52,6 +68,8 @@ git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-bus-cpp23.git "$WS_ROOT
 git clone --branch v0.1.0 git@github.com:ws-base-libs/ws-error-typescript.git "$WS_ROOT/ws-libs/ws-error-typescript"
 ```
 
+> **`ws-error-typescript` & `ui/node_modules` note:** [`deps.json`](../../deps.json) tracks `$WS_ROOT/ws-libs/ws-error-typescript` (`v0.1.0`) for workspace hygiene, while [`ui/package.json`](../../ui/package.json) pins it directly via HTTPS git commit SHA (`git+https://github.com/ws-base-libs/ws-error-typescript.git#6125847da2e3b09c8d0ee5c4a945d7641cc53d9d`). Local edits under `$WS_ROOT/ws-libs/ws-error-typescript` therefore do **not** affect `ui/`. All five `scripts/*_ui.sh` wrappers automatically run `pnpm --dir ui install --frozen-lockfile` inside `cpp23-web` whenever `ui/node_modules` is missing (requiring network access once on a fresh checkout; subsequent runs are offline).
+
 ### 3. Host `portmap` (`>= 1.2.0`)
 
 `scope-lab` coordinates host-published TCP ports through the thin [`scripts/portmap.sh`](../../scripts/portmap.sh) wrapper (delegating to host `portmap`, never vendored). Install `portmap` (`>= 1.2.0`) once per host from `justyourcasualbotbot/ops-toolkit`:
@@ -77,9 +95,9 @@ scripts/portmap.sh list --app scope-lab-dev-ui
 
 **Test isolation rule:** `PORTMAP_HOME="$(mktemp -d)"` is strictly for automated tests and collision checks so `~/.portmap/registry.json` is never polluted. Normal interactive runs (`scripts/dev_ui.sh` and `scoped`) use the default host registry so collisions are caught across projects.
 
-### 4. Host-Native PicoSDK (Phase 4 Hardware Only)
+### 4. Host-Native PicoSDK (Phase 4 Hardware Only — Not Yet Implemented)
 
-Hardware builds and host-native HIL tests for a physical PicoScope 5444D MSO are optional and only needed for Phase 4 (`pico-release`):
+Hardware builds and host-native HIL tests for a physical PicoScope 5444D MSO are optional and only needed for Phase 4 (`pico-release`). **`PicoDriver` is not yet implemented on `dev`:** configuring `"driver": "pico"` currently fails `HardwareSystem::initialize()`.
 
 - Install the Linux PicoSDK 5000A runtime and headers under `/opt/picoscope` (`libps5000a`).
 - Install the USB udev rule (`99-picoscope.rules`) for non-root access to VID `0x0CE9`.
@@ -91,13 +109,13 @@ All presets output to gitignored `build/<preset>/`:
 
 | Preset | Compiler / Flags | Plugins / Driver | Environment |
 |---|---|---|---|
-| `debug` | GCC 15.2.0, `-O0 -g`, `-Wall -Wextra -Wpedantic -Werror` | All 7 MVP plugins `ON`, `MockDriver` | `cpp23-web` |
+| `debug` | GCC 15.2.0, `-O0 -g`, `-Wall -Wextra -Wpedantic -Werror` | All 7 MVP plugins `ON` (3 Tier-1 implemented), `MockDriver` | `cpp23-web` |
 | `minimal` | GCC 15.2.0, `-O0 -g` | `SCOPED_ENABLE_PLUGINS=OFF` (0 plugins), `MockDriver` | `cpp23-web` |
-| `dev-asan` | GCC 15.2.0, ASan + UBSan + LSan (`RelWithDebInfo`) | All 7 MVP plugins `ON` | `cpp23-web` |
-| `dev-tsan` | GCC 15.2.0, TSan (`-O1`, strictly separate from ASan) | All 7 MVP plugins `ON` | `cpp23-web` |
-| `clang-tidy` | Clang 21.1.8 + `clang-tidy` warnings-as-errors | All 7 MVP plugins `ON` | `cpp23-web` |
-| `bench-release` | GCC 15.2.0, `-O3 -flto=auto -DNDEBUG` | All 7 MVP plugins `ON` + benchmarks | `cpp23-web` |
-| `pico-release` | Host GCC/C++23, `-O3 -flto=auto -DNDEBUG` | `SCOPED_DRIVER_PICO=ON` (`/opt/picoscope`) | Host-native Linux |
+| `dev-asan` | GCC 15.2.0, ASan + UBSan + LSan (`RelWithDebInfo`) | All 7 MVP plugins `ON` (3 Tier-1 implemented) | `cpp23-web` |
+| `dev-tsan` | GCC 15.2.0, TSan (`-O1`, strictly separate from ASan) | All 7 MVP plugins `ON` (3 Tier-1 implemented) | `cpp23-web` |
+| `clang-tidy` | Clang 21.1.8 + `clang-tidy` warnings-as-errors | All 7 MVP plugins `ON` (3 Tier-1 implemented) | `cpp23-web` |
+| `bench-release` | GCC 15.2.0, `-O3 -flto=auto -DNDEBUG` | All 7 MVP plugins `ON` (3 Tier-1 implemented) + benchmarks | `cpp23-web` |
+| `pico-release` | Host GCC/C++23, `-O3 -flto=auto -DNDEBUG` | `SCOPED_DRIVER_PICO=ON` (`/opt/picoscope`; **`PicoDriver` not yet implemented on `dev`** — `"driver": "pico"` fails `initialize()`) | Host-native Linux |
 
 ## Canonical Command Set
 
@@ -106,7 +124,7 @@ Invoke only these canonical wrappers (never raw `cmake`, `ctest`, `vite`, or `bi
 ```bash
 # C++23 daemon, CLI & benchmarks (offline presets auto-delegate into cpp23-web)
 scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
-scripts/test.sh <preset>                            # CTest / Catch2 suites for <preset>
+scripts/test.sh <preset> [ctest-args...]            # CTest / Catch2 suites for <preset>
 scripts/lint.sh                                     # deps.json & path hygiene + clang-format --dry-run --Werror + clang-tidy preset
 scripts/bench.sh                                    # builds bench-release and runs tests/bench/
 scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)
@@ -115,9 +133,9 @@ scripts/portmap.sh <claim|release|list|get|check>   # host portmap 1.2+ wrapper
 # Browser UI (delegates into cpp23-web when run on host)
 scripts/generate_ui.sh                              # schemas/*.schema.json -> ui/src/types/generated/
 scripts/lint_ui.sh                                  # pin/path hygiene + Biome (format, lint, layer rules) + tsc --noEmit
-scripts/test_ui.sh [e2e]                            # Vitest (L1-L2); with `e2e`, runs Playwright L3 E2E
+scripts/test_ui.sh [e2e]                            # Vitest (L1-L2); `e2e` runs Playwright L3 (no specs under ui/tests/e2e/ yet)
 scripts/build_ui.sh                                 # generate_ui + tsc --noEmit + Vite build -> ui/dist/ (<= 250 KB gzipped JS)
-scripts/dev_ui.sh                                   # portmap claim 20710 + Vite dev server proxied to 127.0.0.1:20700
+scripts/dev_ui.sh                                   # portmap claim 20710 + Vite placeholder scaffold (no scoped backend on :20700 yet)
 
 # Local CI parity (matches .github/workflows/ci.yml)
 scripts/ci.sh [fast|deep]                           # fast (Gates 1-2, default) | deep (full Gate 3 parity)
@@ -127,16 +145,19 @@ scripts/ci.sh [fast|deep]                           # fast (Gates 1-2, default) 
 
 GitHub Actions ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) and local [`scripts/ci.sh`](../../scripts/ci.sh) run the exact same canonical commands inside `cpp23-web`:
 
-- **Fast Gate (`scripts/ci.sh fast`, default — every push & PR):** `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/test.sh debug`, `scripts/test.sh minimal`, `scripts/test.sh dev-asan`, `scripts/test.sh dev-tsan`, `scripts/generate_ui.sh` (deterministic clean-diff check), `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped JS budget), and `scripts/test_ui.sh` (Vitest L1–L2).
+- **Fast Gate (`scripts/ci.sh fast`, default — every push & PR):** `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/test.sh debug`, `scripts/test.sh minimal`, `scripts/build.sh dev-asan`, `scripts/test.sh dev-asan`, `scripts/build.sh dev-tsan`, `scripts/test.sh dev-tsan`, `scripts/generate_ui.sh` (deterministic clean-diff check), `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped JS budget), and `scripts/test_ui.sh` (Vitest L1–L2).
 - **Deep Gate (`scripts/ci.sh deep` — PR to `main`, `phase/*` tags, nightly & manual dispatch):** All Fast Gate checks plus `scripts/test.sh clang-tidy` (Clang 21 cross-compile + test pass), `scripts/bench.sh`, C++ integration suite (`tests/integration/`, when present), Playwright L3 E2E (`scripts/test_ui.sh e2e`, when specs exist), and isolated `PORTMAP_HOME` claim/collision/release verification.
 - **Host-Native HIL (`pico-release`):** Runs strictly on the Linux host connected to the physical PicoScope 5444D MSO — never on GitHub-hosted CI.
 
 ## Planning & Architecture Docs Index
 
+> **Spec precedence:** `docs/*_tech_spec.md` are reusable baseline template specs (which mention generic examples such as `#pragma once`, `FetchContent`, or React); [`AGENTS.md`](../../AGENTS.md), [`docs/project_understanding.md`](../project_understanding.md), and [`CMakeLists.txt`](../../CMakeLists.txt) are authoritative for `scope-lab` (`SCOPE_LAB_*_H_` named guards, `$WS_ROOT/ws-libs/`, SolidJS).
+
 - [Project Understanding](../project_understanding.md) — system architecture, domain model, Multi-Mode Dual Communication (`local` / `lan` / `relay_client`), and design decisions
 - [Testing Spec](../testing_spec.md) — Four-Gate verification model, performance/memory budgets, and HIL strategy
 - [Git Workflow](../git_workflow.md) — `main`/`dev` branching model, commit conventions, and `CODEOWNERS` governance
 - [Project Plan](../project_plan.md) — phased delivery roadmap (`Phase 0–5`), stages, and task breakdown
+- [Tech Debt & Follow-Up Backlog](../project_plan.md#tech-debt--follow-up-backlog) — tracked deferred debt items and mandatory holistic re-planning rule
 - [Agent Workflow](../agent_workflow.md) — multi-agent execution protocol, handoffs, and review gates
 - [API Projection](../api_projection.md) — REST `/api/v1/*` routes, binary WebSocket framing, and wire error codes
 - [Services & Resources Register](../services.md) — `portmap` claims (`20700` / `20710`), UDS paths, auth env vars, and hardware allocations

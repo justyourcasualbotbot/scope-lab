@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -93,10 +92,6 @@ class DummySystem final : public ws::systems::ISystem {
   std::string overrides_json_;
 };
 
-[[nodiscard]] std::unique_ptr<ws::systems::ISystem> make_dummy_system() {
-  return std::make_unique<DummySystem>();
-}
-
 }  // namespace
 
 TEST_CASE("ws-error-cpp23 and isystem.h symbols work cleanly", "[smoke]") {
@@ -152,14 +147,6 @@ TEST_CASE("ws-error-cpp23 and isystem.h symbols work cleanly", "[smoke]") {
   REQUIRE(sys.stop().has_value());
   REQUIRE(sys.health().state == ws::systems::Health::Stopped);
   REQUIRE(sys.health().detail == "stopped");
-
-  const auto entry = SCOPED_REGISTER_PLUGIN("dummy", &make_dummy_system);
-  REQUIRE(entry.name == "dummy");
-  REQUIRE(entry.create != nullptr);
-  const auto instance = entry.create();
-  REQUIRE(instance != nullptr);
-  REQUIRE(instance->name() == "dummy");
-  REQUIRE(instance->version() == "0.1.0");
 }
 
 TEST_CASE("ws-config-cpp23 links and loads schema-validated config",
@@ -221,9 +208,12 @@ TEST_CASE("plugin_registry.h reflects active preset configuration", "[smoke]") {
   REQUIRE(plugins.size() == ws::kEnabledPluginCount);
 
   std::size_t macro_count = 0;
-#define COUNT_PLUGIN(name) ++macro_count;
-  SCOPED_FOR_EACH_ENABLED_PLUGIN(COUNT_PLUGIN)
-#undef COUNT_PLUGIN
+#define CHECK_PLUGIN(name)                                  \
+  REQUIRE(macro_count < plugins.size());                    \
+  REQUIRE(plugins[macro_count] == std::string_view{#name}); \
+  ++macro_count;
+  SCOPED_FOR_EACH_ENABLED_PLUGIN(CHECK_PLUGIN)
+#undef CHECK_PLUGIN
   REQUIRE(macro_count == ws::kEnabledPluginCount);
 
   const std::size_t flag_sum =

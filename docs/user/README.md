@@ -6,6 +6,8 @@ Task-oriented guides for embedded firmware engineers installing, configuring, an
 - Looking for compact, token-efficient references for AI coding agents? See [Agent Documentation](../agent/README.md).
 - For the project overview and quick start, return to the [Project README](../../README.md).
 
+> **Status:** `scoped`, `scope-cli`, and the live browser UI are coming soon. Evaluators with the developer workspace configured can try the core C++23 engine, simulated hardware driver, and available plugins today via `scripts/test.sh debug -L integration`, `scripts/bench.sh`, or the interactive walkthrough in [`tests/stage_1_3_user_test.md`](../../tests/stage_1_3_user_test.md) — see the [Project README](../../README.md) for the full overview.
+>
 > **Note:** Guides marked **Planned — coming soon** below will be published as their corresponding features arrive. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 
 ## Getting Started (`docs/user/getting-started/`)
@@ -31,10 +33,10 @@ Every plugin ships with both a human user guide here and a matching AI agent ref
 
 | Guide | Category | Status | Scope |
 |---|---|---|---|
-| `plugins/overview.md` | Core | Planned — coming soon | Enabling/disabling plugins at build (`SCOPED_PLUGIN_*`) and runtime (`enabled_plugins`) |
-| `plugins/basic_voltage.md` | Measurement | Planned — coming soon | Analog rail measurements (`v_min`, `v_max`, `v_pp`, `v_mean`, `v_rms`, clipping) |
-| `plugins/timing_edges.md` | Measurement | Planned — coming soon | Frequency, period, duty cycle, rise/fall times, and 2-channel `delta_t_ns` phase/skew |
-| `plugins/gpio_events.md` | Measurement | Planned — coming soon | 16-channel MSO & analog Schmitt edge counts, pulse widths, and RLE summaries |
+| [`plugins/overview.md`](plugins/overview.md) | Core | **Available** | Enabling/disabling plugins at build (`SCOPED_PLUGIN_*`) and runtime (`enabled_plugins`) |
+| [`plugins/basic_voltage.md`](plugins/basic_voltage.md) | Measurement | **Available** | Analog rail measurements (`v_min`, `v_max`, `v_pp`, `v_mean`, `v_rms`, `v_ac_rms`, clipping) |
+| [`plugins/timing_edges.md`](plugins/timing_edges.md) | Measurement | **Available** | Frequency, period, duty cycle, rise/fall times, and 2-channel `delta_t_ns` phase/skew |
+| [`plugins/gpio_events.md`](plugins/gpio_events.md) | Measurement | **Available** | 16-channel MSO & analog Schmitt edge counts, pulse widths, and RLE summaries |
 | `plugins/diff_channel.md` | Math | Planned — coming soon | Differential math channel (`A - B`) for CAN, RS-485, and floating signals |
 | `plugins/decode_uart.md` | Protocol Decoder | Planned — coming soon | UART serial protocol decoder (baud, data/parity/stop bits, framing & parity errors) |
 | `plugins/decode_spi.md` | Protocol Decoder | Planned — coming soon | SPI Modes 0–3 multi-byte decoder (`CS`, `CLK`, `MOSI`, `MISO`) |

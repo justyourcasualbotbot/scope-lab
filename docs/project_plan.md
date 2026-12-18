@@ -43,7 +43,7 @@
 - **Stage gate:**
   - Gate 1: `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/generate_ui.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped) all pass with zero warnings.
   - Gate 2: `scripts/test.sh debug`, `scripts/test.sh minimal`, `scripts/test.sh dev-asan`, `scripts/test.sh dev-tsan`, `scripts/test_ui.sh` pass.
-  - Gate 3: `scripts/ci.sh` passes end-to-end inside `cpp23-web`; `scripts/portmap.sh status` verifies persistent claims `20700` & `20710` (and isolated `$PORTMAP_HOME` test passes).
+  - Gate 3: `scripts/ci.sh` passes end-to-end inside `cpp23-web`; `scripts/portmap.sh list` verifies persistent claims `20700` & `20710` (and isolated `$PORTMAP_HOME` test passes).
   - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (cold-consumer Testing Sub-Agent runs `tests/stage_0_1_user_test.md`) → **Gate 4B** (lead sign-off closes Phase 0: PR `dev -> main` + `phase/0`).
 
 ### Task `0.1.1`
@@ -191,7 +191,7 @@
   - Gate 1: `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/build.sh bench-release` clean.
   - Gate 2: `scripts/test.sh debug`, `minimal`, `dev-asan`, `dev-tsan` pass (including `0` hot-path allocs and all `AcquisitionErrorCode` cases).
   - Gate 3: `scripts/bench.sh` passes throughput CI floors (`>= 200 MS/s`) and Stage 1.2 integration test (`HardwareSystem` + `AcquisitionSystem` zero-copy `SlabHandle` round-trip + disk persistence + `mmap` re-decimation) passes.
-  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (cold-consumer Testing Sub-Agent runs `tests/stage_1_2_user_test.md` with throwaway demo under `tmp/sandbox/stage_1_2/`) → **Gate 4B** (lead sign-off).
+  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (cold-consumer Testing Sub-Agent runs `tests/stage_1_2_user_test.md` with throwaway sandbox under `tmp/sandbox/stage_1_2/` supporting both `--demo` and `--interactive` modes — mixed-signal capture inspection, viewport slicing/zoom, clipping/fault injection, formatted errors; no Gate-3 `scripts/ci.sh` duplication) → **Gate 4B** (lead interactive exploration & sign-off).
 
 ### Task `1.2.1`
 - **Goal:** Implement `acquisition_types.h`, 64-byte-aligned `SlabPool` (isolated preview & capture pools), and zero-copy `LogicSource`.
@@ -245,7 +245,7 @@
 - **Steps:**
   1. Implement `AcquisitionSystem` (`ws::ISystem`) validating `config/systems/acquisition.json` + whitelisted overrides, orchestrating zero-copy `SlabHandle` handoff with `HardwareSystem` via bus commands, viewport re-decimation from RAM/`mmap`, and `AgentInspectionRecorded` broadcast on `GetCaptureSlice`.
   2. Write standalone Catch2 tests covering all `AcquisitionErrorCode` cases (`SampleLimitExceeded`, `TimeoutOutOfRange`, `NoFreeSlab`, `CaptureNotFound`, `InvalidCaptureId`, `InvalidViewport`, `InvalidChannel`, `PersistenceFailed`, `QueueFull`).
-  3. Author `tests/bench/acquisition_bench.cpp` asserting `0` hot-path allocs and measuring analog SIMD decimation + fused stats (`>= 200 MS/s` CI fail floor, `>= 400 MS/s` target) and digital RLE/envelope (`>= 200 MS/s` CI fail floor), plus `tests/stage_1_2_user_test.md`.
+  3. Author `tests/bench/acquisition_bench.cpp` asserting `0` hot-path allocs and measuring analog SIMD decimation + fused stats (`>= 200 MS/s` CI fail floor, `>= 400 MS/s` target) and digital RLE/envelope (`>= 200 MS/s` CI fail floor), plus self-contained `tests/stage_1_2_user_test.md` specifying a `tmp/sandbox/stage_1_2/` cold-consumer harness with both `--demo` and `--interactive` exploration (mixed-signal capture inspection, viewport slicing/zoom, clipping/timeout/lock fault injection, formatted errors; no Gate-3 CI duplication).
 - **Tests:** `scripts/test.sh debug && scripts/test.sh minimal && scripts/test.sh dev-asan && scripts/test.sh dev-tsan && scripts/bench.sh`.
 - **Depends on:** `1.2.2`, `1.2.3`.
 - **Handoff note:** Write `tmp/handoff/1.2.4.md` recording measured benchmark throughput and `CaptureViewRef` API for `AnalysisSystem`.
@@ -268,7 +268,7 @@
   - Gate 1: `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal` (proving zero plugins compile cleanly) pass.
   - Gate 2: `scripts/test.sh debug`, `minimal`, `dev-asan`, `dev-tsan` pass (all `AnalysisErrorCode` cases, golden fixtures, malformed/edge inputs).
   - Gate 3: Full Phase 1 integration test (`ConfigSystem` + `HardwareSystem` + `AcquisitionSystem` + `AnalysisSystem` end-to-end) + `scripts/bench.sh` pass.
-  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (cold-consumer Testing Sub-Agent runs `tests/stage_1_3_user_test.md`, audits Tier-1 user & agent plugin docs) → **Gate 4B** (lead sign-off closes Phase 1: PR `dev -> main` + `phase/1`).
+  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (cold-consumer Testing Sub-Agent runs `tests/stage_1_3_user_test.md` with a `tmp/sandbox/stage_1_3/` sandbox supporting both `--demo` and `--interactive` exploration — mixed-signal capture, viewport slicing/zoom, clipping/fault injection, and Tier-1 plugin execution — and audits Tier-1 user & agent plugin docs; no Gate-3 CI duplication) → **Gate 4B** (lead interactive exploration & sign-off closes Phase 1: PR `dev -> main` + `phase/1`).
 
 ### Task `1.3.1`
 - **Goal:** Implement `AnalysisSystem`, stateless plugin interfaces, `FloatScratchArena`, and CMake `configure_file()`-generated two-level `PluginRegistry`.
@@ -308,7 +308,7 @@
 - **Steps:**
   1. Write `docs/user/plugins/overview.md` (how to enable/disable plugins and add new ones) and individual user guides for `basic_voltage`, `timing_edges`, and `gpio_events`.
   2. Write `docs/agent/plugins/authoring-guide.md` (stateless contract, CMake option wiring, golden-fixture tests, mandatory dual-doc rule) and individual agent references for `basic_voltage`, `timing_edges`, and `gpio_events`.
-  3. Write self-contained Gate-4 checklist `tests/stage_1_3_user_test.md` (including cold-consumer sandbox & Tier-1 doc audit).
+  3. Write self-contained Gate-4 checklist `tests/stage_1_3_user_test.md` (no Gate-3 CI duplication) specifying a `tmp/sandbox/stage_1_3/` cold-consumer sandbox supporting both `--demo` and `--interactive` exploration (mixed-signal capture inspection, viewport slicing/zoom, clipping/fault injection, Tier-1 plugin execution, and formatted errors) plus a full Tier-1 user & agent plugin doc audit.
 - **Tests:** Verify all relative links resolve and param/output names match `1.3.1`/`1.3.2` handoff contracts.
 - **Depends on:** `1.3.1`.
 - **Handoff note:** Write `tmp/handoff/1.3.3.md` confirming doc cross-links and any schema adjustments needed.
@@ -336,7 +336,7 @@
   - Gate 1: `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal` clean.
   - Gate 2: `scripts/test.sh debug`, `minimal`, `dev-asan`, `dev-tsan` pass (all `TransportErrorCode` cases + full security & malformed JSON/binary WS fuzz corpus green).
   - Gate 3: `scripts/bench.sh` passes binary WS encode ceiling (`<= 10 ms`) + Clang 21 cross-compile passes.
-  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent runs `tests/stage_2_1_user_test.md`) → **Gate 4B** (lead sign-off).
+  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_2_1_user_test.md` running real-wire checks against live HTTP/HTTPS/UDS sockets — `curl` + real WS client verifying binary `SCPF` frames, single-use `ws-ticket` replay `401`, and live `403 ForbiddenOrigin`/`ForbiddenCidr`; no Gate-3 CI duplication) → **Gate 4B** (lead sign-off).
 
 ### Task `2.1.1`
 - **Goal:** Implement portable OS shims under `src/details/platform/` (`linux/`) and `TransportSystem` public types/headers.
@@ -375,7 +375,7 @@
 - **Steps:**
   1. Implement `BeastServer` (HTTP + optional OpenSSL TLS + WebSocket `/ws/stream` with 1-slot drop-oldest preview mailbox, ping/pong heartbeats, SPA `index.html` fallback, chunked `/raw` streaming) and `UdsServer` (`0660` UDS feeding the exact same `ApiDispatcher`).
   2. Implement `TransportSystem` (`ws::ISystem`) bridging bus events (`PreviewEnvelopeReady`, `AgentInspectionRecorded`, `LeaseChanged`, `HardwareStatusChanged`, `ConfigChanged`) onto `/ws/stream` and publishing `TransportClientDisconnected`.
-  3. Write `tests/security/transport_security_fuzz_test.cpp` covering every security guardrail (`Host`/`Origin`, `allowed_cidrs`, `lan` fail-closed startup, Bearer/`ws-ticket` replay & expiry, `capture_id` traversal, body-size limit, malformed JSON & truncated binary WS corpus under ASan+UBSan) and `tests/stage_2_1_user_test.md`.
+  3. Write `tests/security/transport_security_fuzz_test.cpp` covering every security guardrail (`Host`/`Origin`, `allowed_cidrs`, `lan` fail-closed startup, Bearer/`ws-ticket` replay & expiry, `capture_id` traversal, body-size limit, malformed JSON & truncated binary WS corpus under ASan+UBSan) and self-contained `tests/stage_2_1_user_test.md` (no Gate-3 CI duplication) exercising live HTTP/HTTPS/UDS sockets via `curl` + a real WS client verifying binary `SCPF` frames, single-use `ws-ticket` replay `401`, and live `403 ForbiddenOrigin`/`ForbiddenCidr`.
 - **Tests:** `scripts/test.sh debug && scripts/test.sh minimal && scripts/test.sh dev-asan && scripts/test.sh dev-tsan && scripts/bench.sh`.
 - **Depends on:** `2.1.2`.
 - **Handoff note:** Write `tmp/handoff/2.1.3.md` confirming TLS self-signed test cert generation helper and `TransportSystem` shutdown drain order.
@@ -397,7 +397,7 @@
   - Gate 1: `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/generate_ui.sh` clean.
   - Gate 2: `scripts/test.sh debug`, `minimal`, `dev-asan`, `dev-tsan` pass.
   - Gate 3: `tests/integration/daemon_cli_e2e_test.cpp` passes end-to-end (real `scoped --driver mock` + `scope-cli` over UDS, loopback HTTP, reverse-forwarded socket/port simulation, LAN HTTPS+Bearer+CIDR, `request_id` idempotency, isolated `PORTMAP_HOME`) + Clang 21 cross-compile passes.
-  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_2_2_user_test.md` following `docs/user/` & `docs/agent/` verbatim) → **Gate 4B** (lead sign-off closes Phase 2: PR `dev -> main` + `phase/2` + `v0.1.0`).
+  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_2_2_user_test.md` following `docs/user/` & `docs/agent/` verbatim — real `ssh -R` tunnel walkthrough incl. killing tunnel mid-capture & recovering via `--request-id`, live `scope-cli export` raw `.bin`/`.json` inspection, and an isolated no-Docker tarball `--user` install run from outside the repo; no Gate-3 CI duplication) → **Gate 4B** (lead sign-off closes Phase 2: PR `dev -> main` + `phase/2` + `v0.1.0`).
 
 ### Task `2.2.1`
 - **Goal:** Implement the 4-artifact C++23 App layer for `scoped` (`include/user/user_api.h`, generated `user_types.h`, `src/app/app_api.cpp`, `app/main.cpp`) and finalize Phase 2 `schemas/*.schema.json` + `docs/api_projection.md`.
@@ -437,7 +437,7 @@
   1. Author `.agents/skills/scope-ops/` (low-token workflow, `cli-spec.md`, `ssh-tunnels.md` with port `20700` & UDS snippets) and `.agents/skills/scope-plugin-author/SKILL.md`.
   2. Author `scripts/package_release.sh`, `scripts/install.sh` (`--user` / `--system` / `--cli-only`), and `scripts/scoped.service` (systemd unit) for standalone no-Docker end-user release tarballs.
   3. Author clear, step-by-step human guides in `docs/user/getting-started/{overview,installation,remote-access}.md` (covering no-Docker tarball install & `--cli-only` remote agent install) and `docs/user/operation/cli-guide.md`.
-  4. Author concise agent guides in `docs/agent/operation/{workflow,remote-connections}.md` and write self-contained `tests/stage_2_2_user_test.md` (including verifying a packaged tarball install into `mktemp -d`).
+  4. Author concise agent guides in `docs/agent/operation/{workflow,remote-connections}.md` and write self-contained `tests/stage_2_2_user_test.md` (no Gate-3 CI duplication) covering a real `ssh -R` tunnel walkthrough (including killing the tunnel mid-capture and recovering via `--request-id`), live `scope-cli export` raw `.bin`/`.json` inspection, and an isolated no-Docker packaged tarball `--user` install executed from outside the repo (into `mktemp -d`).
 - **Tests:** Verify all links, CLI flags, port `20700`, and env vars (`SCOPED_UNIX`, `SCOPED_URL`, `SCOPED_TOKEN`, `SCOPED_API_TOKEN`) match `docs/project_understanding.md` & `docs/services.md`.
 - **Depends on:** `2.2.1`.
 - **Handoff note:** Write `tmp/handoff/2.2.3.md` confirming skill paths and doc index updates.
@@ -465,7 +465,7 @@
   - Gate 1: `scripts/generate_ui.sh` (zero drift), `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped) clean.
   - Gate 2: `scripts/test_ui.sh` passes all L1 contract (consuming `tests/fixtures/wire/*`) and L2 shell/error/config tests (`vi.useFakeTimers()`).
   - Gate 3: `scoped --driver mock` serves built `ui/dist/` cleanly on `:20700` with SPA fallback and `/api/v1/ui-config`.
-  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent runs `tests/stage_3_1_user_test.md`) → **Gate 4B** (lead sign-off).
+  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_3_1_user_test.md` without Gate-3 CI duplication) → **Gate 4B** (lead hands-on browser walkthrough: kill `scoped` → persistent `Stale data — reconnecting...` banner → restart `scoped` → automatic re-snapshot; `401` in-memory token modal + DevTools check confirming zero token in `localStorage` and `/ws/stream?ticket=`; live-edit `config/ui.json` for valid theme swap + unknown Tier-1 key degraded banner; `not-found` recovery & sign-off).
 
 ### Task `3.1.1`
 - **Goal:** Implement wire-type codegen output, `ui/src/client/` (REST + binary `int16_t` WS decoder + reconnect + `ws-ticket`), `ui/src/state/` (Solid projection registry, pending table, `config/ui.json` loader, error-display map), and Vitest L1 contract tests.
@@ -491,7 +491,7 @@
 - **Steps:**
   1. Build `ui-kit/` pure presentational primitives (4-state renderer, severity-mapped error banner + copyable correlation detail disclosure, Dark/Light theme toggle, in-memory `lan` Bearer token modal, `canvas_tokens.ts` reading Tailwind CSS custom properties).
   2. Wire `app_shell.tsx` (status header with `node_id` & transport pill, persistent WS stale banner, degraded-config banner, error boundary) and `@solidjs/router` routes (`/`, `/captures/:id`, `not-found`, `fatal-error`).
-  3. Write L2 Vitest tests (`ui/tests/views/shell.test.tsx`) verifying all 4 states, unknown-code fallback, degraded banner, auth modal (never writing `localStorage`), and write `tests/stage_3_1_user_test.md`.
+  3. Write L2 Vitest tests (`ui/tests/views/shell.test.tsx`) verifying all 4 states, unknown-code fallback, degraded banner, auth modal (never writing `localStorage`), and write self-contained `tests/stage_3_1_user_test.md` (no Gate-3 CI duplication) specifying a hands-on browser Gate-4B walkthrough: kill `scoped` → verify persistent `Stale data — reconnecting...` banner → restart `scoped` → verify automatic re-snapshot; trigger `401` in-memory token modal and confirm in DevTools that `localStorage` stores no token and `/ws/stream` uses `?ticket=`; live-edit `config/ui.json` (valid theme swap + unknown Tier-1 key degraded banner); and verify `not-found` route recovery.
 - **Tests:** `scripts/lint_ui.sh && scripts/build_ui.sh && scripts/test_ui.sh`.
 - **Depends on:** `3.1.1`.
 - **Handoff note:** Write `tmp/handoff/3.1.2.md` documenting shell layout slots and `canvas_tokens.ts` palette keys for the waveform views.
@@ -514,7 +514,7 @@
   - Gate 1: `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped) clean.
   - Gate 2: `scripts/test_ui.sh` (all L1–L2 Vitest suites pass).
   - Gate 3: `scripts/test_ui.sh e2e` passes on evergreen Chromium + Firefox (latency `< 100 ms` interaction, `< 2 s` first render, Light & Dark themes, `local` + `lan` HTTPS/Bearer/`ws-ticket`, live `scope-cli slice` ghost overlay).
-  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_3_2_user_test.md` following `docs/user/operation/web-ui-guide.md`) → **Gate 4B** (lead hands-on browser verification closes Phase 3: PR `dev -> main` + `phase/3` + `v0.2.0`).
+  - Gate 4: **Pre-4A Pause** (`Hardware required: None (MockDriver / offline)`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_3_2_user_test.md` following `docs/user/operation/web-ui-guide.md` without Gate-3 CI duplication) → **Gate 4B** (lead hands-on verification in both Chromium and Firefox: full keyboard-only & WCAG 2.2 AA walkthrough per `web_ui_tech_spec.md` §10.3 [Tab order, visible focus, no traps, `prefers-reduced-motion`, Light & Dark contrast]; multi-actor live lock contention across two browser tabs + `scope-cli` incl. `409 ManualLockActive` & closing Tab 1 to trigger `ws_disconnect_grace_s` expiry; DevTools Slow 3G / simulated SSH latency backpressure UX under 30–60 FPS preview verifying responsive controls & ruler dragging; ruler drag `T1`/`T2` & `V1`/`V2`, rapid paused wheel-zoom/pan `AbortController` cancellation without flicker, and error recovery UX for `CaptureTimeout`, `HardwareReleased`, and `/captures/bad-id` 404 + copyable `correlation_id`; closes Phase 3: PR `dev -> main` + `phase/3` + `v0.2.0`).
 
 ### Task `3.2.1`
 - **Goal:** Implement the `/` Live Oscilloscope Workspace (`uPlot` analog + D0–D15 canvas, rulers, Full Detail/Agent View ghost overlay, capabilities control rail, `Observe/Manual`, `Release USB`, `@tanstack/solid-virtual` Agent Activity Log) and `/captures/:id` inspector with L2 Vitest tests.
@@ -539,7 +539,7 @@
 - **Steps:**
   1. Write `local_workspace.spec.ts` verifying live `MockDriver` traces, Light & Dark theme contrast/zero overflow, rulers, `Manual` lock blocking `scope-cli capture` (`409`), live `scope-cli slice` rendering the Agent View ghost overlay, WS disconnect -> stale -> reconnect, `/captures/:id` reload, and `< 100 ms` / `< 2 s` budgets.
   2. Write `lan_auth_tls.spec.ts` verifying `401` token modal -> in-memory token (assert `localStorage` has no token) -> `ws-ticket` live stream over HTTPS.
-  3. Author `docs/user/operation/web-ui-guide.md` and `docs/user/operation/troubleshooting.md`, plus self-contained `tests/stage_3_2_user_test.md` (with Core Scope-Lab Smoke).
+  3. Author `docs/user/operation/web-ui-guide.md` and `docs/user/operation/troubleshooting.md`, plus self-contained `tests/stage_3_2_user_test.md` (with Core Scope-Lab Smoke and no Gate-3 CI duplication) covering: (a) full keyboard-only & WCAG 2.2 AA walkthrough (`web_ui_tech_spec.md` §10.3: Tab order, visible focus, no traps, `prefers-reduced-motion`, Light & Dark contrast); (b) multi-actor live lock contention across two browser tabs + `scope-cli` (Tab 1 acquires `Manual`, Tab 2 shows read-only lock + countdown, CLI gets `409 ManualLockActive`, closing Tab 1 triggers `ws_disconnect_grace_s` expiry and unlocks Tab 2 & CLI); (c) slow-wire backpressure UX (DevTools Slow 3G / simulated SSH latency under live 30–60 FPS preview verifying the 1-slot drop-oldest mailbox keeps controls & ruler dragging responsive); (d) ruler drag (`T1`/`T2`, `V1`/`V2`), rapid paused wheel-zoom/pan (`AbortController` cancellation without flicker), error recovery UX (`CaptureTimeout`, `HardwareReleased`, `/captures/bad-id` 404 + copyable `correlation_id`), and hands-on verification in both Chromium and Firefox.
 - **Tests:** `scripts/test_ui.sh e2e && scripts/ci.sh deep`.
 - **Depends on:** `3.2.1`.
 - **Handoff note:** Write `tmp/handoff/3.2.2.md` recording Playwright pass times across Chromium & Firefox and bundle/latency metrics.
@@ -566,7 +566,7 @@
   - Gate 1: Offline `scripts/build.sh debug`/`minimal` + `scripts/lint.sh` pass; host-native `scripts/build.sh pico-release` builds with zero warnings.
   - Gate 2: Offline `scripts/test.sh debug`, `minimal`, `dev-asan`, `dev-tsan` remain green.
   - Gate 3: Offline `scripts/ci.sh deep` remains green (regression proof that `PicoDriver` adds zero offline regressions).
-  - Gate 4: **Pre-4A Token & Hardware-Setup Pause (`Hardware required: YES` — mandatory `docs/testing_spec.md` §9.1.1 Hardware Pre-Flight Setup Checklist: host-native `/opt/picoscope`, `lsusb | grep -i 0ce9`, PicoScope 7 closed, probe-cal/test signal & MSO leads wired within safe voltage limits)** → **Gate 4A** (Testing Sub-Agent verifies `"5444DMSO"` + runs `[Gate 4A -> 4B]` items in `tests/stage_4_1_user_test.md` & `tests/hil/phase4_hil_test.md`) → **Gate 4B** (lead executes `[Human / Gate 4B]` physical probe-switch, PicoScope 7 handoff, and USB unplug/replug checks and signs off Phase 4: PR `dev -> main` + `phase/4` + `v0.3.0`).
+  - Gate 4: **Pre-4A Token & Hardware-Setup Pause (`Hardware required: YES` — mandatory `docs/testing_spec.md` §9.1.1 Hardware Pre-Flight Setup Checklist: host-native `/opt/picoscope`, `lsusb | grep -i 0ce9`, PicoScope 7 closed, probe-cal/test signal & MSO leads wired within safe voltage limits)** → **Gate 4A** (Testing Sub-Agent verifies `"5444DMSO"` + runs all `[Gate 4A -> 4B]` items across the 9 HIL checks in `docs/testing_spec.md` §9.4 via `tests/stage_4_1_user_test.md` & `tests/hil/phase4_hil_test.md`, incl. unreachable-trigger `ps5000aStop` watchdog abort `408 CaptureTimeout` & real analog clipping `clipped: true` + UI clip indicator; no Gate-3 CI duplication) → **Gate 4B** (lead executes all `[Human / Gate 4B]` checks — physical probe-switch, PicoScope 7 USB handoff, USB unplug/replug, and live USB preview + `scope-cli capture`/`slice` ghost-overlay interleaving UX — and signs off Phase 4: PR `dev -> main` + `phase/4` + `v0.3.0`).
 
 ### Task `4.1.1`
 - **Goal:** Implement opt-in `PicoDriver` (`libps5000a`) implementing `IOscilloscope` and wire it cleanly into `HardwareSystem` & `CMakeLists.txt`.
@@ -590,7 +590,7 @@
 - **Files touched:** `scripts/99-picoscope.rules`, `docs/user/getting-started/hardware-picoscope.md`, `tests/hil/phase4_hil_test.md`, `tests/stage_4_1_user_test.md`.
 - **Steps:**
   1. Author `scripts/99-picoscope.rules` (VID `0ce9`, group `plugdev`/`scoped`, mode `0660`) and clear step-by-step `docs/user/getting-started/hardware-picoscope.md` (installing `/opt/picoscope`, installing udev rule, building `pico-release`, PicoScope 7 USB handoff, referencing PicoScope 5000A Programmer's Guide in `$WS_ROOT/ws-docs/`).
-  2. Author `tests/hil/phase4_hil_test.md` and `tests/stage_4_1_user_test.md` with copy-paste setup, electrical safety checks, `[Gate 4A -> 4B]` automated steps, and `[Human / Gate 4B]` physical bench steps.
+  2. Author `tests/hil/phase4_hil_test.md` and `tests/stage_4_1_user_test.md` (no Gate-3 CI duplication) aligned with all **9 HIL checks** in `docs/testing_spec.md` §9.4: copy-paste setup, electrical safety checks, `[Gate 4A -> 4B]` automated hardware steps (incl. #7 unreachable-trigger `ps5000aStop` watchdog abort `408 CaptureTimeout` + clean subsequent capture and #8 real analog clipping `clipped: true` in CLI stats + visible UI clip indicator), and `[Human / Gate 4B]` physical bench steps (incl. #9 live USB preview + `scope-cli capture`/`slice` smooth pause/resume & accurate ghost overlays).
 - **Tests:** Verify all commands, paths, and error codes match `docs/project_understanding.md` and `docs/testing_spec.md` §9.1.1 & §9.4.
 - **Depends on:** `3.2.2`.
 - **Handoff note:** Write `tmp/handoff/4.1.2.md` confirming Pre-4A bench-wiring prompt summary for Stage 4.1.
@@ -642,7 +642,7 @@
 - **Steps:**
   1. Author clear human guides for `diff_channel`, `decode_uart`, `decode_spi`, and `decode_can` (wiring MSO pins or differential probes, configuring parameters, interpreting errors).
   2. Author concise agent references with exact JSON param schemas, `scope-cli analyze` examples, and output fields.
-  3. Author self-contained `tests/stage_5_1_user_test.md`.
+  3. Author self-contained `tests/stage_5_1_user_test.md` (no Gate-3 CI duplication — live `scope-cli analyze` decode checks over golden fixtures, corrupted-bitstream error inspection, and full Tier-1.5 dual plugin doc audit).
 - **Tests:** Verify all relative links and param/output schemas match `5.1.1` handoff.
 - **Depends on:** `4.1.2`.
 - **Handoff note:** Write `tmp/handoff/5.1.2.md` confirming doc index consistency.
@@ -663,7 +663,7 @@
   - Gate 1: `scripts/generate_ui.sh`, `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped) clean.
   - Gate 2: `scripts/test_ui.sh` passes all L1–L2 tests (including 10,000-row virtualized decode table).
   - Gate 3: `scripts/ci.sh deep` (all C++ presets, benchmarks, Clang 21, and Playwright Chromium + Firefox protocol E2E) passes.
-  - Gate 4: **Pre-4A Pause** (`Hardware required: None for golden/MockDriver pass; optional YES with §9.1.1 Pre-Flight Setup if lead wants live MCU UART/SPI/CAN hardware pass`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_5_2_user_test.md` incl. Core Scope-Lab Smoke carry-forward) → **Gate 4B** (lead sign-off closes Phase 5: PR `dev -> main` + `phase/5` + `v1.0.0`).
+  - Gate 4: **Pre-4A Pause** (`Hardware required: None for golden/MockDriver pass; optional YES with §9.1.1 Pre-Flight Setup if lead wants live MCU UART/SPI/CAN hardware pass`) → **Gate 4A** (Testing Sub-Agent executes `tests/stage_5_2_user_test.md` incl. 10,000-packet virtualized decode table scroll/search/filter + click-to-jump canvas alignment, corrupted UART framing / CAN CRC error visual check in Dark & Light themes, and Core Scope-Lab Smoke carry-forward; no Gate-3 CI duplication) → **Gate 4B** (lead hands-on browser verification + optional `[Human / Gate 4B — Optional Bench]` real MCU/differential `diff_channel` bus wiring pass closes Phase 5: PR `dev -> main` + `phase/5` + `v1.0.0`).
 
 ### Task `5.2.1`
 - **Goal:** Implement time-aligned protocol annotation overlays and searchable `@tanstack/solid-virtual` decode table in `ui/`, plus Vitest L2 and Playwright L3 protocol E2E tests.
@@ -687,7 +687,37 @@
 - **Files touched:** `docs/user/operation/web-ui-guide.md`, `docs/user/operation/cli-guide.md`, `docs/user/README.md`, `docs/agent/README.md`, `tests/stage_5_2_user_test.md`.
 - **Steps:**
   1. Add protocol overlay & decode table walkthroughs to `docs/user/operation/web-ui-guide.md` and Tier-1.5 CLI examples to `docs/user/operation/cli-guide.md`; ensure `docs/user/README.md` and `docs/agent/README.md` index every shipped guide cleanly.
-  2. Author `tests/stage_5_2_user_test.md` combining Tier-1.5 UI/CLI verification, full Core Scope-Lab Smoke carry-forward, and optional live-hardware bench section.
+  2. Author `tests/stage_5_2_user_test.md` (no Gate-3 CI duplication) combining: (a) 10,000-packet virtualized decode table scroll/search/filter + click-to-jump canvas alignment check; (b) corrupted UART framing and CAN CRC error visual check in both Dark & Light themes; (c) Tier-1.5 UI/CLI verification and full Core Scope-Lab Smoke carry-forward; and (d) a concrete `[Human / Gate 4B — Optional Bench]` wiring section for real MCU / differential (`diff_channel`) bus capture.
 - **Tests:** Run `scripts/ci.sh deep` and verify zero broken relative links across `docs/user/` and `docs/agent/`.
 - **Depends on:** `5.2.1`.
 - **Handoff note:** Write `tmp/handoff/5.2.2.md` confirming final doc inventory and `v1.0.0` release readiness.
+
+---
+
+## Tech Debt & Follow-Up Backlog
+
+> **Mandatory Holistic Planning Rule — Do not execute deferred debt items piecemeal.** Before starting any debt-paydown pass, perform a **holistic review and re-planning pass across all open backlog items and upcoming phase work** (treating it like a mini project-planning step):
+> 1. **See the full picture first:** Inspect all open debt items alongside the next planned stage(s) so overlapping changes are spotted upfront.
+> 2. **Sequence to avoid wasted work:** Never refactor, split, or polish code that an upcoming feature or rewrite is about to replace or reshape — order dependency-enabling cleanups first and fold structural splits into the phase that touches those files.
+> 3. **Prioritize by impact vs. churn:** Group into (a) quick, zero-risk wins, (b) prerequisite deduplication/abstractions that stop debt from spreading, (c) larger structural splits or code compaction, and (d) stripping redundant/unnecessary tests while preserving invariant coverage.
+> 4. **Produce a short sequenced plan for lead approval** before modifying code.
+
+1. **Duplicated internal utility helpers**
+   - **Location:** `trim_ascii` (7 files: `src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp` + all 4 `src/systems/*/*_system.cpp`), `parse_json_int` / `parse_json_bool`, and `extract_tier1*` across 3–4 system files.
+   - **Starting-Point Ideas:** Extract a small internal header-only utility under `src/details/common/` (e.g., `string_helpers.h`, `json_helpers.h`) while keeping `include/user/` and `include/system/` untouched.
+   - **Trigger:** Start of Phase 2 (before `TransportSystem` and `scope-cli` introduce additional copies).
+
+2. **CI dependency duplication & floating container tag**
+   - **Location:** `.github/workflows/ci.yml` (`ref: v0.2.0` repeated across 8 jobs / 24+ checkout steps; `ghcr.io/ws-workspaces/cpp23-web:latest`).
+   - **Starting-Point Ideas:** Introduce a local composite action (e.g., `.github/actions/checkout-ws-libs`) that reads pinned tags directly from `deps.json`, and pin `cpp23-web` by immutable tag or digest.
+   - **Trigger:** Next `ws-libs` version bump or standalone Phase 2 CI hardening task.
+
+3. **Monolithic Phase 1 `.cpp` translation units**
+   - **Location:** `acquisition_system.cpp` (~3,390 lines), `capture_store.cpp` (~2,109), `config_system.cpp` (~1,923), `hardware_system.cpp` (~1,816), `device_profile.cpp` (~1,342).
+   - **Starting-Point Ideas:** Split by cohesive responsibility (e.g., config/hot-reload glue, `ws::Bus` handler registration, sidecar/binary I/O, driver lifecycle) to improve `clang-tidy`/LTO build times and narrow `CODEOWNERS` diffs.
+   - **Trigger:** Opportunistic — only when a later phase needs substantial edits to that subsystem (e.g., `hardware` during Phase 4 `PicoDriver`).
+
+4. **Test suite compaction & signal-to-noise audit**
+   - **Location:** `tests/unit/`, `tests/integration/`, `tests/stage_*_user_test.md`.
+   - **Starting-Point Ideas:** Audit for duplicated assertions across unit/integration suites and prune low-value or superseded tests whenever a subsystem is refactored, keeping edge-case, concurrency (TSan/ASan), and contract coverage intact.
+   - **Trigger:** During any major subsystem split or Phase 2/3 milestone review.

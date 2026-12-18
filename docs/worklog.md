@@ -112,3 +112,302 @@
 - **Gate 4A (Testing Sub-Agent Cold-Consumer Sandbox):** PASS (`24/24` checklist + `4/4` extended sandbox probes, `0` blockers; report `tmp/handoff/gate4_stage_0_1.md`, sandbox `tmp/sandbox/stage_0_1/`).
 - **Gate 4B (Lead Sign-Off):** **SIGNED OFF** (`2026-12-11`).
 - **Phase 0 Closure Action:** Opening Phase 0 PR (`dev -> main`); annotated tag `phase/0` will be created on `main` immediately upon lead merge.
+
+
+---
+
+## Task `1.1.1` — `ConfigSystem` (`ws-sys-config`) (`2026-12-11`)
+
+- **Scope:** Implemented `ConfigSystem` (`ws::systems::ISystem`) wrapping `ws-config-cpp23` and `ws-bus-cpp23`: self-contained `include/system/systems/config/config_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for `user_types.h`), `include/system/systems/config/config_system.h`, private `src/details/systems/config/file_watcher.h` (`std::jthread`/`std::stop_token` polling watcher with FNV-1a content fingerprint and deterministic `poll_once()`/`trigger_poll()`), `src/systems/config/{config_system.cpp,CMakeLists.txt}`, root `CMakeLists.txt` wiring, and Catch2 unit suite `tests/unit/config/config_system_test.cpp` (three-tier manifest + `extract_system_overrides`, fail-loud whitelist enforcement, leaf-level hot diffs, `requires_restart` escalation, malformed-JSON retention, `GetUiConfig`/`UiConfigUpdated`, and TSan concurrency).
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (0 warnings, 12/12 tests)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy --warnings-as-errors=*`, 12/12 tests)
+- **Handoff:** `tmp/handoff/1.1.1.md`
+
+
+---
+
+## Task `1.1.2` — `HardwareSystem` Public Types, `IOscilloscope`, `DeviceProfile` & `MockDriver` (`2026-12-16`)
+
+- **Scope:** Implemented protected hardware HAL & profile foundations (`ws-sys-hardware` / `ws::sys::hardware`): self-contained `include/system/systems/hardware/hardware_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation; all 12 `HardwareErrorCode` values, wire enums, DTOs, fixed-capacity zero-alloc `CapturedBlockMetadata`, and hardware bus commands/events), `include/system/systems/hardware/hardware_system.h` (Pimpl + injectable `ClockNowFn` / `DriverFactoryFn` hooks), `src/details/systems/hardware/ioscilloscope.h`, `src/details/systems/hardware/device_profile.{h,cpp}` (`ps5444d_mso.json` loader, capability intersection, unknown-variant fallback with `profile_matched: false`, and FlexRes config validation), `src/details/systems/hardware/mock_driver.{h,cpp}` (deterministic mixed-signal analog A–D + 16-bit MSO `PORT0`/`PORT1` synthesis with `0` capture-path heap allocations and thread-safe fault injection), `src/systems/hardware/CMakeLists.txt`, root `CMakeLists.txt` wiring, and Catch2 suite `tests/unit/hardware/mock_driver_profile_test.cpp`.
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (0 warnings, 18/18 tests)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (0 warnings, 18/18 tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (0 warnings, 18/18 tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (0 warnings, 18/18 tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, 18/18 tests)
+- **Handoff:** `tmp/handoff/1.1.2.md`
+
+
+---
+
+## Task `1.1.3` — `HardwareWorker` + Watchdog, `LeaseLock`, `HardwareSystem` Bus Wiring & Stage `1.1` Integration (`2026-12-16`)
+
+- **Scope:** Completed protected `HardwareSystem` (`ws-sys-hardware`) and Stage `1.1` integration: implemented thread-safe `LeaseLock` (`src/details/systems/hardware/lease_lock.{h,cpp}` with injectable `ClockNowFn`, `Observe`/`Manual` arbitration, `manual_lock_idle_timeout_s` and `ws_disconnect_grace_s` expiry, and `ForceReleaseLease`), single-owner `HardwareWorker` (`src/details/systems/hardware/hardware_worker.{h,cpp}` with bounded command queue/`QueueFull`, dedicated watchdog thread firing `abort_capture()` -> `CaptureTimeout`, zero-copy `ExecuteBlockCapture`, preview pause/resume, and `ReleaseHardware`/`AcquireHardware` handoff), `HardwareSystem` (`src/systems/hardware/hardware_system.cpp` with `ws-config-cpp23` loading, `ConfigChanged` hot-reload via `<systems/config/config_types.h>` only, and dual `hardware.control`/`hardware.work` `ws::Bus` endpoints), Catch2 unit suite (`tests/unit/hardware/hardware_system_test.cpp` covering all 12 `HardwareErrorCode` values, injectable-clock lease/watchdog determinism, preview pause/resume, and TSan concurrent bus stress), Stage `1.1` Gate 3 integration test (`tests/integration/stage_1_1_config_hardware_test.cpp` labeled `integration`), and Gate-4 user-testing checklist (`tests/stage_1_1_user_test.md` with Cold-Consumer Sandbox).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast`: **PASS** (0 warnings; `debug` 24/24, `minimal` 24/24, `dev-asan` 24/24, `dev-tsan` 24/24, UI codegen/lint/build `4.44 KB` / Vitest 4/4)
+  - `scripts/ci.sh deep`: **PASS** (0 warnings; Clang 21 `clang-tidy` 24/24, `bench-release`, Stage `1.1` integration `-L integration` 1/1, isolated `PORTMAP_HOME` check)
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_1_user_test.md` Sections 1 & 3): **PASS**
+- **Handoff:** `tmp/handoff/1.1.3.md`
+
+
+---
+
+## Stage `1.1` — Gate 3.5 External Review Fixes (`2026-12-17`)
+
+- **Scope:** Resolved all 9 verified `ACCEPT` findings (7 `MAJOR`, 2 `MINOR`) from `tmp/handoff/gate3_5_stage_1_1_triage.md`:
+  - **#1 & #8 (`hardware_worker.{h,cpp}`):** Enforced strict `queue_mutex_ -> watchdog_mutex_` lock ordering; serialized all `driver_->abort_capture()` and `driver_->close()` calls under `watchdog_mutex_` (invoking `abort_capture()` only while `active_capture_stop_ != nullptr`); added `pending_release_requests_` to abort freshly dequeued `BlockCaptureTask`s immediately with `CaptureAborted`.
+  - **#2 (`hardware_worker.{h,cpp}`):** Serialized all `HardwareWorker::state_` mutations under `queue_mutex_` via `set_state_locked()` (dispatching `on_state_change` outside locks) and re-checked `preview_enabled_`/`released_`/`stopping_` at frame/task completion so `StopPreview` reliably restores `HardwareState::Idle`.
+  - **#3 (`hardware_worker.{h,cpp}`, `hardware_system.cpp`):** Added per-capture `on_config_applied` callback so `ExecuteBlockCapture` with `config_override` immediately commits `active_config`, increments `config_revision`, and publishes `HardwareConfigApplied` upon `driver_->apply_config()` success—staying consistent even if capture subsequently fails.
+  - **#4 (`config_system.cpp`, `hardware_system.cpp`):** Parsed `minimum`/`maximum`/`enum` constraints in `build_schema_from_fields_metadata()` for atomic hot-reload rejection + `ConfigRejected`; validated entire `HardwareSystem::handle_config_changed()` diff batches atomically (including `capture_timeout_default_ms <= capture_timeout_max_ms`) emitting `ConfigRejected`; published `ConfigRejected` from `HardwareSystem::initialize()` on startup config/override rejection.
+  - **#5 (`hardware_worker.cpp`):** Validated configs against intersected `worker_capabilities_` before `driver_->apply_config()` in `open_and_configure_driver()`, `handle_apply_config_task()`, and `handle_block_capture_task()`.
+  - **#6 (`CODEOWNERS`, `tests/stage_1_1_user_test.md`):** Fixed `CODEOWNERS` to protect all six exact `systems/{hardware,acquisition}/` paths from `docs/git_workflow.md` §2 and tightened `tests/stage_1_1_user_test.md` §3.2 to assert all three `systems/hardware/` entries explicitly.
+  - **#7 & #9 (`hardware_system.{h,cpp}`, `hardware_worker.{h,cpp}`, unit tests):** Aligned `HardwareSystemOptions::max_queue_depth` default to `64` and wired it to `hardware.work` `queue_capacity` (`OverflowPolicy::Reject`); bounded `StartPreview::num_samples` against `min(mode->max_buffer_samples, 4'000'000)` and hardened `prepare_preview_buffers()` against over-allocation/`std::bad_alloc`; added 8 regression Catch2 test cases covering all 9 findings (24 -> 32 total C++ tests).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (0 warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast`: **PASS** (0 warnings; `debug` 32/32, `minimal` 32/32, `dev-asan` 32/32, `dev-tsan` 32/32, UI codegen/lint/build `4.44 KB` / Vitest 4/4)
+  - `scripts/ci.sh deep`: **PASS** (0 warnings; Clang 21 `clang-tidy` 32/32, `bench-release`, Stage `1.1` integration `-L integration` 1/1, isolated `PORTMAP_HOME` check)
+- **Handoff:** `tmp/handoff/1.1.3-gate3_5-fixes.md`
+
+---
+
+## Stage `1.1` — Closed (`2026-12-17`)
+
+- **Gate 3.5 (External AI Studio Review + Read-Only Review-Triage):**
+  - Initial pass (`1495191..e099cd3`, lenses `code-concurrency`, `test-gap-spec-drift`): `ACCEPT=9 (BLOCKER=0, MAJOR=7, MINOR=2) | DEFER=0 | REJECT=0 | SPEC_GAP=0` (`tmp/handoff/gate3_5_stage_1_1_triage.md`).
+  - All 9 findings fixed and committed (`2a2b4e1`); same-thread AI Studio re-check (`e099cd3..2a2b4e1`) returned **`NO FINDINGS`**.
+- **Gate 4A (Cold-Consumer Sandbox — Testing Sub-Agent):** **PASS** (`8/8` verification blocks, `0` blockers, `5` non-blocking ergonomics notes; `scripts/ci.sh deep` `6.67 s`, `32/32` C++ tests across all 5 presets, `1/1` Stage `1.1` integration test, UI `4.44 KB` / `250 KB` gzipped, `4/4` Vitest, `~/.portmap/registry.json` SHA-256 unchanged; `tmp/handoff/gate4_stage_1_1.md`).
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-17`).
+- **Status:** Stage `1.1` (`ConfigSystem` & Protected `HardwareSystem`) **CLOSED** on `dev`. Ready for **Stage `1.2`** (`AcquisitionSystem`: 64B-aligned `SlabPool`, SIMD decimator + fused stats, digital RLE/envelope compressor, `CaptureStore`, `LogicSource` & throughput benchmarks).
+
+---
+
+## Planning Doc Tightening — Gate 4 Interactive, Real-Wire & UX Verification (`2026-12-17`)
+
+- **Scope:** Tightened Gate-4 user-testing rules strictly forward from Stage `1.2`+ across `docs/testing_spec.md` (§9.2–§9.5) and `docs/project_plan.md` (Stages `1.2`–`5.2`); Stage `1.1` (`tests/stage_1_1_user_test.md`) left untouched since Stage `1.1` Gate 4A/4B is already signed off (`c3fdcc8`).
+- **Key Updates:**
+  - Enforced strict **No Gate-3 Redundancy** rule (`tests/stage_<phase>_<stage>_user_test.md` must not repeat `scripts/ci.sh deep` or build/unit suites already proven in Gates 1–3).
+  - Required Phase 1 (`Stages 1.2–1.3`) cold-consumer sandboxes (`tmp/sandbox/stage_1_{2,3}/`) to support both scripted `--demo` and `--interactive` exploration.
+  - Added Stage `2.1` live socket/wire (`curl` + real WS `SCPF` frames, `ws-ticket` replay `401`, live `403`), Stage `2.2` real `ssh -R` drop/recovery + `scope-cli export` + out-of-repo no-Docker tarball `--user` install, Stage `3.1` browser kill/restart stale-banner & DevTools zero-`localStorage`/`?ticket=`/`ui.json` live-edit checks, and Stage `3.2` Chromium+Firefox keyboard/WCAG 2.2 AA, two-tab + CLI lock contention, DevTools Slow 3G backpressure, ruler drag/wheel-zoom, and error recovery UX walkthroughs.
+  - Expanded Phase 4 HIL (`docs/testing_spec.md` §9.4 & Stage `4.1`) from 6 to **9 checks** (adding #7 unreachable-trigger `ps5000aStop` watchdog abort, #8 real analog clipping CLI+UI indicator, and #9 live USB preview + `scope-cli capture`/`slice` ghost-overlay interleaving UX).
+  - Expanded Stage `5.2` with 10,000-packet decode table scroll/search/filter + click-to-jump alignment, corrupted UART/CAN error visuals in Dark & Light themes, and a concrete `[Human / Gate 4B — Optional Bench]` MCU/differential (`diff_channel`) wiring section.
+
+
+
+---
+
+## Task `1.2.1` — `acquisition_types.h`, `acquisition_system.h`, 64B-Aligned `SlabPool` & Zero-Copy `LogicSource` (`2026-12-17`)
+
+- **Scope:** Implemented protected `AcquisitionSystem` foundations (`ws-sys-acquisition` / `ws::sys::acquisition`): self-contained `include/system/systems/acquisition/acquisition_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation; all 9 `AcquisitionErrorCode` values, strict `is_valid_capture_id`, wire DTOs, zero-alloc atomic-ref-counted `SlabHandle`, read-only `CaptureViewRef`, and all 7 bus requests with explicit `::Response` aliases + 5 events), `include/system/systems/acquisition/acquisition_system.h` (Pimpl `ISystem` declaration + `AcquisitionSystemSettings`/`AcquisitionSystemOptions`), 64-byte-aligned SoA `SlabPool` (`src/details/systems/acquisition/slab_pool.{h,cpp}` with isolated preview/capture pools, per-plane 64B stride padding, and `0` post-construction allocations), zero-copy `LogicSource` (`src/details/systems/acquisition/logic_source.{h,cpp}` supporting `PORT0`/`PORT1` `D0..D15` and software Schmitt-triggered `int16_t`/`float` channels with bit-exact precomputed `int32_t` thresholds and NaN immunity), `src/systems/acquisition/CMakeLists.txt`, root `CMakeLists.txt` wiring, and Catch2 unit suite `tests/unit/acquisition/slab_pool_logic_test.cpp`.
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `39/39` tests, `0` hot-path allocs verified)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `39/39` tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `39/39` tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `39/39` tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `39/39` tests)
+- **Handoff:** `tmp/handoff/1.2.1.md`
+
+
+---
+
+## Task `1.2.2` — SIMD Analog Min/Max Decimator with Fused Stats & Digital RLE / Envelope Compressor (`2026-12-17`)
+
+- **Scope:** Implemented protected `AcquisitionSystem` decimation & digital compression kernels (`ws-sys-acquisition`): single-pass, zero-alloc, SIMD-friendly `analog_decimator.{h,cpp}` (`decimate_analog_minmax_with_stats`, raw-only `decimate_analog_raw_minmax_with_stats`, and `compute_analog_stats` using division-free overflow-safe `floor(b * N / B)` partitioning, 32,768-sample chunked `int32_t` -> `int64_t` sum accumulation, inverted-gain `min_v <= max_v` ordering, and clip detection), `digital_compressor.{h,cpp}` (`compress_digital_rle` combining `PORT0`/`PORT1` with 32-sample SIMD fast-skip and zero-alloc truncation tail counting; `decimate_digital_envelope` computing `(low_mask, high_mask, toggle_mask)` and fused per-port `DigitalPortSummary` in a single SIMD pass), `src/systems/acquisition/CMakeLists.txt` wiring, and Catch2 suite `tests/unit/acquisition/decimator_compressor_test.cpp` (6 test cases incl. 1-sample glitch preservation, `1x`/`10x`/`100x`/inverted-gain fused stats, RLE round-trip/truncation, digital envelope semantics, and `0`-alloc proofs on 64B-aligned `SlabPool` buffers).
+- **Verification (Gates 1–2 + `bench-release` SIMD probe):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `45/45` tests, `0` hot-path allocs verified)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `45/45` tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `45/45` tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `45/45` tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `45/45` tests)
+  - `bench-release` (`-O3 -flto=auto`, 4 MS -> 1200 bins): analog `~10,574 MS/s`, digital envelope dual-port `~8,603 MS/s`, digital RLE dual-port `~4,326 MS/s` (all well above `400 MS/s` target).
+- **Handoff:** `tmp/handoff/1.2.2.md`
+
+
+---
+
+## Task `1.2.3` — `CaptureStore` (RAM Ring, Async Atomic Persistence, Confined `mmap` Reload, Raw Streams) & `RequestIdCache` (`2026-12-17`)
+
+- **Scope:** Implemented protected `AcquisitionSystem` persistence, storage, and request idempotency components (`ws-sys-acquisition`): bounded LRU + TTL `RequestIdCache` (`src/details/systems/acquisition/request_id_cache.h` with injectable `ClockNowFn`, concurrent in-flight `std::shared_future` deduplication, generation-checked RAII `OwnerGuard`, non-cached failures, hot `set_ttl_s()`, and shutdown `cancel_all()`), `CaptureStore` (`src/details/systems/acquisition/capture_store.{h,cpp}` with 64-byte naturally-aligned `SoaBinHeader` `soa_int16_le_v1` binary format, canonical `CaptureRawSidecar` JSON serialization/validation matching `schemas/api.schema.json`, strict `is_valid_capture_id` + `openat`/`O_NOFOLLOW`/`renameat` path confinement rejecting traversal and symlinks, bounded RAM ring with slab pinning during async `std::jthread` atomic `.bin.tmp`/`.json.tmp` persistence, graceful `PersistenceFailed` RAM degradation, read-only 64B-aligned `mmap` cold reload with RAII `munmap` owner, and chunked `Bin`/`Json` raw-stream reader supporting both disk and RAM-only fallback), `src/systems/acquisition/CMakeLists.txt` wiring, and isolated `mkdtemp` Catch2 suite `tests/unit/acquisition/capture_store_test.cpp` (6 test cases).
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `51/51` tests)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `51/51` tests)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `51/51` tests, ASan+UBSan+LSan)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `51/51` tests, TSan)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `51/51` tests)
+- **Handoff:** `tmp/handoff/1.2.3.md`
+
+
+---
+
+## Task `1.2.4` — `AcquisitionSystem` Bus Wiring, Stage `1.2` Integration, `acquisition_bench` & Gate-4 Checklist (`2026-12-17`)
+
+- **Scope:** Completed protected `AcquisitionSystem` (`ws-sys-acquisition`) and Stage `1.2` verification: implemented `src/systems/acquisition/acquisition_system.cpp` (`ws-config-cpp23` validation & whitelist enforcement with `ConfigRejected`, atomic `ConfigChanged` hot-reload, dual `acquisition.control` / `acquisition.work` `ws::Bus` endpoints, zero-copy `SlabHandle` -> `HardwareSystem::ExecuteBlockCapture` orchestration, `RequestIdCache` dedup, fused `AnalogStats`/`DigitalPortSummary`, viewport re-decimation + `AgentInspectionRecorded`, strict `SlabPool`-before-`CaptureStore` destruction order, and strict `*_types.h`-only system isolation), added backwards-compatible `AcquisitionSystem::flush_persistence()`, wired `src/systems/acquisition/CMakeLists.txt` and root `CMakeLists.txt` (`scope_lab_acquisition_system_test`, `scope_lab_stage_1_2_integration_test` labeled `integration`, and `acquisition_bench` under `build/<preset>/bench/`), authored unit (`tests/unit/acquisition/acquisition_system_test.cpp`), integration (`tests/integration/stage_1_2_hardware_acquisition_test.cpp`), benchmark (`tests/bench/acquisition_bench.cpp`), and Gate-4 user-testing checklist (`tests/stage_1_2_user_test.md` with no Gate-3 CI duplication and Cold-Consumer Sandbox supporting both `--demo` and `--interactive` modes).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast`: **PASS** (`0` warnings; `debug` `56/56`, `minimal` `56/56`, `dev-asan` `56/56`, `dev-tsan` `56/56`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `56/56`, `scripts/bench.sh` `acquisition_bench` `0` hot-path allocs & `10,201.3 MS/s` analog / `9,322.6 MS/s` analog raw / `8,932.3 MS/s` digital envelope / `4,268.4 MS/s` digital RLE — all well above `200 MS/s` CI floor and `400 MS/s` target, `-L integration` `2/2` Stage `1.1` + Stage `1.2`, isolated `PORTMAP_HOME` check)
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_2_user_test.md` `--demo` + piped `--interactive` + include-root + `CODEOWNERS`): **PASS** (`tmp/sandbox/stage_1_2/` cleaned up)
+- **Handoff:** `tmp/handoff/1.2.4.md`
+
+
+---
+
+## Stage `1.2` Gate 3.5 Fixes — Review Items `#1–#8` (`2026-12-17`)
+
+- **Scope:** Resolved all 8 Gate 3.5 review items across protected `hardware/` and `acquisition/` core (`ACCEPT #1–#6`, folded `DEFER #7`, lead-approved `SPEC_GAP #8` Option A):
+  1. Preserved all 12 originating `HardwareErrorCode` values structurally across `RequestCapture` (`CaptureError` / `CaptureResult` / `wire_code()`) and `CaptureFailed` without message scraping, keeping `acquisition_types.h` strictly self-contained.
+  2. Eliminated signed `int64_t` subtraction overflow UB in `resolve_sample_slice_bounds()` by casting operands to `double` before subtracting (verified under UBSan with `INT64_MIN`/`INT64_MAX`).
+  3. Implemented non-destructive `CaptureStore::evict_oldest_unpinned_ram_entry()` (skipping `persist_pending` and `use_count() != 1U`) and folded safe `persist_pending` waits on `idle_cv_` into `get_capture_view()`/`open_raw_stream()` (`#7`).
+  4. Decoupled `RequestCapture` admission (`CaptureSubmission` + inline `request_capture_sync()`) onto an internal bounded capture-execution `std::jthread` so concurrent duplicate `request_id`s hit `AttachInFlight` (including failing captures with 1 hardware call), `CachedHit`s return immediately (`< 50 ms`), and `QueueFull` enforces `max_queue_depth`.
+  5. Added `AbortCapture` on `hardware.control` and updated `AcquisitionSystem::stop()` to abort in-flight hardware work and join workers in `< 1 s` before releasing slabs and tearing down `SlabPool`.
+  6. Hardened `tests/bench/acquisition_bench.cpp` against `-O3 -flto=auto` DCE with `__asm__ volatile` barriers and full folding of stats, port summaries, bins, and RLE transitions.
+  7. Wired zero-copy 2-slab preview handoff (`SlabPool::acquire_preview()` -> `HardwareSystem::ExecutePreviewCapture` on `hardware.preview` yielding to block captures/aborts/releases -> `AcquisitionSystem` 1-slot drop-oldest decimation mailbox -> `PreviewEnvelopeReady` via `CapturePreviewFrame` and `StartPreviewStream`/`StopPreviewStream`).
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast` + rebuilt sanitizer presets: **PASS** (`0` warnings; `debug` `63/63`, `minimal` `63/63`, `dev-asan` `63/63`, `dev-tsan` `63/63`, UI codegen/lint/build/Vitest)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `63/63`, DCE-hardened `acquisition_bench` `0` hot-path allocs & `10,518.4 MS/s` analog raw / `10,169.0 MS/s` analog / `8,699.4 MS/s` digital envelope / `3,969.3 MS/s` digital RLE, `-L integration` `3/3` Stage `1.1` + Stage `1.2`, isolated `PORTMAP_HOME` check)
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_2_user_test.md` `--demo` + piped `--interactive`, structured `wire_code() == "ManualLockActive"`): **PASS** (`tmp/sandbox/stage_1_2/` cleaned up)
+- **Handoff:** `tmp/handoff/1.2.4-gate3_5-fixes.md`
+
+
+---
+
+## Stage `1.2` Gate 4A Polish — Non-Blocking Audit Notes `#1–#4` (`2026-12-17`)
+
+- **Scope:** Addressed all 4 non-blocking Cold-Consumer Audit notes from `tmp/handoff/gate4_stage_1_2.md`:
+  1. **Clean `format_capture_error()` aligned with `ws::format_error`:** Preserved raw unprefixed `message`, `source`, and `context` when wrapping upstream `HardwareError` / `BusError` into `CaptureError` (`src/systems/acquisition/acquisition_system.cpp`, `include/system/systems/acquisition/acquisition_system.h`), and updated `format_capture_error()` (`include/system/systems/acquisition/acquisition_types.h`) to delegate to `ws::format_error` (`"<wire_code>: <message> [<source>]"` with `<wire_domain>` fallback and zero duplicated prefix). Verified non-duplication across all 12 `HardwareErrorCode` values in `tests/unit/acquisition/acquisition_system_test.cpp`.
+  2. **`CaptureError::is_upstream_error()` & canonical wire-code contract:** Added `is_upstream_error()` on `CaptureError` and `CaptureFailed` and documented on `CaptureError`, `CaptureSubmission::wait_for()`, and `request_capture_sync()` that `wire_domain()`/`wire_code()` are canonical whenever `is_upstream_error()` is true and `error.code` should only be switched on when `!is_upstream_error()`.
+  3. **Removed test-only hook from public `AcquisitionSystemOptions`:** Removed `on_preview_decimate_hook` from `include/system/systems/acquisition/acquisition_system.h` and replaced it with an internal-only seam (`src/details/systems/acquisition/preview_decimator_hook.h` + `ScopedPreviewDecimateHook`) used solely by `tests/unit/acquisition/acquisition_system_test.cpp` so the 1-slot drop-oldest preview decimation test remains 100% deterministic and TSan-clean with zero public-API test hooks.
+  4. **Aligned `tests/stage_1_2_user_test.md` & refreshed Gate 4B sandbox:** Added `[8/8]` 2-slab `PreviewEnvelopeReady` pinned-capture isolation (`--demo` and interactive option `p`), added the negative `<isystem.h>` user-only include-root check in Section 2.1, updated expected `format_capture_error()` formatting, and rebuilt/re-verified `tmp/sandbox/stage_1_2/run_sandbox.sh` against the fresh `build/debug` archives.
+- **Verification (Gates 1–3 & Gate 4B Sandbox):**
+  - `scripts/ci.sh fast`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy`, `debug` `63/63`, `minimal` `63/63`, `dev-asan` `63/63`, `dev-tsan` `63/63`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `63/63`, `acquisition_bench` `0` hot-path allocs & `10,176.8 MS/s` analog / `10,260.8 MS/s` analog raw / `8,912.4 MS/s` digital envelope / `4,024.8 MS/s` digital RLE, `-L integration` `3/3`, isolated `PORTMAP_HOME` check)
+  - Refreshed Gate 4B Sandbox (`./tmp/sandbox/stage_1_2/run_sandbox.sh --demo` `[1/8]–[8/8]` + piped `--interactive` incl. `p` + Section 2.1/2.2 checks): **PASS** (`tmp/sandbox/stage_1_2/` preserved ready for Gate 4B lead sign-off)
+
+---
+
+## Stage `1.2` — Closed (`2026-12-17`)
+
+- **Gate 3.5 (External AI Studio Review + Read-Only Review-Triage):**
+  - Initial pass (`0033c72..3f3a8b7`, lenses `code-concurrency`, `test-gap-spec-drift`): `ACCEPT=6 (BLOCKER=0, MAJOR=5, MINOR=1) | DEFER=1 | REJECT=0 | SPEC_GAP=1` (`tmp/handoff/gate3_5_stage_1_2_triage.md`).
+  - All 8 items resolved (including folded `#7` and Option A zero-copy 2-slab `PreviewEnvelopeReady` wiring `#8`, commit `764c034`); AI Studio re-check (`3f3a8b7..764c034`) returned **`NO FINDINGS`**.
+- **Gate 4A (Cold-Consumer Sandbox — Testing Sub-Agent):** **PASS** (`9/9` checks, `0` blockers, zero Gate-3 CI duplication; `tmp/handoff/gate4_stage_1_2.md`). All 4 non-blocking audit notes polished (`246f12c`) and re-verified across `scripts/ci.sh deep` (`63/63` CTest, `3/3` integration, DCE-proof `acquisition_bench` `10.2 GS/s` analog / `8.9 GS/s` digital with `0` hot-path allocs) + refreshed `--demo`/`--interactive` sandbox.
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-17`).
+- **Status:** Stage `1.2` (Protected `AcquisitionSystem`) **CLOSED** on `dev`. Ready for **Stage `1.3`** (`AnalysisSystem`, two-level `PluginRegistry`, Tier-1 plugins `basic_voltage`/`timing_edges`/`gpio_events`, golden fixtures, and mandatory dual User & Agent plugin docs — final stage of Phase 1).
+
+
+---
+
+## Task `1.3.1` — `AnalysisSystem`, Stateless Plugin Interfaces, `FloatScratchArena` & Two-Level `PluginRegistry` (`2026-12-17`)
+
+- **Scope:** Implemented `AnalysisSystem` (`ws-sys-analysis` / `ws::sys::analysis`): self-contained `include/system/systems/analysis/analysis_types.h` (registered in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation; all 6 `AnalysisErrorCode` values, structured `AnalyzeError`/`AnalyzeOutcome` preserving upstream `acquisition`/`bus` codes, `PluginKind`, `PluginDescriptor`, `DecodedPacket`, `MeasurementResult`, `MathChannelOutput`, `AnalyzeRequest`, `AnalyzeResult`, `ListPlugins`, `RunAnalysis`, `AnalysisCompleted`), stateless plugin contracts `include/system/systems/analysis/plugin_interfaces.h` (`IAnalysisPlugin`, `IMeasurementPlugin`, `IMathPlugin`, `IDecoderPlugin`, zero-alloc `PluginLogicSource`, `PluginExecutionContext`), Pimpl `include/system/systems/analysis/analysis_system.h` (with `run_analysis_sync()` helper and zero test-only hooks), 64-byte-aligned 4-slot `src/details/systems/analysis/float_scratch.h` (`FloatScratchArena`, `0` post-warmup allocs), thread-safe two-level `src/details/systems/analysis/plugin_registry.{h,cpp}` (`SCOPED_PLUGIN_ENABLED_<NAME>` + `SCOPED_PLUGIN_IMPL_<NAME>` compile-time gating + runtime `enabled_plugins` allowlist), `src/details/systems/analysis/plugin_context.cpp`, `src/systems/analysis/{analysis_system.cpp,CMakeLists.txt}`, root `CMakeLists.txt` wiring, and 7-case Catch2 suite `tests/unit/analysis/analysis_system_test.cpp`.
+- **Verification (Gates 1–2):**
+  - `scripts/build.sh debug && scripts/test.sh debug`: **PASS** (`0` warnings, `70/70` tests, `0` post-warmup arena & logic-source allocs verified)
+  - `scripts/build.sh minimal && scripts/test.sh minimal`: **PASS** (`0` warnings, `70/70` tests, `ws::kEnabledPluginCount == 0U` & `PluginNotFound` verified)
+  - `scripts/build.sh dev-asan && scripts/test.sh dev-asan`: **PASS** (`0` warnings, `70/70` tests, ASan+UBSan+LSan incl. `INT64_MIN`/`INT64_MAX` viewport clamp)
+  - `scripts/build.sh dev-tsan && scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `70/70` tests, TSan concurrent `ListPlugins`/`RunAnalysis`/`ConfigChanged` stress)
+  - `scripts/lint.sh && scripts/test.sh clang-tidy`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `70/70` tests)
+- **Handoff:** `tmp/handoff/1.3.1.md`
+
+
+---
+
+## Task `1.3.2` — Tier-1 Plugins (`basic_voltage`, `timing_edges`, `gpio_events`), Golden Fixtures & Phase 1 4-System Integration (`2026-12-18`)
+
+- **Scope:** Implemented all three stateless Tier-1 `IMeasurementPlugin` implementations (`src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp`) wired strictly behind `SCOPED_ENABLE_PLUGINS` + `SCOPED_PLUGIN_<NAME>` in `src/plugins/CMakeLists.txt` (zero static-init registration; `0` compiled plugins in `minimal`), committed three compact deterministic `soa_int16_le_v1` + `CaptureRawSidecar` golden fixtures (`tests/fixtures/{analog_sine_clipped,pwm_dual_ch,gpio_burst}.{bin,json}` loadable directly via `CaptureStore` 64B-aligned `mmap`), authored the Tier-1 plugin unit suite (`tests/unit/analysis/tier1_plugins_test.cpp`), and implemented the full Phase 1 4-system integration test (`tests/integration/stage_1_3_phase1_pipeline_test.cpp` wiring `ConfigSystem` + `HardwareSystem` [`MockDriver`] + `AcquisitionSystem` + `AnalysisSystem` over RAM, evicted cold `mmap`, `ConfigSystem::poll_watched_files()` hot-reload disable/restore, and reverse-order teardown).
+- **Verification (Gates 1–3):**
+  - `scripts/ci.sh fast`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `debug` `76/76`, `minimal` `73/73` [`0` built-in plugins], UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - Rebuilt sanitizer presets: `dev-asan` `76/76` (ASan+UBSan+LSan) & `dev-tsan` `76/76` (TSan): **PASS** (`0` warnings)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; `debug` `76/76`, `minimal` `73/73`, `dev-asan` `76/76`, `dev-tsan` `76/76`, Clang 21 `clang-tidy` `76/76`, `bench-release` `0` hot-path allocs & `10,435.2 MS/s` analog / `9,118.2 MS/s` digital envelope / `4,253.6 MS/s` digital RLE, `-L integration` `4/4` [Stages `1.1`, `1.2`, `1.3`], UI checks, isolated `PORTMAP_HOME` check)
+- **Handoff:** `tmp/handoff/1.3.2.md`
+
+
+---
+
+## Task `1.3.3` — Mandatory Dual Tier-1 Plugin Docs, Doc Indexes & Stage `1.3` Gate-4 Checklist (`2026-12-18`)
+
+- **Scope:** Authored mandatory dual Tier-1 plugin documentation across `docs/user/plugins/{overview,basic_voltage,timing_edges,gpio_events}.md` (task-oriented human guides with zero internal process jargon) and `docs/agent/plugins/{authoring-guide,basic_voltage,timing_edges,gpio_events}.md` (compact schema references with verbatim Draft-07 `params_schema`, CLI/REST examples, exact output fields/units, warnings, and error codes), updated `docs/user/README.md` and `docs/agent/README.md` indexes converting the 4 newly authored Tier-1 plugin rows to live relative links (**Available**) while leaving upcoming rows in code formatting, and created `tests/stage_1_3_user_test.md` (strict No-Gate-3-Redundancy per `docs/testing_spec.md` §9.2–§9.3, Cold-Consumer Sandbox with `--demo`, `--interactive`, and `--dump-schemas` modes, `minimal` zero-plugin probe, include-root/system isolation checks, and automated dual-doc cold-reader + live Draft-07 schema parity audit).
+- **Verification (Gates 1–3 & Sandbox Dry-Run):**
+  - Doc hygiene & link check across all 11 touched docs (`docs/user/`, `docs/agent/`, `tests/stage_1_3_user_test.md`): **PASS** (`60/60` relative links valid, `0` host absolute paths, `0` internal process jargon in `docs/user/`, `3/3` live `ListPlugins` Draft-07 `params_schema` exact matches).
+  - Cold-Consumer Sandbox dry-run (`tests/stage_1_3_user_test.md` `--demo`, piped `--interactive`, `minimal` zero-plugin probe, include-root/system isolation, `#pragma once` ban, live schema parity; `tmp/sandbox/stage_1_3*` cleaned up): **PASS** (`0` warnings).
+  - `scripts/ci.sh fast`: **PASS** (`9s`, `0` warnings; `lint.sh`, `debug` `76/76`, `minimal` `73/73`, `dev-asan` `76/76`, `dev-tsan` `76/76`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`).
+- **Handoff:** `tmp/handoff/1.3.3.md`
+
+
+---
+
+## Stage `1.3` Gate 3.5 Fixes — Review Items `#1–#7` (`2026-12-18`)
+
+- **Scope:** Resolved all 7 verified `ACCEPT` findings (`2 MAJOR`, `5 MINOR`) from `tmp/handoff/gate3_5_stage_1_3_triage.md`:
+  1. Added Tier-1 override consumption seam (`std::string tier1_overrides_json`) to `HardwareSystemOptions`, `AcquisitionSystemOptions`, and `AnalysisSystemOptions` (`ISystem::initialize()` unchanged), deep-merging parsed JSON objects onto Tier-1 `values` via `ws::deep_merge()` before `ws::load_from_json(..., user_opt)` so non-whitelisted CI overrides validate against system schemas while Tier-2 `user.config.json` whitelist enforcement still applies strictly on top (invalid/non-object JSON fails loud with `ConfigRejected` + `InitFailed`). Verified 4-system startup directly from `config/ci.config.json` in `tests/integration/stage_1_3_phase1_pipeline_test.cpp`.
+  2. Added self-contained `AcquisitionLimits` and `GetAcquisitionLimits` (`using Response = AcquisitionLimits`) in `include/system/systems/acquisition/acquisition_types.h`, registered its thread-safe handler on `acquisition.control` in `src/systems/acquisition/acquisition_system.cpp` (reflecting Tier-1, CI overrides, Tier-2 overrides, and hot-reloaded `default_envelope_bins`/`persist_captures`), updated `docs/api_projection.md` (`GET /api/v1/capabilities`), and added unit + CI integration bus assertions.
+  3. Aligned `AnalysisSystemOptions::max_queue_depth` default from `64` to `32` (`include/system/systems/analysis/analysis_system.h`) matching `docs/project_understanding.md` §3.4.
+  4. Fixed `timing_edges` rise/fall interpolation (`src/plugins/timing_edges.cpp`) via symmetric `find_rising_level_ns()` / `find_falling_level_ns()` true-bracketing scans when custom `threshold_v` lies outside `[low_pct, high_pct]`, verified on `pwm_dual_ch` and a synthetic `0–5 V` linear ramp (`0.4 V` / `4.6 V`) in `tests/unit/analysis/tier1_plugins_test.cpp`.
+  5. Added `InvalidViewport` (`400`) and scoped `PluginExecutionFailed` (`500`) across all 3 user plugin guides (`docs/user/plugins/{basic_voltage,timing_edges,gpio_events}.md`) with zero internal jargon.
+  6. Completed `gpio_events` example `rle_summary` payloads (`1 + total_edges` exact `gpio_burst` entries: 7 for `D3` with exact `7.32421875%` duty in `docs/user/plugins/gpio_events.md`, 9 for analog `Ch A` in `docs/agent/plugins/gpio_events.md`) so `rle_truncated: false` is self-consistent.
+  7. Updated `docs/agent/plugins/authoring-guide.md` §3 Step 2 to document the 7 pre-declared MVP toggles and the `CMakePresets.json` (`minimal`) + `tests/unit/smoke_test.cpp` updates required for post-MVP toggles.
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`)
+  - `scripts/ci.sh fast` (with freshly rebuilt `dev-asan` and `dev-tsan`): **PASS** (`0` warnings; `debug` `80/80`, `minimal` `77/77`, `dev-asan` `80/80`, `dev-tsan` `80/80`, UI codegen/lint/build `4.44 KB` / Vitest `4/4`)
+  - `scripts/ci.sh deep`: **PASS** (`0` warnings; Clang 21 `clang-tidy` `80/80`, `bench-release` `0` hot-path allocs & `10,394.6 MS/s` analog / `10,563.3 MS/s` analog raw / `9,142.1 MS/s` digital envelope / `4,214.1 MS/s` digital RLE, `-L integration` `5/5`, isolated `PORTMAP_HOME` check)
+  - Doc link & hygiene audit: **PASS** (`19/19` relative links valid, `0` host absolute paths, `0` internal jargon in `docs/user/plugins/*.md`, `2/2` `gpio_events.md` JSON examples consistent)
+- **Handoff:** `tmp/handoff/1.3.3-gate3_5-fixes.md`
+
+---
+
+## Stage `1.3` & Phase `1` — Closed (`2026-12-18`)
+
+- **Gate 3.5 (External AI Studio Review + Read-Only Review-Triage — Stage `1.3` / Phase 1 Holistic Gate):**
+  - Initial pass (`de76544..fa1d21c` / Phase 1 `1495191..fa1d21c`, lenses `code-concurrency`, `cold-reader-docs`, `phase-gate-holistic`): `ACCEPT=7 (BLOCKER=0, MAJOR=2, MINOR=5) | DEFER=0 | REJECT=0 | SPEC_GAP=0` (`tmp/handoff/gate3_5_stage_1_3_triage.md`).
+  - All 7 items resolved and committed (`bc5d684`); AI Studio re-check (`fa1d21c..bc5d684`) returned **`NO FINDINGS`**.
+- **Gate 4A (Cold-Consumer Sandbox + Cold-Reader Tier-1 Doc Audit — Testing Sub-Agent):** **PASS** (`10/10` PASS, `0` FAIL, `0` blockers, zero Gate-3 CI duplication; `60/60` relative doc links valid, `3/3` verbatim live Draft-07 `params_schema` parity, `minimal` `0`-plugin probe PASS, `GetAcquisitionLimits` verified over `ws::Bus`, tracked tree clean, `var/captures/` untouched, `~/.portmap/registry.json` SHA-256 unchanged; `tmp/handoff/gate4_stage_1_3.md`).
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-18`).
+- **Phase 1 Closure Summary:**
+  - **Stage `1.1`:** `ConfigSystem` + Protected `HardwareSystem` (`IOscilloscope`, `DeviceProfile`, `MockDriver`, `HardwareWorker` + watchdog, `LeaseLock`) — CLOSED (`c3fdcc8`).
+  - **Stage `1.2`:** Protected `AcquisitionSystem` (64B-aligned `SlabPool`, zero-copy `LogicSource`, SIMD `int16_t` decimator + fused stats, digital RLE/envelope compressor, `CaptureStore` atomic `.bin`/`.json` persistence + 64B `mmap` cold reload + raw streams, `RequestIdCache`, 2-slab `PreviewEnvelopeReady`, DCE-proof benchmarks `~10.4 GS/s` analog / `~9.1 GS/s` digital with `0` hot-path allocs) — CLOSED (`de76544`).
+  - **Stage `1.3`:** `AnalysisSystem` (`FloatScratchArena`, two-level `PluginRegistry`, stateless Tier-1 plugins `basic_voltage`/`timing_edges`/`gpio_events`, committed `soa_int16_le_v1` golden fixtures, 4-system `config/ci.config.json` integration pipeline, and mandatory dual User & Agent Tier-1 plugin guides) — CLOSED (`2026-12-18`).
+- **Next:** Open Phase 1 PR (`dev -> main`) for lead merge and `phase/1` tag before starting **Phase 2 / Stage `2.1`** (`src/details/platform/` + `TransportSystem`).
+
+
+---
+
+## Phase `1` Pre-PR Polish — Stage `1.3` Gate 4A Notes & `README.md` Refresh (`2026-12-18`)
+
+- **Scope:** Updated `timing_edges` `pwm_dual_ch` example `"rising_edges": 4 -> 5` in `docs/{user,agent}/plugins/timing_edges.md`, removed unused Phase 0 `PluginFactoryFn`/`PluginRegistryEntry`/`SCOPED_REGISTER_PLUGIN` scaffold (plus unused `<memory>`/`<isystem.h>` includes) from `cmake/generate_plugin_registry.cmake` & `tests/unit/smoke_test.cpp`, and refreshed `README.md` status/Phase-0 lines to reflect the completed C++23 mixed-signal engine and built-in measurement plugins.
+- **Verification:** Rebuilt `dev-asan`/`dev-tsan` and ran `scripts/ci.sh deep` — **PASS** (`0` warnings; `lint.sh`, `debug` `80/80`, `minimal` `77/77`, `dev-asan` `80/80`, `dev-tsan` `80/80`, Clang 21 `clang-tidy` `80/80`, `bench-release` `0` hot-path allocs & `10,403.4 MS/s` analog / `9,119.7 MS/s` digital envelope / `4,432.0 MS/s` digital RLE, `-L integration` `5/5`, UI `4.44 KB` / Vitest `4/4`, isolated `PORTMAP_HOME` check).
+- **Hygiene:** `14/14` relative Markdown links valid across modified docs, `0` host absolute paths, `0` internal process jargon in `README.md` & `docs/user/plugins/timing_edges.md`, and `0` remaining scaffold references.
+
+
+---
+
+## Phase `1` Pre-Merge Documentation, Contract & CI Polish (`2026-12-18`)
+
+- **Scope:**
+  - **CI parity (`scripts/ci.sh`):** Added `scripts/build.sh dev-asan` and `scripts/build.sh dev-tsan` ahead of `test.sh dev-asan` and `test.sh dev-tsan` in the Fast Gate so incremental edits never run stale sanitizer binaries; also updated `check_generate_ui_deterministic()` to hash `ui/src/types/generated/` before/after consecutive `scripts/generate_ui.sh` runs so uncommitted schema regenerations validate cleanly before commit while still catching stale or hand-edited generated files.
+  - **Onboarding & architecture docs (`AGENTS.md`, `docs/dev/README.md`):** Documented current `dev` state (4 implemented C++23 systems, `MockDriver`, 3 Tier-1 plugins, `acquisition_bench`, Phase 0 `ui/` scaffold vs. unimplemented `scoped`/`scope-cli`/`ws::sys::transport`/`PicoDriver`/Tier-1.5 plugins/live UI), added `scripts/ci.sh` and all 5 `scripts/*_ui.sh` wrappers, documented peer-system isolation, 7 declared vs. 3 implemented plugin semantics, structured upstream error handling, `0` hot-path allocs, `pico-release` caveat, `ws-error-typescript` pin & `pnpm install --frozen-lockfile` behavior, 4-system `ws::Bus` wiring pattern pointing to `tests/integration/stage_1_3_phase1_pipeline_test.cpp`, updated Fast Gate parity list, and added the `docs/*_tech_spec.md` precedence note.
+  - **User & agent docs (`README.md`, `docs/user/plugins/overview.md`, `docs/agent/README.md`, `docs/agent/plugins/{basic_voltage,timing_edges,gpio_events,authoring-guide}.md`):** Added "What You Can Try Today" and replaced `Phase 2/3/4` with `v0.1.0`/`v0.2.0`/`v0.3.0` in `README.md` (zero internal jargon), clarified `ListPlugins` / `PluginNotFound` behavior for upcoming plugins in `docs/user/plugins/overview.md`, added current `dev` C++23 usage and `docs/agent_workflow.md` link in `docs/agent/README.md`, labeled `POST /api/v1/analyze` consistently as planned/upcoming with 3-line C++23 invocation snippets and `PluginExecutionFailed` (`500`) vs. `InvalidViewport` (`400`) clarifications across all 3 Tier-1 agent plugin docs, and linked `capture_store.h` + `analog_sine_clipped.json` in `authoring-guide.md` Step 6.
+  - **Contract & reference alignment (`schemas/api.schema.json`, `ui/src/types/generated/api.ts`, `ui/src/shell/bootstrap.tsx`, `ui/tests/smoke.test.ts`, `docs/api_projection.md`, `docs/services.md`, `docs/project_understanding.md`, `docs/project_plan.md`):** Added optional `holder_id` to `CaptureRequest` and regenerated `ui/src/types/generated/api.ts` deterministically, aligned `UI_BUILD_METADATA.contractVersion` to `"0.1.0"`, refreshed `docs/api_projection.md` (Phase 1 header + Phase 5 `math_output` note) and `docs/services.md` (`scope-lab-dev-ui` scaffold note), and updated stale `scripts/portmap.sh status` references to `scripts/portmap.sh list`.
+- **Verification (Gates 1–3):**
+  - `scripts/generate_ui.sh`: **PASS** (deterministic `CaptureRequest.holder_id?: string` generated in `ui/src/types/generated/api.ts`).
+  - `scripts/ci.sh deep`: **PASS** (`11s`, `0` warnings; `lint.sh`, `debug` `80/80`, `minimal` `77/77`, freshly built `dev-asan` `80/80`, freshly built `dev-tsan` `80/80`, Clang 21 `clang-tidy` `80/80`, `bench-release` `0` hot-path allocs & `10,509.9 MS/s` analog / `10,698.1 MS/s` analog raw / `9,184.8 MS/s` digital envelope / `4,372.9 MS/s` digital RLE, `-L integration` `5/5`, UI wire-codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB` / Vitest `4/4`, isolated host `PORTMAP_HOME` check).
+  - Doc link & hygiene audit: **PASS** (`85/85` relative Markdown links valid across all modified docs, `0` host absolute paths across all modified files, `0` internal process jargon in `README.md` and `docs/user/`).
+
+
+---
+
+## Pre-Phase-1 Hygiene Fixes, Deferred Debt Backlog & Phase 2+ Guardrails (`2026-12-18`)
+
+- **Scope:**
+  - **Protected core `CaptureStore` (`src/details/systems/acquisition/capture_store.cpp`, `tests/unit/acquisition/capture_store_test.cpp`):** Preserved `errno` immediately after `::mmap()` returns `MAP_FAILED` before `bin_file->fd.reset()` (and handled `nullptr` mappings cleanly); switched atomic temp-file opens from `O_CREAT | O_TRUNC` to `O_CREAT | O_EXCL` (keeping `O_WRONLY | O_NOFOLLOW | O_CLOEXEC`) so stale `.bin.tmp`/`.json.tmp` files are never silently truncated; moved best-effort `fsync_fd(dir_fd)` directly after each `::renameat(...)` inside `write_bin_file_atomic()` and `write_json_file_atomic()` so `.bin` directory entry durability precedes `.json` commit publication; added Catch2 test verifying `O_EXCL` refuses pre-existing stale `.bin.tmp`/`.json.tmp` collisions without truncating or unlinking them.
+  - **File watcher (`src/details/systems/config/file_watcher.h`):** Removed `noexcept` from `compute_file_fingerprint()` and guarded `std::ifstream` I/O against `std::ios_base::failure`/`std::bad_alloc` so background watcher polls cannot trigger `std::terminate`.
+  - **Spec & planning docs (`docs/cpp23_tech_spec.md`, `docs/project_plan.md`, `docs/dev/README.md`, `AGENTS.md`):** Un-blockquoted the two `cpp` code fences in `docs/cpp23_tech_spec.md` (§15.2 & §15.3) so lambda snippets `[this, id = cmd.correlation_id](Result r)` and `[this](auto const& cmd)` are never parsed as broken relative Markdown links; appended `## Tech Debt & Follow-Up Backlog` (with the Mandatory Holistic Planning Rule and 4 deferred items) to `docs/project_plan.md` and linked it from `docs/dev/README.md`; added `## Maintainability & CI Hygiene (Going Forward)` to `AGENTS.md`.
+- **Verification (Gates 1–3):**
+  - `scripts/lint.sh`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`).
+  - `scripts/ci.sh fast`: **PASS** (`62s`, `0` warnings; `debug` `81/81`, `minimal` `78/78`, `dev-asan` `81/81`, `dev-tsan` `81/81`, UI codegen/lint/build `4.43 KB` / Vitest `4/4`).
+  - `scripts/test.sh clang-tidy`: **PASS** (`81/81` Clang 21 tests).
+  - `scripts/bench.sh`: **PASS** (`0` hot-path allocs; `10,356.4 MS/s` analog / `10,513.0 MS/s` analog raw / `9,033.7 MS/s` digital envelope / `4,183.8 MS/s` digital RLE).
+  - Doc link & path hygiene audit: **PASS** (`0` broken relative Markdown links and `0` host absolute paths across all modified files).

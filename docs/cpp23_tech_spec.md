@@ -792,38 +792,40 @@ The C++-flavored example pairs of `system_architecture_spec.md`, collected here 
 ### 15.2 Handler dispatch (system_architecture_spec.md §5.7)
 
 > **Good** — handler offloads and publishes completion. **Bad** — handler blocks its system's only worker:
-> ```cpp
-> // Good — handler returns immediately; worker thread stays free
-> void InferenceSystem::on_run_inference(RunInference const& cmd) {
->     executor_.submit(cmd, [this, id = cmd.correlation_id](Result r) {
->         bus_->publish(InferenceCompleted{ .result = std::move(r), .correlation_id = id });
->     });
-> }
->
-> // Bad — 30 seconds on the worker thread; every other message queues behind it
-> void InferenceSystem::on_run_inference_bad(RunInference const& cmd) {
->     auto result = model_->generate(cmd.input);
->     bus_->publish(...);
-> }
-> ```
+
+```cpp
+// Good — handler returns immediately; worker thread stays free
+void InferenceSystem::on_run_inference(RunInference const& cmd) {
+    executor_.submit(cmd, [this, id = cmd.correlation_id](Result r) {
+        bus_->publish(InferenceCompleted{ .result = std::move(r), .correlation_id = id });
+    });
+}
+
+// Bad — 30 seconds on the worker thread; every other message queues behind it
+void InferenceSystem::on_run_inference_bad(RunInference const& cmd) {
+    auto result = model_->generate(cmd.input);
+    bus_->publish(...);
+}
+```
 
 ### 15.3 System communication (system_architecture_spec.md §6.2)
 
 > **Good** — system subscribes to a command and emits an event. **Bad** — system calls another system directly. **Good** — instead, publish an event and let other systems react:
-> ```cpp
-> // Good — subscribe and emit on the bus (PaymentSystem::initialize())
-> bus_->subscribe<ProcessPayment>([this](auto const& cmd) { this->on_process(cmd); });
-> bus_->publish(PaymentCompleted{ .transaction_id = txn_id, .correlation_id = cmd.correlation_id });
->
-> // Bad — direct calls: Payment now depends on Order and Notification; adding/removing
-> // either means changing Payment. The data-only contract is broken.
-> order_system_->mark_paid(order_id);
-> notification_system_->send_receipt(order_id);
->
-> // Good — publish instead: Order subscribes to PaymentCompleted and marks itself paid;
-> // Notification subscribes and sends a receipt. Payment doesn't know they exist.
-> bus_->publish(PaymentCompleted{...});
-> ```
+
+```cpp
+// Good — subscribe and emit on the bus (PaymentSystem::initialize())
+bus_->subscribe<ProcessPayment>([this](auto const& cmd) { this->on_process(cmd); });
+bus_->publish(PaymentCompleted{ .transaction_id = txn_id, .correlation_id = cmd.correlation_id });
+
+// Bad — direct calls: Payment now depends on Order and Notification; adding/removing
+// either means changing Payment. The data-only contract is broken.
+order_system_->mark_paid(order_id);
+notification_system_->send_receipt(order_id);
+
+// Good — publish instead: Order subscribes to PaymentCompleted and marks itself paid;
+// Notification subscribes and sends a receipt. Payment doesn't know they exist.
+bus_->publish(PaymentCompleted{...});
+```
 
 ### 15.4 Error handling (system_architecture_spec.md §11)
 

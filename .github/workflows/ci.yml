@@ -249,7 +249,7 @@ jobs:
       - name: Generate UI wire types and verify deterministic clean diff
         run: |
           ./scripts/generate_ui.sh
-          git diff --exit-code -- ui/src/types/generated
+          git -c safe.directory="$GITHUB_WORKSPACE" diff --exit-code -- ui/src/types/generated
           TMP_HASH_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_HASH_DIR"' EXIT
           find ui/src/types/generated -type f | sort | xargs -r sha256sum > "$TMP_HASH_DIR/run1.sha256"

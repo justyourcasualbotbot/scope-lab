@@ -2,7 +2,9 @@
 
 Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`scoped`), token-efficient CLI (`scope-cli`), and SolidJS browser UI (`ui/`).
 
-> **Project Status:** Current status: Phase 0 scaffold — build, test, and CI infrastructure are in place; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and PicoScope 5444D MSO driver are delivered in upcoming milestones.
+> **Project Status:** The core C++23 mixed-signal engine (configuration, simulated hardware driver, high-throughput acquisition, and analysis pipeline) and built-in measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`) are complete; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and physical PicoScope 5444D MSO driver are arriving next.
+>
+> **What You Can Try Today:** No `scoped` or `scope-cli` binary exists yet. Evaluators with the developer workspace configured can exercise the live 4-system engine, simulated 5444D MSO driver, and measurement plugins today via `scripts/test.sh debug -L integration`, `scripts/bench.sh`, or the interactive sandbox walkthrough in [`tests/stage_1_3_user_test.md`](tests/stage_1_3_user_test.md).
 
 ## Documentation Map
 
@@ -14,16 +16,16 @@ Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`s
 
 End users and their AI agents do **not** need Docker, Node.js, CMake, `$WS_ROOT`, or `portmap` to install or run `scope-lab`.
 
-Standalone Linux release tarballs (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) begin publishing on GitHub Releases at **`v0.1.0` (Phase 2)**. Each tarball bundles:
+Standalone Linux release tarballs (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) begin publishing on GitHub Releases at **`v0.1.0`**. Each tarball bundles:
 
 - `scoped` daemon and `scope-cli` (with `scope` symlink)
-- Pre-built static browser UI assets (bundled starting at `v0.2.0` / Phase 3)
+- Pre-built static browser UI assets (bundled starting at `v0.2.0`)
 - Default configs and the `ps5444d_mso.json` profile
 - `99-picoscope.rules` (USB udev rule) and `scoped.service` (optional systemd unit)
 - `skills/scope-ops/` (drop-in skill folder for AI agents)
 - `./install.sh [--user|--system|--cli-only]` installer
 
-> **Not Yet Published:** Release tarballs are not yet published in this Phase 0 scaffold. The 3-line snippet below previews the planned `v0.1.0+` install and run flow after extracting a release tarball:
+> **Not Yet Published:** Release tarballs are not yet published. The 3-line snippet below previews the planned `v0.1.0+` install and run flow after extracting a release tarball:
 
 ```bash
 ./install.sh --user             # Install daemon, CLI, UI assets, configs, and skills/scope-ops/ into ~/.local
@@ -33,15 +35,15 @@ scoped --driver mock            # Start scoped with simulated hardware on 127.0.
 
 ### How `scoped`, `scope-cli`, and the Browser UI Will Run
 
-Once implemented across the upcoming milestones, `scope-lab` will run in three progressive setups:
+Once implemented across the upcoming release milestones, `scope-lab` will run in three progressive setups:
 
-- **Phase 2 (`v0.1.0` — Daemon & CLI with simulated hardware):** Run `scoped --driver mock` to start the daemon listening on `127.0.0.1:20700` (HTTP/WebSocket) and a `0660` Unix domain socket (`/run/scoped/scoped.sock`, with `$XDG_RUNTIME_DIR` and `/tmp` fallbacks), and interact with it via `scope-cli`.
-- **Phase 3 (`v0.2.0` — Browser UI):** Open the bundled static SolidJS UI served directly by `scoped` at `http://127.0.0.1:20700` (or, for UI contributors, run the hot-reload dev server via `scripts/dev_ui.sh` on `127.0.0.1:20710`, proxying `/api` and `/ws` to `127.0.0.1:20700`).
-- **Phase 4 (`v0.3.0` — Physical PicoScope 5444D MSO):** Install the Linux PicoSDK 5000A runtime (`/opt/picoscope`, `libps5000a`) and `99-picoscope.rules` on the host connected to the USB instrument, then run `scoped --driver pico` (from the hardware-enabled release binary or host-native `pico-release` build).
+- **`v0.1.0` — Daemon & CLI with simulated hardware:** Run `scoped --driver mock` to start the daemon listening on `127.0.0.1:20700` (HTTP/WebSocket) and a `0660` Unix domain socket (`/run/scoped/scoped.sock`, with `$XDG_RUNTIME_DIR` and `/tmp` fallbacks), and interact with it via `scope-cli`.
+- **`v0.2.0` — Browser UI:** Open the bundled static SolidJS UI served directly by `scoped` at `http://127.0.0.1:20700` (or, for UI contributors, run the hot-reload dev server via `scripts/dev_ui.sh` on `127.0.0.1:20710`, proxying `/api` and `/ws` to `127.0.0.1:20700`).
+- **`v0.3.0` — Physical PicoScope 5444D MSO:** Install the Linux PicoSDK 5000A runtime (`/opt/picoscope`, `libps5000a`) and `99-picoscope.rules` on the host connected to the USB instrument, then run `scoped --driver pico` (from the hardware-enabled release binary or host-native `pico-release` build).
 
 ## Developer Quick Start (Building From Source — Requires Docker Workspace)
 
-This section is for **developers and contributors** building, testing, or extending `scope-lab` from source. First follow the [Developer & Contributor Guide](docs/dev/README.md) to set up Docker, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-libs`, and `portmap` (`>= 1.2.0`), then build and verify the current Phase 0 checkout:
+This section is for **developers and contributors** building, testing, or extending `scope-lab` from source. First follow the [Developer & Contributor Guide](docs/dev/README.md) to set up Docker, `$WS_ROOT`, `ws-workspaces/cpp23-web`, `ws-libs`, and `portmap` (`>= 1.2.0`), then build and verify the current checkout:
 
 ```bash
 export WS_ROOT="${WS_ROOT:-$HOME/ws}"
@@ -57,7 +59,7 @@ Use these repository wrapper scripts for all build, test, lint, UI, and port-res
 ```bash
 # C++23 daemon, CLI & benchmarks
 scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
-scripts/test.sh <preset>                            # unit/component test suites for <preset>
+scripts/test.sh <preset> [ctest-args...]            # unit/component test suites for <preset>
 scripts/lint.sh                                     # dependency & path checks + code formatting & static analysis (clang-format, clang-tidy)
 scripts/bench.sh                                    # builds bench-release and runs benchmarks in tests/bench/
 scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)
@@ -68,7 +70,7 @@ scripts/generate_ui.sh                              # generates TypeScript wire 
 scripts/lint_ui.sh                                  # dependency & path checks + Biome formatting/linting + TypeScript typecheck
 scripts/test_ui.sh [e2e]                            # UI unit/component tests (Vitest); pass `e2e` for browser end-to-end tests (Playwright)
 scripts/build_ui.sh                                 # generates types, typechecks, and builds production UI -> ui/dist/ (<= 250 KB gzipped JS)
-scripts/dev_ui.sh                                   # claims port 20710 via portmap and starts the Vite HMR dev server proxied to 127.0.0.1:20700
+scripts/dev_ui.sh                                   # claims port 20710 via portmap and starts the Vite HMR placeholder scaffold (no live backend on :20700 yet)
 
 # Local CI check (matches .github/workflows/ci.yml)
 scripts/ci.sh [fast|deep]                           # fast (quick build/lint/test suite, default) | deep (full cross-compiler, benchmark & E2E suite)
