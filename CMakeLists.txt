@@ -88,6 +88,7 @@ add_subdirectory(src/systems/config)
 add_subdirectory(src/systems/hardware)
 add_subdirectory(src/systems/acquisition)
 add_subdirectory(src/systems/analysis)
+add_subdirectory(src/systems/transport)
 add_subdirectory(src/plugins)
 
 if(BUILD_TESTING)

@@ -507,3 +507,25 @@
   - `./scripts/build.sh dev-tsan && ./scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `100/100` tests, TSan)
   - `./scripts/bench.sh` (`bench-release`): **PASS** (`ws_encode_bench` `min 2.120 us`, `median 2.160 us`, `p95 2.180 us` [`0.002 ms`] vs `<= 5.0 ms` target / `<= 10.0 ms` CI ceiling; `acquisition_bench` `0` hot-path allocs)
 - **Handoff:** `tmp/handoff/2.1.2.md`
+
+---
+
+## Task `2.1.3` — `BeastServer` HTTP/HTTPS/WS, `0660` `UdsServer`, `TransportSystem` (`ws-sys-transport`), Security/Fuzz Suite & Stage `2.1` Gate-4 Checklist (`2026-12-24`)
+
+- **Scope:** Completed Stage `2.1` by implementing live Boost.Beast TCP/TLS/WebSocket and `0660` UDS listeners, full `TransportSystem` `ws::Bus` wiring, mandatory live security + fuzz coverage, and the Stage `2.1` real-wire Gate-4 checklist:
+  - **Modular `ws-sys-transport` (`src/details/systems/transport/{http_stream_helpers.h,static_asset_handler.{h,cpp},transport_config_schema.{h,cpp},ws_event_bridge.{h,cpp},ws_session.{h,cpp},beast_server.{h,cpp},uds_server.{h,cpp}}`, `src/systems/transport/{transport_system.cpp,CMakeLists.txt}`, `CMakeLists.txt`, `CMakePresets.json`):**
+    - `BeastServer` + `WsSession`: plain TCP and native OpenSSL TLS 1.2+ HTTP/HTTPS/WS (`/api/v1/*` -> `ApiDispatcher`, chunked `64 KiB` `/raw` streaming without RAM buffering, `max_request_body_bytes` parser limit -> `400 BadRequest`, public-boot static `ui_dist_dir` serving + SPA fallback with canonical path-traversal confinement, `/ws/stream` upgrade gated by `AuthMiddleware::authorize_ws_upgrade` forbidding `?token=`, strict 1-slot drop-oldest binary `SCPF` preview mailbox, bounded 128-entry JSON text event queue, single strand-serialized write/ping pump, RFC 6455 Ping/Pong heartbeats, and exactly-once disconnect notification).
+    - `UdsServer`: `AF_UNIX` Boost.Beast HTTP/1.1 listener using `ws::details::platform` path fallback, `::lstat` + probe-connect stale-socket cleanup (refusing non-sockets and active listeners), `0660` permissions applied before `listen()`, sharing `ApiDispatcher` (`RequestChannel::Uds`), and unlink on `stop()`.
+    - `TransportSystem`: 18-field `ws::ConfigSchema`, fail-closed security validation (`lan` token + TLS/`behind_tls_proxy`, `relay_client` -> `UnsupportedTransportMode`), safe POSIX `fork`/`execv` `portmap.sh` claim/release, `ws::Bus` event bridge for all 15 `schemas/ws_events.schema.json` topics + `PreviewEnvelopeReady` single-encode fan-out, atomic `ConfigChanged` hot-reload, `NotifyWsClientDisconnected` dispatch for `LeaseLock` grace expiry, and deterministic reverse-order drain on `stop()`. Added `-DBOOST_ASIO_DISABLE_FENCED_BLOCK` to `dev-tsan` in `CMakePresets.json` for GCC 15 + Boost.Asio TSan compatibility.
+  - **Mandatory Security & Fuzz Suite (`tests/security/{ephemeral_tls_cert.h,transport_security_fuzz_test.cpp}`):** Reusable OpenSSL EVP/X509 P-256 ephemeral self-signed cert helper + 8 Catch2 test cases (`LABELS "security"`) verifying live `lan` fail-closed startup, HTTPS + Bearer + SPA traversal, single-use WSS `ws-ticket` replay/expiry/`?token=` rejection, `Host`/`Origin`/`allowed_cidrs` `403` guardrails, `0660` UDS parity + byte-exact chunked `/raw` streaming + lock force-release, WS 1-slot drop-oldest preview mailbox (`frames_dropped > 0`) + heartbeat timeout -> `NotifyWsClientDisconnected` -> `LeaseLock` grace revert, `capture_id` traversal + body-limit enforcement, deterministic malformed HTTP/WS/binary-`SCPF` fuzz corpus, isolated `PORTMAP_HOME` claim/collision/release, and WS event bridge + `ConfigChanged` hot-reload + UDS non-socket refusal.
+  - **Real-Wire Gate-4 Checklist (`tests/stage_2_1_user_test.md`):** Self-contained cold-consumer public-header-only live-transport harness + real-wire `curl`, `0660` UDS, Node 24 WebSocket (`hello` + binary `SCPF` + events), `lan` HTTPS/WSS single-use `ws-ticket` replay, `403` Origin/CIDR, and fail-closed checks (zero Gate-3 redundancy; dry-run green and cleaned up).
+- **Verification (Full Stage `2.1` Gates 1–3 via `./scripts/ci.sh deep`, `51s`, `0` warnings):**
+  - Host isolated `PORTMAP_HOME` claim/collision/release: **PASS** (collision refused exit `1`, host registry untouched)
+  - `./scripts/lint.sh` + `./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json`, host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `108/108` tests)
+  - `debug`: **PASS** (`0` warnings, `108/108` tests; `5/5` integration, `8/8` security)
+  - `minimal` (`0` plugins): **PASS** (`0` warnings, `105/105` tests)
+  - `dev-asan` (ASan+UBSan+LSan): **PASS** (`0` warnings, `108/108` tests, `0` leaks / `0` UB)
+  - `dev-tsan` (TSan): **PASS** (`0` warnings, `108/108` tests, `0` data races)
+  - `bench-release` (`./scripts/bench.sh`): **PASS** (`acquisition_bench`: `10,600.4 MS/s` analog, `9,305.6 MS/s` digital, `4,074.0 MS/s` RLE, `0` allocs; `ws_encode_bench`: `min 2.560 us`, `median 2.620 us`, `p95 2.659 us` [`0.003 ms`] vs `<= 10.0 ms` CI ceiling)
+  - UI wire codegen / Biome + `tsc` / Vite build (`4.43 KB / 250 KB`) / Vitest (`4/4`): **PASS**
+- **Handoff:** `tmp/handoff/2.1.3.md`

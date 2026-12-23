@@ -1,0 +1,879 @@
+#include "details/systems/transport/beast_server.h"
+
+#include <openssl/ssl.h>
+
+#include <algorithm>
+#include <atomic>
+#include <boost/asio/bind_executor.hpp>
+#include <boost/asio/executor_work_guard.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/address.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/post.hpp>
+#include <boost/asio/ssl/context.hpp>
+#include <boost/asio/ssl/stream.hpp>
+#include <boost/asio/strand.hpp>
+#include <boost/beast/core.hpp>
+#include <boost/beast/http.hpp>
+#include <boost/beast/ssl.hpp>
+#include <boost/beast/websocket.hpp>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "details/common/string_helpers.h"
+#include "details/systems/transport/api_dispatcher_internal.h"
+#include "details/systems/transport/api_error_mapper.h"
+#include "details/systems/transport/http_stream_helpers.h"
+#include "details/systems/transport/static_asset_handler.h"
+#include "details/systems/transport/ws_session.h"
+
+namespace ws::details::transport {
+
+namespace {
+
+namespace asio = boost::asio;
+namespace beast = boost::beast;
+namespace http = beast::http;
+namespace ssl = asio::ssl;
+namespace websocket = beast::websocket;
+using tcp = asio::ip::tcp;
+
+using ws::details::common::trim_ascii;
+using ws::systems::transport::ClientConnectionSummary;
+using ws::systems::transport::TransportError;
+using ws::systems::transport::TransportErrorCode;
+using ws::systems::transport::TransportResult;
+
+constexpr std::size_t kIoWorkerThreads = 4U;
+constexpr std::chrono::seconds kHandshakeReadTimeout{30};
+
+[[nodiscard]] TransportError make_server_error(TransportErrorCode code,
+                                               std::string message) {
+  return ws::make_error(code, std::move(message), std::string("transport"));
+}
+
+[[nodiscard]] std::string to_lower_ascii(std::string_view sv) {
+  std::string out;
+  out.reserve(sv.size());
+  for (const char ch : sv) {
+    if (ch >= 'A' && ch <= 'Z') {
+      out.push_back(static_cast<char>(ch - 'A' + 'a'));
+    } else {
+      out.push_back(ch);
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] std::pair<std::string_view, std::string_view> split_target(
+    std::string_view target) noexcept {
+  const std::size_t q = target.find('?');
+  if (q == std::string_view::npos) {
+    return {target, std::string_view{}};
+  }
+  return {target.substr(0, q), target.substr(q + 1U)};
+}
+
+[[nodiscard]] TransportResult<asio::ip::address> resolve_bind_address(
+    std::string_view bind_host) {
+  const std::string_view trimmed = trim_ascii(bind_host);
+  if (trimmed.empty()) {
+    return asio::ip::address_v4::loopback();
+  }
+  const std::string lower = to_lower_ascii(trimmed);
+  if (lower == "localhost") {
+    return asio::ip::address_v4::loopback();
+  }
+  boost::system::error_code ec;
+  auto addr = asio::ip::make_address(std::string(trimmed), ec);
+  if (ec) {
+    return std::unexpected(
+        make_server_error(TransportErrorCode::InvalidTransportConfig,
+                          "Invalid bind_host address '" + std::string(trimmed) +
+                              "': " + ec.message()));
+  }
+  return addr;
+}
+
+[[nodiscard]] TransportResult<std::unique_ptr<ssl::context>> create_tls_context(
+    const std::string& cert_path, const std::string& key_path) {
+  auto ctx = std::make_unique<ssl::context>(ssl::context::tls_server);
+  boost::system::error_code ec;
+  ec = ctx->set_options(ssl::context::default_workarounds |
+                            ssl::context::no_sslv2 | ssl::context::no_sslv3 |
+                            ssl::context::no_tlsv1 | ssl::context::no_tlsv1_1 |
+                            ssl::context::single_dh_use,
+                        ec);
+  if (ec) {
+    return std::unexpected(make_server_error(
+        TransportErrorCode::InvalidTransportConfig,
+        "Failed to configure OpenSSL TLS options: " + ec.message()));
+  }
+
+  if (::SSL_CTX_set_min_proto_version(ctx->native_handle(), TLS1_2_VERSION) !=
+      1) {
+    return std::unexpected(make_server_error(
+        TransportErrorCode::InvalidTransportConfig,
+        "Failed to enforce TLS 1.2+ minimum protocol version"));
+  }
+
+  ec = ctx->use_certificate_chain_file(cert_path, ec);
+  if (ec) {
+    return std::unexpected(
+        make_server_error(TransportErrorCode::BindFailed,
+                          "Failed to load TLS certificate chain '" + cert_path +
+                              "': " + ec.message()));
+  }
+
+  ec = ctx->use_private_key_file(key_path, ssl::context::pem, ec);
+  if (ec) {
+    return std::unexpected(make_server_error(
+        TransportErrorCode::BindFailed,
+        "Failed to load TLS private key '" + key_path + "': " + ec.message()));
+  }
+
+  if (::SSL_CTX_check_private_key(ctx->native_handle()) != 1) {
+    return std::unexpected(
+        make_server_error(TransportErrorCode::BindFailed,
+                          "TLS private key does not match certificate chain"));
+  }
+
+  return ctx;
+}
+
+class IHttpConnection {
+ public:
+  virtual ~IHttpConnection() = default;
+  virtual void force_close() = 0;
+};
+
+}  // namespace
+
+struct BeastServer::Impl {
+  Impl(ApiDispatcher& disp, AuthMiddleware& auth_ref, BeastServerConfig cfg,
+       BeastServerCallbacks cbs)
+      : dispatcher(disp),
+        auth(auth_ref),
+        config(std::move(cfg)),
+        callbacks(std::move(cbs)),
+        heartbeat_interval_s(
+            std::max<std::uint32_t>(1U, config.ws_heartbeat_interval_s)),
+        heartbeat_timeout_s(
+            std::max<std::uint32_t>(2U, config.ws_heartbeat_timeout_s)),
+        max_request_body_bytes(config.max_request_body_bytes) {}
+
+  void register_http_conn(std::uint64_t id,
+                          const std::weak_ptr<IHttpConnection>& conn) {
+    std::scoped_lock lk(conn_mutex);
+    http_conns[id] = conn;
+  }
+
+  void unregister_http_conn(std::uint64_t id) {
+    std::scoped_lock lk(conn_mutex);
+    http_conns.erase(id);
+  }
+
+  void register_ws_session(const std::string& id,
+                           std::shared_ptr<WsSession> session) {
+    std::scoped_lock lk(sessions_mutex);
+    ws_sessions[id] = std::move(session);
+  }
+
+  void on_ws_connected(const std::string& ws_client_id,
+                       const std::string& remote_address) {
+    {
+      std::scoped_lock lk(sessions_mutex);
+      connected_ws_ids[ws_client_id] = true;
+    }
+    if (callbacks.on_ws_client_connected) {
+      callbacks.on_ws_client_connected(ws_client_id, remote_address);
+    }
+  }
+
+  void on_ws_disconnected(const std::string& ws_client_id,
+                          const std::string& reason) {
+    bool was_connected = false;
+    {
+      std::scoped_lock lk(sessions_mutex);
+      ws_sessions.erase(ws_client_id);
+      if (const auto it = connected_ws_ids.find(ws_client_id);
+          it != connected_ws_ids.end()) {
+        was_connected = it->second;
+        connected_ws_ids.erase(it);
+      }
+    }
+    if (was_connected && callbacks.on_ws_client_disconnected) {
+      callbacks.on_ws_client_disconnected(ws_client_id, reason);
+    }
+  }
+
+  [[nodiscard]] std::string next_ws_client_id() {
+    const std::uint64_t seq =
+        next_ws_seq.fetch_add(1U, std::memory_order_relaxed);
+    return "ws-" + std::to_string(seq);
+  }
+
+  [[nodiscard]] HttpResponse serve_static_or_spa(
+      const http::request<http::string_body>& req, const std::string& remote_ip,
+      std::string_view raw_path, std::string_view corr_id) const {
+    const RequestChannel channel =
+        config.tls_enabled ? RequestChannel::Https : RequestChannel::Http;
+    const auto method_sv = req.method_string();
+    const AuthRequestMeta auth_meta{
+        .channel = channel,
+        .method = std::string_view(method_sv.data(), method_sv.size()),
+        .path = raw_path,
+        .remote_ip = remote_ip,
+        .host_header = beast_header_or_empty(req, http::field::host),
+        .origin_header = beast_header_or_empty(req, http::field::origin),
+        .authorization_header =
+            beast_header_or_empty(req, http::field::authorization),
+        .is_public_boot_route = true,
+    };
+    return serve_static_ui_or_spa(auth, auth_meta, config.ui_dist_dir, raw_path,
+                                  corr_id);
+  }
+
+  template <typename StreamT>
+  class HttpConnection final
+      : public IHttpConnection,
+        public std::enable_shared_from_this<HttpConnection<StreamT>> {
+   public:
+    HttpConnection(Impl& owner, std::uint64_t conn_id, StreamT&& stream,
+                   std::string remote_ip)
+        : owner_(owner),
+          conn_id_(conn_id),
+          stream_(std::move(stream)),
+          remote_ip_(std::move(remote_ip)) {}
+
+    ~HttpConnection() override { owner_.unregister_http_conn(conn_id_); }
+
+    void start() {
+      owner_.register_http_conn(conn_id_, this->weak_from_this());
+      auto self = this->shared_from_this();
+      asio::post(stream_.get_executor(), [self = std::move(self)]() {
+        if constexpr (std::is_same_v<StreamT, ssl::stream<beast::tcp_stream>>) {
+          self->do_tls_handshake();
+        } else {
+          self->do_read();
+        }
+      });
+    }
+
+    void force_close() override {
+      closing_.store(true, std::memory_order_release);
+      auto self = this->shared_from_this();
+      asio::post(stream_.get_executor(), [self = std::move(self)]() {
+        beast::error_code ec;
+        auto& sock = beast::get_lowest_layer(self->stream_).socket();
+        if (sock.is_open()) {
+          sock.shutdown(tcp::socket::shutdown_both, ec);
+          sock.close(ec);
+        }
+      });
+    }
+
+   private:
+    void do_tls_handshake() {
+      if constexpr (std::is_same_v<StreamT, ssl::stream<beast::tcp_stream>>) {
+        if (closing_.load(std::memory_order_acquire) ||
+            owner_.stopping.load(std::memory_order_acquire)) {
+          return;
+        }
+        beast::get_lowest_layer(stream_).expires_after(kHandshakeReadTimeout);
+        auto self = this->shared_from_this();
+        stream_.async_handshake(ssl::stream_base::server,
+                                [self = std::move(self)](beast::error_code ec) {
+                                  if (ec) {
+                                    return;
+                                  }
+                                  self->do_read();
+                                });
+      }
+    }
+
+    void do_read() {
+      if (closing_.load(std::memory_order_acquire) ||
+          owner_.stopping.load(std::memory_order_acquire)) {
+        return;
+      }
+      auto& parser = parser_.emplace();
+      const std::uint64_t limit =
+          owner_.max_request_body_bytes.load(std::memory_order_acquire);
+      parser.body_limit(limit);
+      beast::get_lowest_layer(stream_).expires_after(kHandshakeReadTimeout);
+
+      auto self = this->shared_from_this();
+      http::async_read(
+          stream_, buffer_, parser,
+          [self = std::move(self)](beast::error_code ec, std::size_t) {
+            self->on_read(ec);
+          });
+    }
+
+    void on_read(beast::error_code ec) {
+      if (ec == http::error::end_of_stream ||
+          closing_.load(std::memory_order_acquire) ||
+          owner_.stopping.load(std::memory_order_acquire)) {
+        close_socket();
+        return;
+      }
+      if (ec == http::error::body_limit) {
+        beast::error_code write_ec;
+        auto res = make_beast_transport_error_response(
+            TransportErrorCode::BadRequest,
+            "Request body exceeds max_request_body_bytes", {}, 11U, false);
+        http::write(stream_, res, write_ec);
+        close_socket();
+        return;
+      }
+      if (ec) {
+        if (ec != asio::error::operation_aborted &&
+            ec != asio::error::connection_reset && ec != asio::error::eof) {
+          beast::error_code write_ec;
+          auto res = make_beast_transport_error_response(
+              TransportErrorCode::BadRequest,
+              "Malformed HTTP request: " + ec.message(), {}, 11U, false);
+          http::write(stream_, res, write_ec);
+        }
+        close_socket();
+        return;
+      }
+
+      if (!parser_.has_value()) {
+        close_socket();
+        return;
+      }
+      http::request<http::string_body> req = parser_->release();
+      const unsigned http_version = req.version();
+      const bool keep_alive = req.keep_alive();
+      const auto target_sv = req.target();
+      const std::string_view full_target(target_sv.data(), target_sv.size());
+      const auto [raw_path, raw_query] = split_target(full_target);
+      const std::string corr_id = resolve_correlation_id(
+          beast_header_or_empty(req, "X-Correlation-Id"));
+
+      // 1. WebSocket /ws/stream upgrade path
+      if (raw_path == "/ws/stream") {
+        handle_ws_upgrade(std::move(req), raw_query, corr_id, http_version);
+        return;
+      }
+
+      owner_.total_http_requests.fetch_add(1U, std::memory_order_relaxed);
+      const bool is_head = (req.method() == http::verb::head);
+
+      // 2. REST API /api/v1/* routes -> ApiDispatcher
+      HttpResponse response;
+      if (raw_path == "/api/v1" || raw_path.starts_with("/api/v1/") ||
+          raw_path.starts_with("/api/")) {
+        const RequestChannel ch = owner_.config.tls_enabled
+                                      ? RequestChannel::Https
+                                      : RequestChannel::Http;
+        HttpRequest disp_req = build_dispatcher_request(req, ch, remote_ip_);
+        if (is_head) {
+          disp_req.method = "GET";
+        }
+        response = owner_.dispatcher.dispatch(disp_req);
+      } else if (req.method() == http::verb::get || is_head) {
+        // 3. Static ui/dist/ serving + SPA fallback
+        response =
+            owner_.serve_static_or_spa(req, remote_ip_, raw_path, corr_id);
+      } else {
+        const RequestChannel ch = owner_.config.tls_enabled
+                                      ? RequestChannel::Https
+                                      : RequestChannel::Http;
+        const auto method_sv = req.method_string();
+        const AuthRequestMeta auth_meta{
+            .channel = ch,
+            .method = std::string_view(method_sv.data(), method_sv.size()),
+            .path = raw_path,
+            .remote_ip = remote_ip_,
+            .host_header = beast_header_or_empty(req, http::field::host),
+            .origin_header = beast_header_or_empty(req, http::field::origin),
+            .authorization_header =
+                beast_header_or_empty(req, http::field::authorization),
+            .is_public_boot_route = false,
+        };
+        if (auto ok = owner_.auth.authorize_http(auth_meta); !ok.has_value()) {
+          response = internal::error_response(map_transport_error(ok.error()),
+                                              corr_id);
+        } else {
+          response = internal::transport_error_response(
+              TransportErrorCode::NotFound,
+              "Unknown route: " + std::string(raw_path), corr_id);
+        }
+      }
+
+      beast::get_lowest_layer(stream_).expires_never();
+      const beast::error_code write_ec = write_http_response_sync(
+          stream_, std::move(response), http_version, keep_alive, is_head);
+      if (write_ec || !keep_alive ||
+          owner_.stopping.load(std::memory_order_acquire)) {
+        close_socket();
+        return;
+      }
+      do_read();
+    }
+
+    void handle_ws_upgrade(http::request<http::string_body> req,
+                           std::string_view raw_query, std::string_view corr_id,
+                           unsigned http_version) {
+      if (!websocket::is_upgrade(req)) {
+        beast::error_code write_ec;
+        auto res = make_beast_transport_error_response(
+            TransportErrorCode::BadRequest,
+            "Expected WebSocket Upgrade headers on /ws/stream", corr_id,
+            http_version, false);
+        http::write(stream_, res, write_ec);
+        close_socket();
+        return;
+      }
+
+      auto params = internal::parse_query_params(raw_query);
+      if (!params.has_value()) {
+        beast::error_code write_ec;
+        auto res = make_beast_api_error_response(
+            map_transport_error(params.error()), corr_id, http_version, false);
+        http::write(stream_, res, write_ec);
+        close_socket();
+        return;
+      }
+
+      std::string ticket;
+      for (const auto& [key, val] : *params) {
+        if (key == "token") {
+          beast::error_code write_ec;
+          auto res = make_beast_transport_error_response(
+              TransportErrorCode::InvalidWsTicket,
+              "Query parameter 'token' is forbidden on /ws/stream; use "
+              "single-use ?ticket= from POST /api/v1/auth/ws-ticket",
+              corr_id, http_version, false);
+          http::write(stream_, res, write_ec);
+          close_socket();
+          return;
+        }
+        if (key == "ticket") {
+          ticket = val;
+        }
+      }
+
+      const RequestChannel ch = owner_.config.tls_enabled
+                                    ? RequestChannel::Https
+                                    : RequestChannel::Http;
+      const auto method_sv = req.method_string();
+      const AuthRequestMeta meta{
+          .channel = ch,
+          .method = std::string_view(method_sv.data(), method_sv.size()),
+          .path = "/ws/stream",
+          .remote_ip = remote_ip_,
+          .host_header = beast_header_or_empty(req, http::field::host),
+          .origin_header = beast_header_or_empty(req, http::field::origin),
+          .authorization_header =
+              beast_header_or_empty(req, http::field::authorization),
+          .is_public_boot_route = false,
+      };
+      if (auto auth_res = owner_.auth.authorize_ws_upgrade(meta, ticket);
+          !auth_res.has_value()) {
+        beast::error_code write_ec;
+        auto res =
+            make_beast_api_error_response(map_transport_error(auth_res.error()),
+                                          corr_id, http_version, false);
+        http::write(stream_, res, write_ec);
+        close_socket();
+        return;
+      }
+
+      const std::string client_id = owner_.next_ws_client_id();
+      WsSessionConfig ws_cfg{
+          .ws_client_id = client_id,
+          .remote_address = remote_ip_,
+          .node_id = owner_.config.node_id,
+          .mode = owner_.config.mode,
+          .authenticated = owner_.auth.auth_required(),
+          .heartbeat_interval_s =
+              owner_.heartbeat_interval_s.load(std::memory_order_acquire),
+          .heartbeat_timeout_s =
+              owner_.heartbeat_timeout_s.load(std::memory_order_acquire),
+          .clock_now = owner_.config.clock_now,
+      };
+      WsSessionCallbacks ws_cbs{
+          .on_connected =
+              [&owner = owner_](const std::string& id,
+                                const std::string& addr) {
+                owner.on_ws_connected(id, addr);
+              },
+          .on_disconnected =
+              [&owner = owner_](const std::string& id,
+                                const std::string& reason) {
+                owner.on_ws_disconnected(id, reason);
+              },
+      };
+
+      // Detach this HTTP connection before transferring stream ownership.
+      owner_.unregister_http_conn(conn_id_);
+
+      std::shared_ptr<WsSession> session;
+      if constexpr (std::is_same_v<StreamT, ssl::stream<beast::tcp_stream>>) {
+        session = create_tls_ws_session(std::move(stream_), std::move(ws_cfg),
+                                        std::move(ws_cbs));
+      } else {
+        session = create_plain_ws_session(std::move(stream_), std::move(ws_cfg),
+                                          std::move(ws_cbs));
+      }
+      owner_.register_ws_session(client_id, session);
+      session->start(std::move(req));
+    }
+
+    void close_socket() noexcept {
+      beast::error_code ec;
+      auto& sock = beast::get_lowest_layer(stream_).socket();
+      if (sock.is_open()) {
+        sock.shutdown(tcp::socket::shutdown_both, ec);
+        sock.close(ec);
+      }
+    }
+
+    Impl& owner_;
+    std::uint64_t conn_id_ = 0;
+    StreamT stream_;
+    beast::flat_buffer buffer_;
+    std::optional<http::request_parser<http::string_body>> parser_;
+    std::string remote_ip_;
+    std::atomic<bool> closing_{false};
+  };
+
+  void start_accept() {
+    if (stopping.load(std::memory_order_acquire) || !acceptor ||
+        !acceptor_strand.has_value()) {
+      return;
+    }
+    acceptor->async_accept(
+        asio::make_strand(ioc),
+        asio::bind_executor(*acceptor_strand, [this](beast::error_code ec,
+                                                     tcp::socket socket) {
+          if (stopping.load(std::memory_order_acquire)) {
+            return;
+          }
+          if (!ec) {
+            boost::system::error_code ep_ec;
+            const auto ep = socket.remote_endpoint(ep_ec);
+            const std::string remote_ip =
+                ep_ec ? std::string("127.0.0.1") : ep.address().to_string();
+            const std::uint64_t cid =
+                next_conn_id.fetch_add(1U, std::memory_order_relaxed);
+            if (config.tls_enabled && tls_ctx != nullptr) {
+              ssl::stream<beast::tcp_stream> tls_stream(
+                  beast::tcp_stream(std::move(socket)), *tls_ctx);
+              auto conn = std::make_shared<
+                  HttpConnection<ssl::stream<beast::tcp_stream>>>(
+                  *this, cid, std::move(tls_stream), remote_ip);
+              conn->start();
+            } else {
+              beast::tcp_stream plain_stream(std::move(socket));
+              auto conn = std::make_shared<HttpConnection<beast::tcp_stream>>(
+                  *this, cid, std::move(plain_stream), remote_ip);
+              conn->start();
+            }
+          }
+          if (!stopping.load(std::memory_order_acquire) &&
+              ec != asio::error::operation_aborted) {
+            start_accept();
+          }
+        }));
+  }
+
+  ApiDispatcher& dispatcher;
+  AuthMiddleware& auth;
+  BeastServerConfig config;
+  BeastServerCallbacks callbacks;
+
+  asio::io_context ioc{static_cast<int>(kIoWorkerThreads)};
+  std::optional<asio::executor_work_guard<asio::io_context::executor_type>>
+      work_guard;
+  std::optional<asio::strand<asio::io_context::executor_type>> acceptor_strand;
+  std::unique_ptr<ssl::context> tls_ctx;
+  std::unique_ptr<tcp::acceptor> acceptor;
+  std::vector<std::thread> workers;
+
+  std::atomic<bool> running{false};
+  std::atomic<bool> stopping{false};
+  std::atomic<std::uint16_t> bound_port{0U};
+  std::atomic<std::uint32_t> heartbeat_interval_s{15U};
+  std::atomic<std::uint32_t> heartbeat_timeout_s{30U};
+  std::atomic<std::uint64_t> max_request_body_bytes{1048576U};
+  std::atomic<std::uint64_t> total_http_requests{0U};
+  std::atomic<std::uint64_t> next_conn_id{1U};
+  std::atomic<std::uint64_t> next_ws_seq{1U};
+
+  mutable std::mutex conn_mutex;
+  std::unordered_map<std::uint64_t, std::weak_ptr<IHttpConnection>> http_conns;
+
+  mutable std::mutex sessions_mutex;
+  std::unordered_map<std::string, std::shared_ptr<WsSession>> ws_sessions;
+  std::unordered_map<std::string, bool> connected_ws_ids;
+};
+
+BeastServer::BeastServer(ApiDispatcher& dispatcher, AuthMiddleware& auth,
+                         BeastServerConfig config,
+                         BeastServerCallbacks callbacks)
+    : impl_(std::make_unique<Impl>(dispatcher, auth, std::move(config),
+                                   std::move(callbacks))) {}
+
+BeastServer::~BeastServer() {
+  try {
+    stop();
+  } catch (...) {
+    return;
+  }
+}
+
+TransportResult<void> BeastServer::start() {
+  if (impl_->running.load(std::memory_order_acquire)) {
+    return std::unexpected(make_server_error(TransportErrorCode::BindFailed,
+                                             "BeastServer is already running"));
+  }
+
+  auto addr_res = resolve_bind_address(impl_->config.bind_host);
+  if (!addr_res.has_value()) {
+    return std::unexpected(std::move(addr_res.error()));
+  }
+
+  if (impl_->config.tls_enabled) {
+    auto ctx_res = create_tls_context(impl_->config.tls_cert_path,
+                                      impl_->config.tls_key_path);
+    if (!ctx_res.has_value()) {
+      return std::unexpected(std::move(ctx_res.error()));
+    }
+    impl_->tls_ctx = std::move(*ctx_res);
+  } else {
+    impl_->tls_ctx.reset();
+  }
+
+  impl_->ioc.restart();
+  impl_->stopping.store(false, std::memory_order_release);
+
+  const tcp::endpoint endpoint(*addr_res, impl_->config.http_port);
+  auto acc = std::make_unique<tcp::acceptor>(impl_->ioc);
+  boost::system::error_code ec;
+  ec = acc->open(endpoint.protocol(), ec);
+  if (ec) {
+    return std::unexpected(
+        make_server_error(TransportErrorCode::BindFailed,
+                          "Failed to open TCP acceptor: " + ec.message()));
+  }
+  ec = acc->set_option(asio::socket_base::reuse_address(true), ec);
+  if (ec) {
+    return std::unexpected(make_server_error(
+        TransportErrorCode::BindFailed,
+        "Failed to set SO_REUSEADDR on TCP acceptor: " + ec.message()));
+  }
+  ec = acc->bind(endpoint, ec);
+  if (ec) {
+    return std::unexpected(make_server_error(
+        TransportErrorCode::BindFailed,
+        "Failed to bind TCP listener on " + impl_->config.bind_host + ":" +
+            std::to_string(impl_->config.http_port) + ": " + ec.message()));
+  }
+  ec = acc->listen(asio::socket_base::max_listen_connections, ec);
+  if (ec) {
+    return std::unexpected(
+        make_server_error(TransportErrorCode::BindFailed,
+                          "Failed to listen on TCP acceptor: " + ec.message()));
+  }
+
+  const auto local_ep = acc->local_endpoint(ec);
+  if (ec) {
+    return std::unexpected(
+        make_server_error(TransportErrorCode::BindFailed,
+                          "Failed to query bound TCP port: " + ec.message()));
+  }
+  impl_->bound_port.store(local_ep.port(), std::memory_order_release);
+  impl_->acceptor_strand.emplace(asio::make_strand(impl_->ioc));
+  impl_->acceptor = std::move(acc);
+  impl_->work_guard.emplace(asio::make_work_guard(impl_->ioc));
+  impl_->running.store(true, std::memory_order_release);
+
+  asio::post(*impl_->acceptor_strand, [this]() { impl_->start_accept(); });
+
+  impl_->workers.reserve(kIoWorkerThreads);
+  for (std::size_t i = 0; i < kIoWorkerThreads; ++i) {
+    impl_->workers.emplace_back([this]() { impl_->ioc.run(); });
+  }
+  return {};
+}
+
+void BeastServer::stop() {
+  if (!impl_->running.exchange(false, std::memory_order_acq_rel)) {
+    return;
+  }
+  impl_->stopping.store(true, std::memory_order_release);
+
+  if (impl_->acceptor != nullptr && impl_->acceptor_strand.has_value()) {
+    auto* acc_ptr = impl_->acceptor.get();
+    asio::post(*impl_->acceptor_strand, [acc_ptr]() {
+      boost::system::error_code ec;
+      ec = acc_ptr->cancel(ec);
+      ec = acc_ptr->close(ec);
+    });
+  }
+
+  std::vector<std::shared_ptr<WsSession>> sessions;
+  {
+    std::scoped_lock lk(impl_->sessions_mutex);
+    sessions.reserve(impl_->ws_sessions.size());
+    for (const auto& [id, sess] : impl_->ws_sessions) {
+      if (sess != nullptr) {
+        sessions.push_back(sess);
+      }
+    }
+  }
+  for (const auto& sess : sessions) {
+    sess->close("shutdown");
+  }
+
+  std::vector<std::shared_ptr<IHttpConnection>> conns;
+  {
+    std::scoped_lock lk(impl_->conn_mutex);
+    conns.reserve(impl_->http_conns.size());
+    for (const auto& [id, weak] : impl_->http_conns) {
+      if (auto locked = weak.lock()) {
+        conns.push_back(std::move(locked));
+      }
+    }
+  }
+  for (const auto& conn : conns) {
+    conn->force_close();
+  }
+
+  impl_->work_guard.reset();
+  for (auto& t : impl_->workers) {
+    if (t.joinable()) {
+      t.join();
+    }
+  }
+  impl_->workers.clear();
+  impl_->acceptor.reset();
+  impl_->tls_ctx.reset();
+  impl_->bound_port.store(0U, std::memory_order_release);
+}
+
+bool BeastServer::is_running() const noexcept {
+  return impl_->running.load(std::memory_order_acquire);
+}
+
+std::uint16_t BeastServer::bound_port() const noexcept {
+  return impl_->bound_port.load(std::memory_order_acquire);
+}
+
+bool BeastServer::tls_enabled() const noexcept {
+  return impl_->config.tls_enabled;
+}
+
+void BeastServer::broadcast_text_event(
+    const std::shared_ptr<const std::string>& json_text) {
+  if (!json_text || !impl_->running.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::vector<std::shared_ptr<WsSession>> snapshot;
+  {
+    std::scoped_lock lk(impl_->sessions_mutex);
+    snapshot.reserve(impl_->ws_sessions.size());
+    for (const auto& [id, sess] : impl_->ws_sessions) {
+      if (sess != nullptr) {
+        snapshot.push_back(sess);
+      }
+    }
+  }
+  for (const auto& sess : snapshot) {
+    sess->enqueue_text_event(json_text);
+  }
+}
+
+void BeastServer::broadcast_preview_frame(
+    const std::shared_ptr<const std::vector<std::byte>>& frame) {
+  if (!frame || !impl_->running.load(std::memory_order_acquire)) {
+    return;
+  }
+  std::vector<std::shared_ptr<WsSession>> snapshot;
+  {
+    std::scoped_lock lk(impl_->sessions_mutex);
+    snapshot.reserve(impl_->ws_sessions.size());
+    for (const auto& [id, sess] : impl_->ws_sessions) {
+      if (sess != nullptr) {
+        snapshot.push_back(sess);
+      }
+    }
+  }
+  for (const auto& sess : snapshot) {
+    sess->enqueue_preview_frame(frame);
+  }
+}
+
+void BeastServer::update_heartbeat_config(std::uint32_t interval_s,
+                                          std::uint32_t timeout_s) {
+  const std::uint32_t safe_interval = std::max<std::uint32_t>(1U, interval_s);
+  const std::uint32_t safe_timeout =
+      std::max<std::uint32_t>(safe_interval + 1U, timeout_s);
+  impl_->heartbeat_interval_s.store(safe_interval, std::memory_order_release);
+  impl_->heartbeat_timeout_s.store(safe_timeout, std::memory_order_release);
+
+  std::vector<std::shared_ptr<WsSession>> snapshot;
+  {
+    std::scoped_lock lk(impl_->sessions_mutex);
+    snapshot.reserve(impl_->ws_sessions.size());
+    for (const auto& [id, sess] : impl_->ws_sessions) {
+      if (sess != nullptr) {
+        snapshot.push_back(sess);
+      }
+    }
+  }
+  for (const auto& sess : snapshot) {
+    sess->update_heartbeat_config(safe_interval, safe_timeout);
+  }
+}
+
+void BeastServer::set_max_request_body_bytes(std::uint64_t max_bytes) {
+  impl_->max_request_body_bytes.store(max_bytes, std::memory_order_release);
+}
+
+std::size_t BeastServer::active_ws_client_count() const {
+  std::scoped_lock lk(impl_->sessions_mutex);
+  return impl_->connected_ws_ids.size();
+}
+
+std::vector<ClientConnectionSummary> BeastServer::client_summaries() const {
+  std::vector<std::shared_ptr<WsSession>> snapshot;
+  {
+    std::scoped_lock lk(impl_->sessions_mutex);
+    snapshot.reserve(impl_->ws_sessions.size());
+    for (const auto& [id, sess] : impl_->ws_sessions) {
+      if (sess != nullptr && impl_->connected_ws_ids.contains(id)) {
+        snapshot.push_back(sess);
+      }
+    }
+  }
+  std::vector<ClientConnectionSummary> out;
+  out.reserve(snapshot.size());
+  for (const auto& sess : snapshot) {
+    out.push_back(sess->summary());
+  }
+  return out;
+}
+
+std::uint64_t BeastServer::total_http_requests() const noexcept {
+  return impl_->total_http_requests.load(std::memory_order_acquire);
+}
+
+}  // namespace ws::details::transport

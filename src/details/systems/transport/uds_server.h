@@ -1,0 +1,49 @@
+#ifndef SCOPE_LAB_DETAILS_SYSTEMS_TRANSPORT_UDS_SERVER_H_
+#define SCOPE_LAB_DETAILS_SYSTEMS_TRANSPORT_UDS_SERVER_H_
+
+#include <systems/transport/transport_types.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "details/systems/transport/api_dispatcher.h"
+
+namespace ws::details::transport {
+
+struct UdsServerConfig {
+  std::filesystem::path preferred_uds_path{"/run/scoped/scoped.sock"};
+  std::string uds_mode{"0660"};
+  std::uint64_t max_request_body_bytes = 1048576;
+};
+
+// Local Unix Domain Socket (AF_UNIX) HTTP/1.1 server with 0660 POSIX
+// permissions. Feeds parsed HTTP/1.1 requests directly into the exact same
+// ApiDispatcher (with RequestChannel::Uds and chunked /raw streaming).
+class UdsServer {
+ public:
+  UdsServer(ApiDispatcher& dispatcher, UdsServerConfig config);
+  ~UdsServer();
+
+  UdsServer(const UdsServer&) = delete;
+  UdsServer& operator=(const UdsServer&) = delete;
+  UdsServer(UdsServer&&) = delete;
+  UdsServer& operator=(UdsServer&&) = delete;
+
+  [[nodiscard]] ws::systems::transport::TransportResult<void> start();
+  void stop();
+
+  [[nodiscard]] bool is_running() const noexcept;
+  [[nodiscard]] std::filesystem::path resolved_path() const;
+  [[nodiscard]] std::uint64_t total_uds_requests() const noexcept;
+  void set_max_request_body_bytes(std::uint64_t max_bytes);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace ws::details::transport
+
+#endif  // SCOPE_LAB_DETAILS_SYSTEMS_TRANSPORT_UDS_SERVER_H_

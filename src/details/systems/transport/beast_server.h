@@ -1,0 +1,87 @@
+#ifndef SCOPE_LAB_DETAILS_SYSTEMS_TRANSPORT_BEAST_SERVER_H_
+#define SCOPE_LAB_DETAILS_SYSTEMS_TRANSPORT_BEAST_SERVER_H_
+
+#include <systems/transport/transport_types.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "details/systems/transport/api_dispatcher.h"
+#include "details/systems/transport/auth_middleware.h"
+
+namespace ws::details::transport {
+
+struct BeastServerConfig {
+  std::string node_id;
+  ws::systems::transport::TransportMode mode =
+      ws::systems::transport::TransportMode::Local;
+  std::string bind_host{"127.0.0.1"};
+  std::uint16_t http_port = 20700;
+  bool tls_enabled = false;
+  std::string tls_cert_path;
+  std::string tls_key_path;
+  std::filesystem::path ui_dist_dir{"ui/dist"};
+  std::uint32_t ws_heartbeat_interval_s = 15;
+  std::uint32_t ws_heartbeat_timeout_s = 30;
+  std::uint64_t max_request_body_bytes = 1048576;
+  ClockNowFn clock_now;
+};
+
+struct BeastServerCallbacks {
+  std::function<void(const std::string& ws_client_id,
+                     const std::string& remote_address)>
+      on_ws_client_connected;
+  std::function<void(const std::string& ws_client_id,
+                     const std::string& reason)>
+      on_ws_client_disconnected;
+};
+
+// Boost.Asio + Boost.Beast + OpenSSL HTTP/HTTPS + WebSocket (/ws/stream) +
+// static SPA server. Routes /api/v1/* into ApiDispatcher, upgrades /ws/stream
+// through AuthMiddleware::authorize_ws_upgrade, streams /raw chunks directly,
+// and fans out preview frames and JSON events to connected WS clients.
+class BeastServer {
+ public:
+  BeastServer(ApiDispatcher& dispatcher, AuthMiddleware& auth,
+              BeastServerConfig config, BeastServerCallbacks callbacks = {});
+  ~BeastServer();
+
+  BeastServer(const BeastServer&) = delete;
+  BeastServer& operator=(const BeastServer&) = delete;
+  BeastServer(BeastServer&&) = delete;
+  BeastServer& operator=(BeastServer&&) = delete;
+
+  [[nodiscard]] ws::systems::transport::TransportResult<void> start();
+  void stop();
+
+  [[nodiscard]] bool is_running() const noexcept;
+  [[nodiscard]] std::uint16_t bound_port() const noexcept;
+  [[nodiscard]] bool tls_enabled() const noexcept;
+
+  void broadcast_text_event(
+      const std::shared_ptr<const std::string>& json_text);
+  void broadcast_preview_frame(
+      const std::shared_ptr<const std::vector<std::byte>>& frame);
+
+  void update_heartbeat_config(std::uint32_t interval_s,
+                               std::uint32_t timeout_s);
+  void set_max_request_body_bytes(std::uint64_t max_bytes);
+
+  [[nodiscard]] std::size_t active_ws_client_count() const;
+  [[nodiscard]] std::vector<ws::systems::transport::ClientConnectionSummary>
+  client_summaries() const;
+  [[nodiscard]] std::uint64_t total_http_requests() const noexcept;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace ws::details::transport
+
+#endif  // SCOPE_LAB_DETAILS_SYSTEMS_TRANSPORT_BEAST_SERVER_H_
