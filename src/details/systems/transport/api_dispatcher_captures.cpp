@@ -1,0 +1,433 @@
+#include <systems/acquisition/acquisition_types.h>
+#include <systems/analysis/analysis_types.h>
+#include <systems/transport/transport_types.h>
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "details/common/string_helpers.h"
+#include "details/systems/transport/api_dispatcher.h"
+#include "details/systems/transport/api_dispatcher_internal.h"
+#include "details/systems/transport/api_error_mapper.h"
+#include "details/systems/transport/api_wire_json.h"
+
+namespace ws::details::transport {
+
+namespace {
+
+using internal::acquisition_error_response;
+using internal::error_response;
+using internal::json_ok;
+using internal::make_cmd_options;
+using internal::parse_query_params;
+using internal::percent_decode;
+using internal::transport_error_response;
+using ws::details::common::trim_ascii;
+namespace acq = ws::systems::acquisition;
+namespace an = ws::systems::analysis;
+namespace tx = ws::systems::transport;
+
+constexpr std::uint64_t kCaptureWaitSlackMs = 5000U;
+constexpr std::uint64_t kMaxCaptureWaitMs = 3'600'000U;
+
+[[nodiscard]] std::optional<std::int64_t> parse_i64_str(std::string_view sv) {
+  if (sv.empty()) {
+    return std::nullopt;
+  }
+  std::int64_t val = 0;
+  const char* begin = sv.data();
+  const char* end = begin + sv.size();
+  const auto [ptr, ec] = std::from_chars(begin, end, val);
+  if (ec != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return val;
+}
+
+[[nodiscard]] std::optional<std::uint32_t> parse_u32_str(std::string_view sv) {
+  if (sv.empty()) {
+    return std::nullopt;
+  }
+  std::uint32_t val = 0;
+  const char* begin = sv.data();
+  const char* end = begin + sv.size();
+  const auto [ptr, ec] = std::from_chars(begin, end, val);
+  if (ec != std::errc{} || ptr != end) {
+    return std::nullopt;
+  }
+  return val;
+}
+
+[[nodiscard]] std::optional<std::string> decode_and_validate_capture_id(
+    std::string_view raw_id) {
+  auto decoded = percent_decode(raw_id, false);
+  if (!decoded.has_value() || !acq::is_valid_capture_id(*decoded)) {
+    return std::nullopt;
+  }
+  return decoded;
+}
+
+struct ParsedEnvelopeQuery {
+  std::optional<std::int64_t> t_start_ns = std::nullopt;
+  std::optional<std::int64_t> t_end_ns = std::nullopt;
+  std::optional<std::uint32_t> bins = std::nullopt;
+  std::vector<std::string> channels;
+  bool is_agent_source = false;
+  std::string source_tool;
+};
+
+void append_comma_separated_tokens(std::string_view val,
+                                   std::vector<std::string>& out) {
+  std::size_t pos = 0;
+  while (pos <= val.size()) {
+    const std::size_t comma = val.find(',', pos);
+    const std::string_view tok =
+        trim_ascii((comma == std::string::npos) ? val.substr(pos)
+                                                : val.substr(pos, comma - pos));
+    if (!tok.empty()) {
+      out.emplace_back(tok);
+    }
+    if (comma == std::string::npos) {
+      break;
+    }
+    pos = comma + 1;
+  }
+}
+
+[[nodiscard]] std::expected<void, MappedApiError> apply_envelope_query_param(
+    std::string_view key, std::string_view val, ParsedEnvelopeQuery& out) {
+  if (key == "t_start_ns") {
+    const auto parsed = parse_i64_str(val);
+    if (!parsed.has_value()) {
+      return std::unexpected(map_transport_error(ws::make_error(
+          tx::TransportErrorCode::BadRequest,
+          "Query parameter 't_start_ns' must be an integer", "transport")));
+    }
+    out.t_start_ns = parsed;
+    return {};
+  }
+  if (key == "t_end_ns") {
+    const auto parsed = parse_i64_str(val);
+    if (!parsed.has_value()) {
+      return std::unexpected(map_transport_error(ws::make_error(
+          tx::TransportErrorCode::BadRequest,
+          "Query parameter 't_end_ns' must be an integer", "transport")));
+    }
+    out.t_end_ns = parsed;
+    return {};
+  }
+  if (key == "bins") {
+    const auto parsed = parse_u32_str(val);
+    if (!parsed.has_value()) {
+      return std::unexpected(map_transport_error(ws::make_error(
+          tx::TransportErrorCode::BadRequest,
+          "Query parameter 'bins' must be a positive integer", "transport")));
+    }
+    if (*parsed == 0U) {
+      return std::unexpected(map_acquisition_error(ws::make_error(
+          acq::AcquisitionErrorCode::InvalidViewport,
+          "Query parameter 'bins' must be >= 1", "acquisition")));
+    }
+    out.bins = parsed;
+    return {};
+  }
+  if (key == "channels") {
+    append_comma_separated_tokens(val, out.channels);
+    return {};
+  }
+  if (key == "source") {
+    if (val == "ui") {
+      out.is_agent_source = false;
+      return {};
+    }
+    if (val == "agent") {
+      out.is_agent_source = true;
+      return {};
+    }
+    return std::unexpected(map_transport_error(ws::make_error(
+        tx::TransportErrorCode::BadRequest,
+        "Query parameter 'source' must be 'ui' or 'agent'", "transport")));
+  }
+  if (key == "source_tool") {
+    out.source_tool = std::string(val);
+    return {};
+  }
+  return std::unexpected(map_transport_error(ws::make_error(
+      tx::TransportErrorCode::BadRequest,
+      "Unknown query parameter '" + std::string(key) + "' on /envelope",
+      "transport")));
+}
+
+[[nodiscard]] std::expected<ParsedEnvelopeQuery, MappedApiError>
+parse_envelope_query(std::string_view query) {
+  auto params_res = parse_query_params(query);
+  if (!params_res.has_value()) {
+    return std::unexpected(map_transport_error(params_res.error()));
+  }
+
+  ParsedEnvelopeQuery out;
+  for (const auto& [key, val] : *params_res) {
+    if (auto r = apply_envelope_query_param(key, val, out); !r.has_value()) {
+      return std::unexpected(r.error());
+    }
+  }
+
+  if (out.t_start_ns.has_value() && out.t_end_ns.has_value() &&
+      *out.t_start_ns >= *out.t_end_ns) {
+    return std::unexpected(map_acquisition_error(ws::make_error(
+        acq::AcquisitionErrorCode::InvalidViewport,
+        "t_start_ns must be strictly less than t_end_ns", "acquisition")));
+  }
+  return out;
+}
+
+}  // namespace
+
+HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
+                                                std::string_view corr_id,
+                                                ws::CorrelationId bus_corr) {
+  auto parsed = parse_capture_request(body);
+  if (!parsed.has_value()) {
+    return error_response(map_transport_error(parsed.error()), corr_id);
+  }
+
+  const std::uint64_t req_timeout_ms =
+      parsed->timeout_ms.value_or(config_.default_capture_timeout_ms);
+  const std::uint64_t wait_ms = std::min<std::uint64_t>(
+      req_timeout_ms + kCaptureWaitSlackMs, kMaxCaptureWaitMs);
+  const auto wait_timeout = std::chrono::milliseconds(wait_ms);
+
+  acq::RequestCapture cmd{
+      .timeout_ms = parsed->timeout_ms,
+      .num_samples = parsed->num_samples,
+      .config_override_json = std::move(parsed->config_override_json),
+      .expected_config_revision = parsed->expected_config_revision,
+      .holder_id = std::move(parsed->holder_id),
+      .request_id = std::move(parsed->request_id),
+      .persist = parsed->persist,
+  };
+
+  auto sub_bus = bus_.send_request<acq::RequestCapture::Response>(
+      std::move(cmd), make_cmd_options(bus_corr), wait_timeout);
+  if (!sub_bus.has_value()) {
+    return error_response(map_bus_error(sub_bus.error(), "acquisition"),
+                          corr_id);
+  }
+  if (!sub_bus->has_value()) {
+    return error_response(map_acquisition_error(sub_bus->error()), corr_id);
+  }
+
+  const acq::CaptureSubmission& submission = **sub_bus;
+  auto cap_res = submission.wait_for(wait_timeout);
+  if (!cap_res.has_value()) {
+    return error_response(map_capture_error(cap_res.error()), corr_id);
+  }
+  if (submission.deduplicated) {
+    cap_res->deduplicated = true;
+  }
+  return json_ok(build_capture_response_json(*cap_res), corr_id);
+}
+
+HttpResponse ApiDispatcher::handle_get_captures(std::string_view corr_id,
+                                                ws::CorrelationId bus_corr) {
+  auto bus_res = bus_.send_request<acq::ListCaptures::Response>(
+      acq::ListCaptures{}, make_cmd_options(bus_corr),
+      config_.metadata_timeout);
+  if (!bus_res.has_value()) {
+    return error_response(map_bus_error(bus_res.error(), "acquisition"),
+                          corr_id);
+  }
+  if (!bus_res->has_value()) {
+    return error_response(map_acquisition_error(bus_res->error()), corr_id);
+  }
+  return json_ok(build_capture_list_response_json(**bus_res), corr_id);
+}
+
+HttpResponse ApiDispatcher::handle_get_capture_metadata(
+    std::string_view raw_id, std::string_view corr_id,
+    ws::CorrelationId bus_corr) {
+  auto capture_id = decode_and_validate_capture_id(raw_id);
+  if (!capture_id.has_value()) {
+    return acquisition_error_response(
+        acq::AcquisitionErrorCode::InvalidCaptureId,
+        "Invalid capture_id path parameter", corr_id);
+  }
+
+  auto bus_res = bus_.send_request<acq::GetCaptureMetadata::Response>(
+      acq::GetCaptureMetadata{.capture_id = std::move(*capture_id)},
+      make_cmd_options(bus_corr), config_.metadata_timeout);
+  if (!bus_res.has_value()) {
+    return error_response(map_bus_error(bus_res.error(), "acquisition"),
+                          corr_id);
+  }
+  if (!bus_res->has_value()) {
+    return error_response(map_acquisition_error(bus_res->error()), corr_id);
+  }
+  return json_ok(build_capture_metadata_response_json(**bus_res), corr_id);
+}
+
+HttpResponse ApiDispatcher::handle_get_capture_envelope(
+    std::string_view raw_id, std::string_view query, std::string_view corr_id,
+    ws::CorrelationId bus_corr) {
+  auto capture_id = decode_and_validate_capture_id(raw_id);
+  if (!capture_id.has_value()) {
+    return acquisition_error_response(
+        acq::AcquisitionErrorCode::InvalidCaptureId,
+        "Invalid capture_id path parameter", corr_id);
+  }
+
+  auto q_res = parse_envelope_query(query);
+  if (!q_res.has_value()) {
+    return error_response(q_res.error(), corr_id);
+  }
+
+  if (q_res->is_agent_source) {
+    acq::GetCaptureSlice cmd{
+        .request =
+            acq::SliceRequest{
+                .capture_id = std::move(*capture_id),
+                .t_start_ns = q_res->t_start_ns,
+                .t_end_ns = q_res->t_end_ns,
+                .bins = q_res->bins,
+                .channels = std::move(q_res->channels),
+                .source_tool = q_res->source_tool.empty()
+                                   ? std::string("http-api")
+                                   : std::move(q_res->source_tool),
+                .is_agent_inspection = true,
+            },
+    };
+    auto bus_res = bus_.send_request<acq::GetCaptureSlice::Response>(
+        std::move(cmd), make_cmd_options(bus_corr), config_.analysis_timeout);
+    if (!bus_res.has_value()) {
+      return error_response(map_bus_error(bus_res.error(), "acquisition"),
+                            corr_id);
+    }
+    if (!bus_res->has_value()) {
+      return error_response(map_acquisition_error(bus_res->error()), corr_id);
+    }
+    return json_ok(build_envelope_response_json((*bus_res)->envelope), corr_id);
+  }
+
+  acq::GetCaptureEnvelope cmd{
+      .capture_id = std::move(*capture_id),
+      .t_start_ns = q_res->t_start_ns,
+      .t_end_ns = q_res->t_end_ns,
+      .bins = q_res->bins,
+      .channels = std::move(q_res->channels),
+  };
+  auto bus_res = bus_.send_request<acq::GetCaptureEnvelope::Response>(
+      std::move(cmd), make_cmd_options(bus_corr), config_.analysis_timeout);
+  if (!bus_res.has_value()) {
+    return error_response(map_bus_error(bus_res.error(), "acquisition"),
+                          corr_id);
+  }
+  if (!bus_res->has_value()) {
+    return error_response(map_acquisition_error(bus_res->error()), corr_id);
+  }
+  return json_ok(build_envelope_response_json(**bus_res), corr_id);
+}
+
+HttpResponse ApiDispatcher::handle_get_capture_raw(std::string_view raw_id,
+                                                   std::string_view query,
+                                                   std::string_view corr_id,
+                                                   ws::CorrelationId bus_corr) {
+  auto capture_id = decode_and_validate_capture_id(raw_id);
+  if (!capture_id.has_value()) {
+    return acquisition_error_response(
+        acq::AcquisitionErrorCode::InvalidCaptureId,
+        "Invalid capture_id path parameter", corr_id);
+  }
+
+  acq::RawCapturePart part = acq::RawCapturePart::Bin;
+  auto q_res = parse_query_params(query);
+  if (!q_res.has_value()) {
+    return error_response(map_transport_error(q_res.error()), corr_id);
+  }
+  for (const auto& [k, v] : *q_res) {
+    if (k != "part") {
+      return transport_error_response(
+          tx::TransportErrorCode::BadRequest,
+          "Unknown query parameter '" + k + "' on /raw", corr_id);
+    }
+    if (v == "bin") {
+      part = acq::RawCapturePart::Bin;
+    } else if (v == "json") {
+      part = acq::RawCapturePart::Json;
+    } else {
+      return transport_error_response(
+          tx::TransportErrorCode::BadRequest,
+          "Query parameter 'part' must be 'bin' or 'json'", corr_id);
+    }
+  }
+
+  auto bus_res = bus_.send_request<acq::OpenCaptureRawStream::Response>(
+      acq::OpenCaptureRawStream{
+          .capture_id = std::move(*capture_id),
+          .part = part,
+      },
+      make_cmd_options(bus_corr), config_.analysis_timeout);
+  if (!bus_res.has_value()) {
+    return error_response(map_bus_error(bus_res.error(), "acquisition"),
+                          corr_id);
+  }
+  if (!bus_res->has_value()) {
+    return error_response(map_acquisition_error(bus_res->error()), corr_id);
+  }
+
+  acq::RawCaptureStreamInfo stream = std::move(**bus_res);
+  std::string content_type = stream.content_type;
+  if (content_type.empty()) {
+    content_type = (part == acq::RawCapturePart::Json)
+                       ? std::string("application/json")
+                       : std::string("application/octet-stream");
+  }
+
+  return HttpResponse{
+      .status = 200,
+      .content_type = std::move(content_type),
+      .correlation_id = std::string(corr_id),
+      .body = {},
+      .raw_stream = std::move(stream),
+  };
+}
+
+HttpResponse ApiDispatcher::handle_post_analyze(std::string_view body,
+                                                std::string_view corr_id,
+                                                ws::CorrelationId bus_corr) {
+  auto parsed = parse_analyze_request(body);
+  if (!parsed.has_value()) {
+    return error_response(map_transport_error(parsed.error()), corr_id);
+  }
+  if (!acq::is_valid_capture_id(parsed->capture_id)) {
+    return acquisition_error_response(
+        acq::AcquisitionErrorCode::InvalidCaptureId,
+        "Invalid capture_id in AnalyzeRequest", corr_id);
+  }
+  if (parsed->t_start_ns.has_value() && parsed->t_end_ns.has_value() &&
+      *parsed->t_start_ns >= *parsed->t_end_ns) {
+    return acquisition_error_response(
+        acq::AcquisitionErrorCode::InvalidViewport,
+        "t_start_ns must be strictly less than t_end_ns", corr_id);
+  }
+
+  auto bus_res = bus_.send_request<an::RunAnalysis::Response>(
+      an::RunAnalysis{.request = std::move(*parsed)},
+      make_cmd_options(bus_corr), config_.analysis_timeout);
+  if (!bus_res.has_value()) {
+    return error_response(map_bus_error(bus_res.error(), "analysis"), corr_id);
+  }
+  if (!bus_res->has_value()) {
+    return error_response(map_analyze_error(bus_res->error()), corr_id);
+  }
+  return json_ok(build_analyze_response_json(**bus_res), corr_id);
+}
+
+}  // namespace ws::details::transport

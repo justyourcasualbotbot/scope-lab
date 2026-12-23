@@ -83,6 +83,7 @@ scope_lab_generate_user_types()
 scope_lab_generate_plugin_registry()
 
 add_subdirectory(src/details/platform)
+add_subdirectory(src/details/systems/transport)
 add_subdirectory(src/systems/config)
 add_subdirectory(src/systems/hardware)
 add_subdirectory(src/systems/acquisition)
@@ -244,3 +245,20 @@ set_target_properties(acquisition_bench
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bench"
 )
 scope_lab_apply_warnings(acquisition_bench)
+
+add_executable(ws_encode_bench
+  tests/bench/ws_encode_bench.cpp
+)
+target_include_directories(ws_encode_bench
+  PRIVATE
+    "${CMAKE_SOURCE_DIR}/src"
+)
+target_link_libraries(ws_encode_bench
+  PRIVATE
+    scope_lab::transport_core
+)
+set_target_properties(ws_encode_bench
+  PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bench"
+)
+scope_lab_apply_warnings(ws_encode_bench)

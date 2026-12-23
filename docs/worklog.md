@@ -487,3 +487,23 @@
   - `./scripts/build.sh dev-asan && ./scripts/test.sh dev-asan`: **PASS** (`0` warnings, `96/96` tests, ASan+UBSan+LSan)
   - `./scripts/build.sh dev-tsan && ./scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `96/96` tests, TSan)
 - **Handoff:** `tmp/handoff/2.1.1.md`
+
+
+---
+
+## Task `2.1.2` — Transport-Agnostic `ApiDispatcher`, `AuthMiddleware`, Binary `SCPF` WS Codec, Golden Wire Fixtures & `ws_encode_bench` (`2026-12-23`)
+
+- **Scope:** Implemented zero-socket `scope_lab_transport_core` (`scope_lab::transport_core`) under `src/details/systems/transport/`, deterministic golden wire fixtures (`tests/fixtures/wire/`), Catch2 unit coverage, and `ws_encode_bench`:
+  - **`AuthMiddleware` (`auth_middleware.{h,cpp}`):** Fail-closed `validate_transport_security_config()` (`relay_client` -> `UnsupportedTransportMode`, `lan` requires token + TLS or `behind_tls_proxy`, `local` loopback-only bind, IPv4/IPv6 CIDR & numeric bounds validation), constant-time OpenSSL `CRYPTO_memcmp` Bearer verification, IPv4/IPv6/IPv4-mapped CIDR allowlist, `Host`/`Origin` DNS-rebinding & ephemeral local port checks, UDS `0660` bypass vs TCP enforcement, public boot route bypass (`/api/v1/ui-config`), and thread-safe 32-byte OpenSSL `RAND_bytes` CSPRNG single-use `ws-ticket` table with injectable `ClockNowFn` and hot-reloadable policy.
+  - **Binary `SCPF` WS Codec (`binary_ws_codec.{h,cpp}`):** Byte-exact Little-Endian `SCPF` v1 40-byte header + 16B scale table + 4B-aligned analog `int16_t` min/max payload + 2B-aligned digital `(low, high, toggle)` envelope payload, `fnv1a_64`, overflow-safe `compute_binary_frame_size`, direct `PreviewEnvelopeReady` encoder overload, and strict untrusted-input decoder.
+  - **Modular `ApiDispatcher` & Wire Layer (`api_error_mapper.{h,cpp}`, `api_wire_json.h`, `api_wire_parse.cpp`, `api_wire_json.cpp`, `api_dispatcher.{h,cpp}`, `api_dispatcher_internal.h`, `api_dispatcher_captures.cpp`):** Mapped all 17 `/api/v1/*` routes onto `ws::Bus` commands (peer-system isolated via `*_types.h` only), strict `additionalProperties: false` request parsing, `RawCaptureStreamInfo` pass-through on `/raw`, fast `is_valid_capture_id` path traversal rejection (`400 InvalidCaptureId`), `max_request_body_bytes` enforcement, `X-Correlation-Id` echo/generation, and structured upstream error preservation (`is_upstream_error()` / `wire_domain()` / `wire_code()`) emitting canonical 3-level `severity` (`"recoverable" | "degraded" | "fatal"`).
+  - **Golden Wire Fixtures (`tests/fixtures/wire/{status.json,capabilities.json,error_lock.json,envelope_frame.bin}`):** Generated directly from `scope_lab_transport_core`, schema-validated against `schemas/{api,common}.schema.json` (`jsonschema 4.19.2` `Draft7Validator`, `0` errors), and verified byte-for-byte / JSON-exact in `tests/unit/transport/dispatcher_auth_codec_test.cpp`.
+  - **Benchmark (`tests/bench/ws_encode_bench.cpp`, wired in root `CMakeLists.txt`):** DCE-proof 4A + 16D × 1,200-bin (`26,504` B) `SCPF` encode benchmark with round-trip decode check and `<= 10.0 ms` CI fail ceiling.
+- **Verification (Gates 1–2 + `bench-release`):**
+  - `./scripts/lint.sh && ./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `100/100` tests)
+  - `./scripts/build.sh debug && ./scripts/test.sh debug`: **PASS** (`0` warnings, `100/100` tests)
+  - `./scripts/build.sh minimal && ./scripts/test.sh minimal`: **PASS** (`0` warnings, `97/97` tests)
+  - `./scripts/build.sh dev-asan && ./scripts/test.sh dev-asan`: **PASS** (`0` warnings, `100/100` tests, ASan+UBSan+LSan)
+  - `./scripts/build.sh dev-tsan && ./scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `100/100` tests, TSan)
+  - `./scripts/bench.sh` (`bench-release`): **PASS** (`ws_encode_bench` `min 2.120 us`, `median 2.160 us`, `p95 2.180 us` [`0.002 ms`] vs `<= 5.0 ms` target / `<= 10.0 ms` CI ceiling; `acquisition_bench` `0` hot-path allocs)
+- **Handoff:** `tmp/handoff/2.1.2.md`
