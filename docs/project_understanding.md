@@ -531,7 +531,7 @@ Realizes `web_ui_tech_spec.md` §16.3.
 - **Users:** Embedded firmware engineer inspecting live/captured mixed-signal traces and supervising AI agent inspections.
 - **Access & network:** Localhost (`http://127.0.0.1:20700`), SSH forward (`ssh -L 20700:127.0.0.1:20700` or reverse tunnel `ssh -R`), or Direct LAN / VPN HTTPS (`https://<scope-host>:20700` in `lan` mode). Dev HMR runs on `127.0.0.1:20710` proxying `/api/*` and `/ws/*` to `127.0.0.1:20700`.
 
-### 9.2 Decision Catalog Answers (`web_ui_tech_spec.md` D1–D21)
+### 9.2 Decision Catalog Answers (`web_ui_tech_spec.md` D1–D22)
 
 | ID | Topic | Accepted Decision |
 |---|---|---|
@@ -551,12 +551,13 @@ Realizes `web_ui_tech_spec.md` §16.3.
 | D14 | Performance budget tier | **Standard** (`< 100 ms` interaction, `< 2 s` first meaningful render, render-cadence coalescing up to 60 Hz, `@tanstack/solid-virtual` virtualization for Agent Activity Log & Protocol Decode table) |
 | D15 | Styling approach | **Tailwind CSS v4** (`4.3.5`) consuming CSS custom-property design tokens |
 | D16 | Theming scope | **Dark-first** with **Light + Dark** token swap (Tier 1 default in `config/ui.json`, Tier 2 user preference in `localStorage`) |
-| D17 | Accessibility target | **WCAG 2.2 AA** (full keyboard navigation, visible focus, 4.5:1 text / 3:1 UI contrast, reduced-motion support) |
+| D17 | Accessibility target | **WCAG 2.2 AA** (full keyboard navigation, visible focus, 4.5:1 text / 3:1 UI contrast, reduced-motion support, `320px` CSS reflow per WCAG 1.4.10, single-pointer/keyboard drag & zoom alternatives per WCAG 2.5.7) |
 | D18 | i18n scope | Out of scope (single-locale English) |
-| D19 | Test tooling & browsers | Vitest `5.1.2` (L1 contract + L2 view tests) + Playwright `1.65.1` (L3 E2E smoke against `scoped --driver mock`); evergreen Chromium + Firefox (current + previous major) |
+| D19 | Test tooling, browsers & viewport matrix | Vitest `5.1.2` (L1 contract + L2 view/container-extreme/Tier-2-clamping tests) + Playwright `1.65.1` (L3 E2E smoke + D22 Viewport Min/Max & Transition Matrix against `scoped --driver mock`); evergreen Chromium + Firefox (current + previous major); visual comparison via structured L3 bounding-box/overflow assertions + `docs/ui-blueprints/<screen-slug>/` Gate-4 visual audit |
 | D20 | Serving model | Embedded `TransportSystem` serves `ui/dist/` directly on `:20700` (HTTP in `local`, HTTPS or behind opt-in TLS proxy in `lan`) |
 | D21 | Source maps | Public source maps (private operator tool) |
-| — | Assumed defaults | **None** — all D1–D21 explicitly decided |
+| D22 | Supported display classes & input posture | **Class 2** (`1280–1599px` landscape) `Primary`; **Class 1** (`>=1600px`, cap `2560px`), **Class 3a** (`900–1279px` landscape), **Class 3b** (`640–899px` any or `900–1440px` portrait incl. `1080×1920`), **Class 4** (`360–639px` mobile portrait — observe/triage & capture-inspection parity, `320px` WCAG 1.4.10 reflow), and **Class 5** (`<=500px` short-height landscape) `Supported`. `shell/` owns viewport-class macro layout and continuous cross-class transitions (side rail ↔ overlay drawer ↔ `85dvh` bottom sheet); `views/` & `ui-kit/` adapt via `@container` + design tokens; Tier-2 layout/density prefs clamp safely per class (`>=44×44px` tap targets, `>=16px` inputs). Visual reference blueprints locked under `docs/ui-blueprints/<screen-slug>/` via `/ui-design-blueprint` ahead of Phase 3 & Phase 5 UI screens. |
+| — | Assumed defaults | **None** — all D1–D22 explicitly decided |
 
 ### 9.3 Contract Binding, Wire Framing & `config/ui.json` Home
 - **API projection:** Owned in `schemas/*.schema.json` + `docs/api_projection.md` (created in Phase 0, updated under the same-change rule).

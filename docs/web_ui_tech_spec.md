@@ -14,11 +14,11 @@ This spec is a **universal companion**: like `system_architecture_spec.md` and `
 
 | # | Document | Path | Scope | Created |
 |---|---|---|---|---|
-| 1c | web_ui_tech_spec.md (this doc) | `docs/web_ui_tech_spec.md` | Universal web/UI guidelines — browser UI layers, transport binding, contract, config, workflow (paired with `system_architecture_spec.md` or `embedded_system_spec.md`) | Once, reused across projects — applies only when a browser UI is in scope |
+| 1c | web_ui_tech_spec.md (this doc) | `docs/web_ui_tech_spec.md` | Universal web/UI guidelines — browser UI layers, transport binding, contract, config, multi-display & workflow (paired with `system_architecture_spec.md` or `embedded_system_spec.md`) | Once, reused across projects — applies only when a browser UI is in scope |
 
-**How per-project answers flow.** When a project's scope includes a browser UI, doc 2 (`project_understanding.md`) reads the assembled spec set and `docs/spec_selection.md`, and its questioning rounds work through this spec's Section 16 catalog (inheriting concrete toolchain defaults from `typescript_tech_spec.md` when that language spec is in the set, §16.1–§16.2). The answers — stack choices, binding rules, UX systems, serving model — are recorded in a dedicated `## UI` section of the project understanding (suggested skeleton in §16.3). From there, `project_plan.md` treats UI work like any other work: phased, staged, task-briefed under `system_architecture_spec.md` §16's (and `base_tech_spec.md` §9's) discipline.
+**How per-project answers flow.** When a project's scope includes a browser UI, doc 2 (`project_understanding.md`) reads the assembled spec set and `docs/spec_selection.md`, and its questioning rounds work through this spec's Section 16 catalog (inheriting concrete toolchain defaults from `typescript_tech_spec.md` when that language spec is in the set, §16.1–§16.2). The answers — stack choices, binding rules, UX systems, multi-display classes, serving model — are recorded in a dedicated `## UI` section of the project understanding (suggested skeleton in §16.3). From there, `project_plan.md` treats UI work like any other work: phased, staged, task-briefed under `system_architecture_spec.md` §16's (and `base_tech_spec.md` §9's) discipline.
 
-**What this spec does NOT create.** No new per-project doc, no new log, no parallel plan — with one named exception: when D10(b) applies, the API projection is maintained as `docs/api_projection.md`, a contract artifact owned by the transport surface's plan stages and listed in the architecture spec's `docs/` layout (its §16.3) like any other planning artefact. Nothing else new appears. The UI is built by the same phases, gates, and task templates as the rest of the system. Where the architecture spec's four-gate model (§16.8) applies to a UI stage, the gates apply unchanged — Section 12 of this spec defines what "build" and "unit tests" mean for a UI artifact, and gate 4 (user testing) is, for a UI, the most natural gate in the model: the user clicks through the app.
+**What this spec does NOT create.** No new per-project doc, no new log, no parallel plan — with one named exception: when D10(b) applies, the API projection is maintained as `docs/api_projection.md`, a contract artifact owned by the transport surface's plan stages and listed in the architecture spec's `docs/` layout (its §16.3) like any other planning artefact. Nothing else new appears. The UI is built by the same phases, gates, and task templates as the rest of the system. Where the architecture spec's four-gate model (§16.8) applies to a UI stage, the gates apply unchanged — Section 12 of this spec defines what "build" and "unit tests" mean for a UI artifact, and gate 4 (user testing) is, for a UI, the most natural gate in the model: the user clicks through the app across its approved display classes.
 
 **Self-sufficiency.** The same rule as the architecture spec applies: every accepted doc carries everything needed to use it. This spec never says "see the conversation"; every decision point names its options, its recommendation, and where the answer is recorded.
 
@@ -116,7 +116,7 @@ The UI consumes a documented surface and knows nothing else. It does not know wh
 > ```
 > Anything the UI uses must exist in the API projection with a name, a shape, and an error list. If it isn't in the projection, it isn't part of the product's UI contract — it's an accident waiting for a refactor.
 
-The mirror rule holds too: **the backend never special-cases the browser**. No header that only the UI sends to change system behavior, no event emitted *only because a UI is listening* when no other consumer would care about the same fact. If a fact matters, it matters on the bus; the transport surface projects it.
+The mirror rule holds too: **the backend never special-cases the browser**. No header that only the UI sends to change system behavior, no event emitted *only because a UI is listening* when no other consumer would care about the same fact, and no viewport- or device-specific branching behind the transport surface (display adaptation is strictly a browser-layer concern, §10.6). If a fact matters, it matters on the bus; the transport surface projects it.
 
 ### 2.2 The Backend Owns Domain State; the UI Owns View State
 
@@ -149,9 +149,9 @@ Every fallible UI operation — command submission, stream connection, config lo
 
 The wire error shape mirrors the architecture spec's `Error<Code>` (§2.7, §11.2–§11.3): a stable `code` the UI can branch on, an optional `severity` (`"recoverable" | "degraded" | "fatal"`) carrying the backend's three-level classification, optional human-readable `message` and `source`, and the `correlation_id` that ties the failure to the attempt. Section 11 defines how these become pixels: the display map, severity mapping, and the never-blank-screen rule.
 
-### 2.5 The UI Is Deployment-Agnostic
+### 2.5 The UI Is Deployment-Agnostic and Display-Agnostic
 
-One build artifact serves every environment. Development, an on-prem operator console, and an internet-facing deployment run the **same files**; they differ only in runtime configuration (Section 14) and the backend they point at. Nothing about the target environment is compiled in — no per-environment builds, no baked-in hostnames, no rebuild-to-repoint.
+One build artifact serves every environment and every approved display class (§10.6). Development, an on-prem operator console, and an internet-facing deployment — whether opened on an ultrawide monitor, a laptop, a vertical split, or a phone — run the **same files**; they differ only in runtime configuration (Section 14), the backend they point at, and browser-side responsive layout. Nothing about the target environment or screen type is compiled in — no per-environment builds, no separate mobile/desktop bundles, no baked-in hostnames, no rebuild-to-repoint.
 
 This is the UI-side echo of the architecture spec's deployment-stage principle (§2.5): there is no forced end stage. A local tool may serve `ui/dist/` from the transport system forever; a public dashboard may grow a CDN. That choice is per-project (D20), declared at planning time, and changing it later touches config and serving — not UI code.
 
@@ -268,6 +268,7 @@ ui/
 5. Third-party UI dependencies are imported where they are used — except any dependency that *talks to the backend* (HTTP client, WS wrapper, auth helper): those are wrapped by exactly one module inside `client/`, mirroring the architecture spec's "any third-party lib that crosses system boundaries is wrapped by exactly one system" (§1).
 6. `shell/` is the composition root — the one place that wires `state/`, `client/`, `types/`, and `ui-kit/` together at bootstrap (the UI's user entry point, `system_architecture_spec.md` §7.3; §7.1). It contains no business rendering: that is `views/`' job.
 7. `ui-kit/` is presentational only — it imports `types/` and nothing else, never `client/`, `state/`, or `views/`.
+8. `shell/` owns viewport-class macro layout, structural transitions across display classes (e.g. persistent side panel ↔ overlay drawer ↔ bottom sheet), and state preservation across resizes or orientation changes (§7.3, §10.6). `views/` and `ui-kit/` adapt to their allocated container via container queries (`@container`) and design tokens — never via scattered raw viewport media queries or user-agent sniffing.
 
 > **Good** — the pending-command lifecycle lives once, in `state/`:
 > ```text
@@ -470,6 +471,8 @@ The shell owns the routes the app must always have: **not-found** (with a way ba
 
 The shell defines the layout regions (navigation, content, status/banners) and the app-level states that overlay them: loading (first load only — streams take over after), offline/stale banner (§5.6), fatal state. Navigation between views never blocks on a backend round-trip: the view renders from projections that are already warm or renders its own loading state; the shell does not gate navigation on "is the data here yet."
 
+**Multi-display shell transitions (single- and multi-screen).** When a user resizes the browser window, drags a split-screen boundary, rotates a device, or moves the window between monitors, the shell transitions dynamically between approved display classes (§10.6) without discarding route context, unsaved form drafts, active selection, open overlay content, or keyboard focus. In multi-screen applications, every route inherits the same shell transition contract so secondary views never degrade differently from the primary screen.
+
 ---
 
 ## 8. State and Data Flow
@@ -533,10 +536,10 @@ Normative rules, independent of tier:
 1. **Coalesce high-frequency updates to render cadence.** Five hundred events per second render as one view update per frame with a bounded buffer — the UI-side mirror of §5.7's overflow policies. Unthrottled reactivity is a bug, not a feature.
 2. **Virtualize long lists.** Any list that can exceed a few hundred rows (logs, orders, events) renders a window, not the whole dataset.
 3. **Lazy-load heavy views.** Routes beyond the first screen load on navigation; chart/map/editor bundles do not ride along with the login page.
-4. **No synchronous layout work in event handlers** — batch reads and writes; never interleave DOM measurement with mutation in a loop.
+4. **No synchronous layout work in event handlers** — batch reads and writes; never interleave DOM measurement with mutation in a loop, especially during continuous window resizes, orientation changes, or virtual-keyboard viewport shifts.
 5. **Measure before optimizing** — the budgets above are what make "slow" an observable fact instead of a feeling. A performance check that compares against D14's numbers runs in CI (§12) alongside lint.
 
-## 10. UX Systems — Styling, Theming, Accessibility, i18n
+## 10. UX Systems — Styling, Theming, Accessibility, i18n, Multi-Display
 
 ### 10.1 Styling
 
@@ -546,7 +549,7 @@ Normative rules, independent of tier:
 
 Colors, spacing, typography, and density are defined **once** as tokens; views consume tokens, never raw values. Theming is a token set swap: light/dark/high-contrast are data, not stylesheets.
 
-**D16 — theming scope.** Options: light only; light + dark (recommended default for operator consoles — consoles live in dark rooms); light + dark + density variants (compact/comfortable — worth it for data-dense tables). A user-chosen theme is a Tier 2 preference (§14); the default comes from Tier 1 config.
+**D16 — theming scope.** Options: light only; light + dark (recommended default for operator consoles — consoles live in dark rooms); light + dark + density variants (compact/comfortable — worth it for data-dense tables). A user-chosen theme is a Tier 2 preference (§14); the default comes from Tier 1 config. When coarse-pointer or mobile display classes are in scope (D22), density variants never override the minimum touch-target floors in §10.6.
 
 ### 10.3 Accessibility
 
@@ -566,6 +569,32 @@ Universal minimums — these are **not** decision points; they hold at every bud
 ### 10.5 View State Conventions
 
 Every asynchronous view implements the **four-state contract** (§11.1) with consistent presentation: loading (skeleton when > ~300 ms, spinner when shorter), empty (what this view shows, and the action that fills it), error (§11), data. Consistency is the requirement: one dictionary of states, reused — not a bespoke loading experience per component.
+
+### 10.6 Multi-Display Contract, Boundary Fidelity & Dynamic Transitions
+
+One build artifact serves every approved screen class (§2.5), and display adaptation stays strictly inside the browser — the backend and API projection never special-case viewport size or device type (§2.1).
+
+**D22 — Supported display classes & input posture.** At planning time, every project explicitly tags all six orientation-aware display bands as `Primary`, `Supported`, or `Out-of-Scope` (never left silently inferred), and records any intentional narrow/mobile capability limits (e.g. full parity vs. observe/triage-only):
+
+| Display Class | Viewport Rule (Width + Orientation) | Min–Max Span to Hold | Structural Reflow Contract |
+|---|---|---|---|
+| **1. Ultrawide / Large Desktop** | `width >= 1600px` | `1600px` → target ultrawide cap (e.g. `2560px` / `3440px`) | Workspace `max-width` bounds and `45–75ch` reading measures so panes and labels never stretch into unreadable strips. |
+| **2. Standard Desktop Landscape** | `1280px–1599px` AND `orientation: landscape` (`W >= H`) | `1280px` ↔ `1599px` | Full multi-pane App Shell without clipped headers, crushed sidebars, or orphaned whitespace at either edge. |
+| **3a. Split-Screen / Tablet Landscape** | `900px–1279px` AND `orientation: landscape` (`W >= H`) | `900px` ↔ `1279px` | Horizontal-first: collapse secondary chrome, keep the primary canvas wide, convert persistent side panels to overlay drawers. |
+| **3b. Tight Split / Portrait Tablet / Vertical Monitor** | `640px–899px` (any) **OR** `900px–1440px` AND `orientation: portrait` (`H > W`) | `640px` ↔ `899px` (any) and `900px` ↔ `1440px` (portrait) | Vertical-first stack (captures 50% 1080p splits `960×1080`, portrait tablets, and `1080×1920` / `1440×2560` vertical monitors) with zero horizontal scroll. |
+| **4. Mobile Web Portrait** | `360px–639px` | `360px` ↔ `639px` | Single-column flow, stacked summary cards for wide tables, touch-safe bottom sheets/drawers, safe-area padding. |
+| **5. Short-Height Landscape** | `max-height: 500px` | `<= 500px` height | Unstick secondary toolbars, filter bars, and footers so scrollable content retains usable vertical height. |
+
+**Normative multi-display rules** (apply to single-screen consoles and to **every route** of multi-screen applications):
+
+1. **Intra-class min-to-max visual fidelity.** Every approved display class must stay visually faithful to its design reference across its **full min-to-max span** — not only at a single midpoint viewport. Tight minima (`360px`, `640px`, `900px`, `1280px`, `1600px`) must never wrap controls off-screen, clip text, or create unintended horizontal scroll; wide maxima (`639px`, `899px`, `1279px`, `1599px`, ultrawide) must never leave distorted aspect ratios, stretched inputs, or broken visual hierarchy.
+2. **Natural, dynamic transitions across classes.** Moving across adjacent approved display boundaries (continuous window resize, split-pane dragging, portrait ↔ landscape rotation) must feel progressive and intentional rather than abrupt:
+   - Use fluid intermediate sizing (`minmax()`, `clamp()`, flex-wrap, `@container`) so layouts scale smoothly up to each boundary before stepping cleanly into the next class structure.
+   - Keep orientation-aware boundaries gap-free and overlap-free so resizing by `1px` never triggers layout oscillation or unstyled dead zones.
+   - Preserve active route, scroll anchor, unsaved drafts, open inspector/modal content, and keyboard focus across class crossings (e.g. an open desktop drawer morphs cleanly into a bottom sheet or stacked pane without closing or losing edits).
+3. **Viewport & scroll hygiene.** Use dynamic viewport units (`100dvh`, never rigid `100vh`), `env(safe-area-inset-*)` on sticky mobile chrome, `overscroll-behavior: contain` on overlays/sheets, `scrollbar-gutter: stable` on scrolling regions, and `scroll-padding` matching sticky headers/bars so keyboard focus is never obscured (WCAG 2.4.11).
+4. **Coarse-pointer & input parity.** Whenever Classes `3a`, `3b`, or `4` are `Primary` or `Supported`: enforce `>=44×44px` minimum tap targets (`>=8px` spacing) and `>=16px` form inputs; ban hover-only actions or tooltips; provide single-pointer tap and keyboard alternatives for every drag, pan, zoom, or splitter-resize gesture (WCAG 2.5.7); never lock orientation unless strictly essential (WCAG 1.3.4); support reflow without 2D scrolling down to `320px` CSS width when mobile is in scope (WCAG 1.4.10).
+5. **Relationship to visual blueprints / design references.** Design references (e.g. `docs/ui-blueprints/<screen-slug>/` concepts, wireframes, or HTML reality checks) serve as conceptual and visual guides steering the implementer; this section turns those references into verifiable engineering, planning (`project_plan.md`), and testing (`testing_spec.md`) requirements.
 
 ## 11. Errors and UX States
 
@@ -591,6 +620,7 @@ The display map (§6.3) turns `{ code, severity?, message?, source?, correlation
 2. **Unknown code** → generic message ("Something went wrong") + a **detail disclosure** containing the raw `message`, `source`, `correlation_id`, and timestamp. The disclosure exists so a user pasting its contents to support is instantly actionable — the correlation id is copyable.
 3. **Never** show raw JSON/stack traces as the primary message; **never** swallow an error into silence; **never** blame the user ("invalid input" without saying which input, or why).
 4. Timeouts and offline are recoverable errors with the same dignity as backend failures — §5.6's stale indicator and §11.2's inline retry are their presentations.
+5. **Narrow & short-viewport resilience:** Shell-level degraded banners must wrap cleanly without pushing primary workspace content off-screen on narrow (`360px`) or short-height (`<=500px`) viewports, and error detail disclosures must scroll within their container without clipping the copyable `correlation_id`.
 
 > **Good** — "Payment failed — the card was declined (issuer code 51). Try another card." Details ▸ `code=CardDeclined · corr=ui-…-0042 · src=PaymentSystem::charge_card`
 > **Bad** — a red toast reading `Error 500` that vanishes in three seconds, or a console-only `console.log(err)` while the view sits on stale data. The first hides the recovery; the second hides the failure from the one person it happened to.
@@ -602,12 +632,15 @@ The UI joins the family's testing discipline (`base_tech_spec.md` §13; `system_
 ### 12.1 Three Levels
 
 1. **Contract tests** — the transport client and projection registry against a scripted mock transport: envelope shapes (§5.2), correlation lifecycle (send → resolve; timeout → terminal; late response → dropped and logged), reconnection → re-snapshot (§5.6), registry topic → projection updates (§5.3). This level is the UI's equivalent of testing a system standalone against an in-process bus — no real backend, no network, deterministic, running under explicit finite per-test and hook timeouts (with deterministic fake timers wherever command timeouts, reconnect backoff, or render-cadence batching are exercised).
-2. **View tests** — a view renders all four states (§11.1) from given projection inputs; the error display map resolves known codes and the fallback handles unknown ones (§11.3); keyboard paths work; a11y names exist. No network — state comes from fixtures shaped by the contract types, running under the same explicit finite per-test and hook timeouts so no dangling promise or open handle can stall CI.
-3. **End-to-end smoke** — the real backend, real transport: the happy path and one failure path of each critical flow. Deliberately shallow: it exists to catch integration drift (auth, proxying, serving, contract pairing), not to re-test logic the lower levels already own. Every e2e test, navigation, and action runs under explicit finite timeouts so stalled backends or missing elements fail loudly instead of hanging.
+2. **View tests** — a view renders all four states (§11.1) from given projection inputs; the error display map resolves known codes and the fallback handles unknown ones (§11.3); keyboard paths work; a11y names exist; and reusable views and `ui-kit/` components hold their layout cleanly at their tightest and widest container bounds. No network — state comes from fixtures shaped by the contract types, running under the same explicit finite per-test and hook timeouts so no dangling promise or open handle can stall CI.
+3. **End-to-end smoke (including min/max boundary & transition sweep)** — the real backend, real transport: the happy path and one failure path of each critical flow, deliberately shallow to catch integration drift (auth, proxying, serving, contract pairing). In addition, for **every screen/route in scope** (single-screen and multi-screen apps alike), L3 runs against a **Viewport Min/Max & Transition Matrix** derived from D22 and recorded in `testing_spec.md`:
+   - **Min & Max Edge Verification:** Visit each screen at both the **minimum** and **maximum** viewport dimensions of every `Primary` and `Supported` display class (e.g. `360×800` and `639×900` for Class 4; `640×900`, `899×900`, and `1080×1920` for Class 3b; `900×640` and `1279×800` for Class 3a; `1280×720` and `1599×900` for Class 2; `1600×900` and target ultrawide cap for Class 1). Assert zero unintended horizontal overflow (`scrollWidth <= clientWidth`), no clipped or occluded primary controls, and visual alignment against the screen's design reference (via visual regression baselines or structured layout assertions defined in `testing_spec.md`).
+   - **Cross-Class Dynamic Transitions:** Programmatically resize and rotate across adjacent approved class boundaries (`1 ↔ 2 ↔ 3a ↔ 3b ↔ 4` and landscape ↔ portrait) while a view is active (including with an open overlay or unsaved draft). Assert zero boundary dead-zone errors, no lost route/draft state, and intact focus management.
+   - Every e2e test, navigation, and action runs under explicit finite timeouts so stalled backends or missing elements fail loudly instead of hanging.
 
 ### 12.2 Tooling and Targets
 
-**D19 — test tooling & browser targets.** Runner and e2e tool are free choices; the recommendation is: the same runner for levels 1–2 (configured with explicit finite per-test and hook timeouts), one e2e tool for level 3 (configured with explicit finite per-test and action timeouts), and an **evergreen browser policy** — current and previous major versions of the evergreen browsers (plus any explicit customer requirement, recorded). Explicit timeout budgets and any CI performance-budget thresholds (D14) are recorded in `project_understanding.md` and `testing_spec.md`. CI runs levels 1–2 on every change and level 3 on stage/phase gates, mirroring how the architecture spec scopes integration tests to gates 3–4.
+**D19 — test tooling, browser targets & viewport matrix.** Runner and e2e tool are free choices; the recommendation is: the same runner for levels 1–2 (configured with explicit finite per-test and hook timeouts), one e2e tool for level 3 (configured with explicit finite per-test and action timeouts), an **evergreen browser policy** — current and previous major versions of the evergreen browsers (plus any explicit customer requirement, recorded) — and the project's **Viewport Min/Max & Transition Matrix** (exact min/max W×H pairs per approved D22 class, target ultrawide cap, and visual-reference comparison method, e.g. screenshot diffing vs. structured bounding-box/overflow assertions + Gate-4 visual audit). Explicit timeout budgets, CI performance-budget thresholds (D14), and the viewport matrix are recorded in `project_understanding.md` and `testing_spec.md`. CI runs levels 1–2 on every change and level 3 on stage/phase gates, mirroring how the architecture spec scopes integration tests to gates 3–4.
 
 ### 12.3 Always-Tested List
 
@@ -618,6 +651,9 @@ Whatever the tooling, these behaviors are pinned by tests in every project:
 - Every view's four states render (even if only via fixtures).
 - Config fail-loud behavior (§14.2) — an invalid Tier 1 key is visible in dev.
 - Command timeout → terminal state → retry affordance (verified deterministically within finite test timeouts).
+- **Min & max edge fidelity per screen and display class:** Every route/screen renders without unintended horizontal overflow, clipped controls, or visual-reference regressions at both the minimum and maximum bounds of every `Primary` and `Supported` display class (D22).
+- **Dynamic cross-class transitions:** Resizing or rotating across adjacent approved display classes preserves route context, unsaved input drafts, open overlay content, and focus with zero dead-zone flicker.
+- **Narrow-viewport overlay & touch reachability:** Drawers, bottom sheets, and modals remain reachable, focus-trapped, scrollable, and dismissible at the narrowest supported width (`360px` when Class 4 is in scope).
 
 ### 12.4 The Four Gates on a UI Artifact
 
@@ -626,17 +662,19 @@ The architecture spec's gates (§16.8) map onto UI checkpoints as follows; a UI 
 | Gate | For a UI artifact |
 |---|---|
 | 1 — Build | Clean static build into `ui/dist/` **plus** the lint/format/typecheck pass — the canonical `scripts/*_ui.sh` set (or `scripts/*.sh` in UI-only repos; §3, D6), one invocation everywhere |
-| 2 — Unit tests | Levels 1–2 (contract tests + view tests) passing within explicit finite per-test and hook timeouts |
-| 3 — Integration | Level 3 (end-to-end smoke) passing against the real backend within explicit finite e2e timeouts |
-| 4 — User test | The user clicks through the real app against the real backend from the user-test checklist — the gate-4 checklist grows per §16.8's phase-scoped cadence (`base_tech_spec.md` §13) |
+| 2 — Unit tests | Levels 1–2 (contract tests + view tests, including container-extreme layout checks) passing within explicit finite per-test and hook timeouts |
+| 3 — Integration | Level 3 (end-to-end smoke + Viewport Min/Max & Transition Matrix for every screen introduced or modified in that stage) passing against the real backend within explicit finite e2e timeouts |
+| 4 — User test | The user clicks through the real app against the real backend from the user-test checklist across all `Primary` and `Supported` display classes — explicitly spot-checking each screen's **min and max** bounds against the design reference and sweeping live **continuous resize & orientation-flip transitions** to confirm they feel natural and dynamic. The gate-4 checklist grows per §16.8's phase-scoped cadence (`base_tech_spec.md` §13) |
 
-**Phase-gate pass criteria (`base_tech_spec.md` §9; `system_architecture_spec.md` §16.8).** A phase containing UI work closes its phase gate only when: (1) every constituent task has closed gates 1–2 and every constituent stage has closed its stage gate (including gate 3 e2e smoke where applicable), (2) the phase's library lifecycle review has run across the UI's native lockfile-backed manifest and any reusable UI base libraries (pin hygiene, branch-ref register, continued justification, and workshop cleanliness — `base_tech_spec.md` §8), (3) the lead has executed and signed off on the accumulated phase-scoped gate-4 user-test checklist against the running app, and (4) the closing commit is tagged.
+**Project plan (`project_plan.md`) integration.** Every single-screen or multi-screen UI stage and screen task brief in `project_plan.md` lists its active D22 display classes, links its visual reference/blueprint (if present), and schedules per-screen min/max edge verification and continuous cross-class transition checks explicitly in its Gate 2–4 acceptance checklist — preventing responsive verification from being deferred to a late polish phase.
+
+**Phase-gate pass criteria (`base_tech_spec.md` §9; `system_architecture_spec.md` §16.8).** A phase containing UI work closes its phase gate only when: (1) every constituent task has closed gates 1–2 and every constituent stage has closed its stage gate (including gate 3 e2e smoke and min/max + transition matrix sweeps where applicable), (2) the phase's library lifecycle review has run across the UI's native lockfile-backed manifest and any reusable UI base libraries (pin hygiene, branch-ref register, continued justification, and workshop cleanliness — `base_tech_spec.md` §8), (3) the lead has executed and signed off on the accumulated phase-scoped gate-4 user-test checklist against the running app (including min/max visual fidelity and dynamic transition feel), and (4) the closing commit is tagged.
 
 ## 13. Build, Serving, and Deployment
 
 ### 13.1 The Artifact
 
-The build emits **static files with content-hashed filenames** into `ui/dist/` — gitignored, rebuilt by `scripts/build_ui.sh` (or `scripts/build.sh` in UI-only repos; D6), never hand-edited. One build serves all environments (§2.5): the artifact contains no environment names, no baked API URLs, no per-deployment branches.
+The build emits **static files with content-hashed filenames** into `ui/dist/` — gitignored, rebuilt by `scripts/build_ui.sh` (or `scripts/build.sh` in UI-only repos; D6), never hand-edited. One build serves all environments and all approved display classes (§2.5): the artifact contains no environment names, no baked API URLs, no per-deployment branches.
 
 ### 13.2 Serving
 
@@ -673,6 +711,8 @@ The architecture spec's three-tier config (§8.1) maps directly onto the browser
 **Resolution order: code default → runtime config → user preference.** Same shape, same discipline as the architecture spec's §8.
 
 Examples of each tier's shape: Tier 1 — default refresh intervals, feature toggles, default theme, stream buffer sizes, performance-budget overrides; Tier 2 — chosen theme, density, table column layouts, reduced-stream-rate preference.
+
+**Viewport-safe Tier-2 clamping.** User preferences that affect geometry or density (e.g. compact density, sidebar collapse state, splitter widths, visible table columns) must clamp safely or scope per display class so a saved desktop preference never breaks layout proportions or drops touch targets below `44×44px` when opened in a tight split or on mobile (§10.6).
 
 ### 14.1 The UI Config Schema
 
@@ -757,6 +797,16 @@ Most config keys hot-apply (theme, intervals, buffer sizes — the config.change
 | Keyboard paths and a11y names in every view | "We'll add a11y before launch" |
 | Strings externalized when i18n in scope | Concatenated sentences ("5 " + noun + "s found") |
 
+**Responsive & Multi-Display**
+
+| Good | Bad |
+|---|---|
+| Orientation-aware D22 classes (`3a` landscape vs. `3b` portrait) with zero gaps | Width-only breakpoints that squash `1080×1920` vertical monitors or `960×1080` splits into side-by-side desktop panes |
+| `shell/` owns class transitions; `views/` & `ui-kit/` use `@container` + tokens | Scattered viewport media queries or `navigator.userAgent` checks inside components |
+| `100dvh`, safe-area insets, `>=44px` touch parity, zero hover-only actions | Rigid `100vh`, hidden hover-only row icons, `<16px` mobile inputs |
+| Min & max bounds of every approved class + live cross-class resize transitions tested on every screen (L3 + Gate 4) | Testing only one desktop midpoint (`1440px`) on the home screen and leaving edges, transitions, and secondary routes unverified |
+| Tier-2 layout/density prefs clamp safely per viewport class | Restoring a `480px` desktop sidebar width onto a `390px` phone viewport |
+
 **Configuration & Testing**
 
 | Good | Bad |
@@ -769,11 +819,11 @@ Most config keys hot-apply (theme, intervals, buffer sizes — the config.change
 
 ## 16. Planning-Time Question Catalog
 
-This section is the document's ask-the-user centerpiece: every decision point marked **D1–D21** above, consolidated. It is used during the questioning rounds for `project_understanding.md` (doc 2) whenever a browser UI is in scope.
+This section is the document's ask-the-user centerpiece: every decision point marked **D1–D22** above, consolidated. It is used during the questioning rounds for `project_understanding.md` (doc 2) whenever a browser UI is in scope.
 
 ### 16.1 How to Run the Rounds
 
-- **Targeted, not exhaustive** — the same rule the architecture spec sets for questioning rounds (§0.1). Two to four rounds: round one covers scope and stack (Group A + the serving model D20, which shapes everything); round two covers contract binding and state (Groups B–C); round three covers UX systems and testing (Groups D–E); leftovers close in a final pass.
+- **Targeted, not exhaustive** — the same rule the architecture spec sets for questioning rounds (§0.1). Two to four rounds: round one covers scope and stack (Group A + the serving model D20, which shapes everything); round two covers contract binding and state (Groups B–C); round three covers UX systems, multi-display classes, and testing (Groups D–E); leftovers close in a final pass.
 - **Stack acceptance comes first (`base_tech_spec.md` §2; `system_architecture_spec.md` §0.1 — dual-entry rule).** Stack acceptance is settled at the first point it is needed: normally doc 2's first round, or during doc 1's assembly whenever the language layer cannot close without it (because language specs follow the project's languages). In either case, the lead's stack state — full, partial, or none — is established and the stack is reviewed with options, a recommendation, and stated concerns; the lead decides, the discussion is mandatory (an *accepted* stack, not an *agreed* one), and the decision, options considered, and any stated objections are recorded in `project_understanding.md`. When stack acceptance happened during doc 1's assembly, doc 2's first round **ratifies** it (re-stating the decision and its recorded objections) rather than re-opening it, unless the lead explicitly revisits. Group A's answers fill in the UI slice of that accepted stack, and any place where the UI stack sits badly against the accepted backend stack (contract generation, shared languages, serving model) is exactly the kind of concern the acceptance discussion must surface.
 - **Language-spec defaults handoff (`typescript_tech_spec.md`).** When `typescript_tech_spec.md` is also in the assembled spec set, it supplies the concrete defaults for **D1** (TypeScript 5.x strict ESM), **D4** (Vite + `tsc --noEmit`), **D5** (`pnpm` + committed `pnpm-lock.yaml` + `$WS_ROOT/ws-cache/pnpm`), **D6** (Biome + `tsc --noEmit` via canonical scripts), and **D19** (Vitest + one e2e tool with finite timeouts, evergreen browser policy) — doc-2 questioning rounds inherit those defaults rather than re-asking them unless the lead overrides.
 - **Every question arrives with its options and a recommendation** — the lead accepts a default or overrides with a reason. This spec's recommended defaults are chosen so that accepting all of them yields a coherent, conservative product.
@@ -811,7 +861,7 @@ This section is the document's ask-the-user centerpiece: every decision point ma
 | D13 | Optimistic update policy | Pessimistic default / optimistic for designated low-risk actions | Pessimistic for operator consoles |
 | D14 | Performance budget tier | Relaxed / Standard / Strict | Relaxed (internal), Standard (public) |
 
-**Group D — UX Systems** (§10)
+**Group D — UX Systems & Multi-Display** (§10)
 
 | ID | Question | Options (condensed) | Recommended default |
 |---|---|---|---|
@@ -819,12 +869,13 @@ This section is the document's ask-the-user centerpiece: every decision point ma
 | D16 | Theming scope | Light only / light+dark / + density | Light + dark |
 | D17 | Accessibility target | WCAG 2.2 A / AA / AAA on named flows | AA |
 | D18 | i18n scope | Out of scope / in scope (catalog, locale formatting) | Out of scope unless required |
+| D22 | Supported display classes & input posture (§10.6) | Explicit `Primary` / `Supported` / `Out-of-Scope` tags across Classes `1, 2, 3a, 3b, 4, 5` + ultrawide max-width cap + narrow/mobile capability scope | Desktop (`2`) Primary; `1, 3a, 3b` Supported; `4, 5` decided per user context (never silently inferred) |
 
 **Group E — Testing & Quality** (§12)
 
 | ID | Question | Options (condensed) | Recommended default |
 |---|---|---|---|
-| D19 | Test tooling, finite timeouts & browser targets *(concrete default supplied by `typescript_tech_spec.md` when in set)* | Runner choice + finite timeouts / e2e tool + finite timeouts / evergreen vs explicit browser list | One runner for L1–2, one e2e tool, explicit finite timeouts on all tiers, evergreen + recorded extras |
+| D19 | Test tooling, finite timeouts, browser targets & viewport matrix *(concrete default supplied by `typescript_tech_spec.md` when in set)* | Runner choice + finite timeouts / e2e tool + finite timeouts / evergreen vs explicit browser list / Viewport Min/Max & Transition Matrix derived from D22 + visual-reference check method | One runner for L1–2, one e2e tool, explicit finite timeouts on all tiers, evergreen + recorded extras, and full D22 min/max + cross-class transition matrix |
 
 **Group F — Build, Serving & Config** (§13, §14)
 
@@ -846,7 +897,13 @@ This section is the document's ask-the-user centerpiece: every decision point ma
   which events it renders (this is doc 2's depth ladder, not this spec's)
 - State & performance (D13, D14): update policy, budget tier
 - UX systems (D15–D18): styling, theming, a11y target, i18n
-- Testing (D19): tooling, targets, gate mapping
+- Display classes & transitions (D22): explicit Primary / Supported / Out-of-Scope
+  tags across Classes 1, 2, 3a, 3b, 4, 5, ultrawide cap, narrow/mobile capability
+  scope, and expected cross-class transition posture
+- Visual reference / blueprint pointer (optional): path(s) to conceptual design
+  guides (e.g. `docs/ui-blueprints/<screen-slug>/`) used as visual references for
+  `project_plan.md` and `testing_spec.md`
+- Testing (D19): tooling, targets, Viewport Min/Max & Transition Matrix, gate mapping
 - Serving & config (D20, D21): serving model, source maps
 - Config home: who serves and watches `config/ui.json` when hot changes are in scope (§14.1)
 - Assumed defaults: any D-item the lead did not answer, flagged
@@ -879,13 +936,13 @@ Every mechanism in this document exists because the architecture spec has a coun
 | Serialization constraints for Stage 3+ (§5.8) | Wire rules: plain owning data, `snake_case` envelopes, ISO-8601 UTC timestamps, stable `PascalCase` error codes — projection is tiebreaker (§5.5) |
 | Deployment stages, no forced end stage (§2.5) | Serving options, no forced CDN (§13.2) |
 | One-authoritative-manifest discipline: `deps.json` + `$WS_ROOT/ws-libs/` for unmanaged ecosystems, `native_manifests` index (§13; `base_tech_spec.md` §8) | Native lockfile-backed UI manifest (`ui/package.json` + lockfile) with `$WS_ROOT/ws-cache/` as sole authoritative manifest for UI packages (indexed in root `deps.json` `native_manifests` without duplicating pins); reusable UI base libs follow `ws-base-libs` standalone workshop → promote → manifest flow (§3) |
-| Four-gate model & phase-gate pass criteria: build / unit / integration / user test (`base_tech_spec.md` §9, §13; §16.8) | UI joins the same gates (with explicit finite test timeouts and phase-gate library lifecycle reviews) — the user test is the user clicking the app (§12) |
+| Four-gate model & phase-gate pass criteria: build / unit / integration / user test (`base_tech_spec.md` §9, §13; §16.8) | UI joins the same gates (with explicit finite test timeouts, D22 min/max & dynamic transition verification, and phase-gate library lifecycle reviews) — the user test is the user clicking the app across approved display classes (§12) |
 | Canonical command set, one vocabulary (§3.1) | `scripts/*_ui.sh` (or `scripts/*.sh` in UI-only repos) — one invocation everywhere (§3) |
 | Companion top-level directories in the §16.3 layout tree | This spec owns the top-level `ui/` root and its internal layers when matched (§1, §4) |
 
 **Precedence and conflicts.** `base_tech_spec.md` is the root authority for the entire family: where any layer appears to conflict with `base_tech_spec.md`, `base_tech_spec.md`'s rule stands until the lead deliberately amends it (`base_tech_spec.md` preamble & §14), unless a spec states and justifies an explicit deviation (such as §14.2's Tier 1 browser fallback). Across the browser/backend seam, the sibling architecture spec (`system_architecture_spec.md` or `embedded_system_spec.md`) governs everything behind the transport surface; this spec governs everything in the browser; the API projection (§6) is the seam. When a change moves a concern across the seam — "the UI computes the total" becomes "the backend emits the total" — that is a planning decision, recorded in the project understanding, made once, never improvised mid-task on either side. If this spec and its sibling architecture spec ever appear to conflict at the seam (without contradicting `base_tech_spec.md`), the more restrictive contract applies until planning resolves it — the same posture the architecture spec takes toward its own accepted docs (§0.1): a statement that contradicts an accepted doc is wrong until the doc is changed.
 
-**Adoption checklist for a new project.** (1) Record `web_ui_tech_spec.md` (with evidence of the browser transport surface) in `docs/spec_selection.md` when assembling doc 1 (row `1c` already appears in `system_architecture_spec.md` §0's family map). (2) If a browser UI is in scope, run §16.1's rounds during doc 2 planning (inheriting concrete D1, D4, D5, D6, and D19 defaults when `typescript_tech_spec.md` is in the set); record answers per §16.3. (3) Treat the projection (§6) as a first-class deliverable of the transport surface's plan stages. (4) Let the UI's plan stages (views, state, client, contract types) flow through the same Phase → Stage → Task discipline as everything else, with §12's test levels, finite timeouts, and phase-gate pass criteria unchanged.
+**Adoption checklist for a new project.** (1) Record `web_ui_tech_spec.md` (with evidence of the browser transport surface) in `docs/spec_selection.md` when assembling doc 1 (row `1c` already appears in `system_architecture_spec.md` §0's family map). (2) If a browser UI is in scope, run §16.1's rounds during doc 2 planning (inheriting concrete D1, D4, D5, D6, and D19 defaults when `typescript_tech_spec.md` is in the set); record answers per §16.3, including explicit **D22** display-class tags and any visual reference/blueprint pointers so `testing_spec.md` immediately inherits the Viewport Min/Max & Transition Matrix. (3) Treat the projection (§6) as a first-class deliverable of the transport surface's plan stages. (4) Let the UI's plan stages (views, state, client, contract types) flow through the same Phase → Stage → Task discipline as everything else, ensuring every single-screen or multi-screen UI stage in `project_plan.md` carries per-screen min/max edge verification and continuous cross-class transition checks in Gates 3–4 alongside §12's test levels, finite timeouts, and phase-gate pass criteria.
 
 ---
 
@@ -911,3 +968,4 @@ Every mechanism in this document exists because the architecture spec has a coun
 | Broken internal pointers repaired (`flag_reload` §14.4 → §14.3; fail-loud §14.3 → §14.2) | §5.3, §12.3 |
 | Language-split cross-references: the architecture spec is now `system_architecture_spec.md` (language-agnostic) and C++23 mechanics live in `cpp23_tech_spec.md`; §0's suggested map row joins the layered set as a 1c architecture-layer row; §1 concept map restated language-neutral where it named C++ artifacts | §0, §1, §6, §17 |
 | Reconciled with `base_tech_spec.md`, `system_architecture_spec.md`, `embedded_system_spec.md`, and `typescript_tech_spec.md`: broadened pairing beyond `system_architecture_spec.md` to cover any browser transport surface including `embedded_system_spec.md` device/host UIs and Web Debug & Observability Tool (Preamble, §0); fixed stale `ui/` pointers so this spec owns `ui/` when matched (§1, §13.2, §17); aligned manifest authority to one-authoritative-manifest-per-dependency (`ui/package.json` + lockfile + `$WS_ROOT/ws-cache/`, indexed via root `deps.json` `native_manifests`), added `ws-workspaces` planning scan, and aligned reusable UI base libs to `ws-base-libs` standalone workshops, two-checkpoint live GitHub org scans, and phase-gate lifecycle reviews (§3, §12.4, §16, §17); added `docs/spec_selection.md`, dual-entry stack acceptance, multi-language vs. UI-only script naming, `typescript_tech_spec.md` D1/D4/D5/D6/D19 defaults handoff, and updated Adoption Checklist item 1 (§0, §3, §16.1–§16.2, §17); replaced wire `recoverable?` with 3-level `severity?: "recoverable" \| "degraded" \| "fatal"`, standardized error-code casing to `PascalCase` (`"CardDeclined"`), and confirmed wire defaults with API projection as tiebreaker (§2.4, §5.2–§5.3, §5.5, §6.3, §11.2–§11.3, §17); formalized §14.2 Tier-1 softening as a deliberate browser deviation from `base_tech_spec.md` §7 and restored `base_tech_spec.md` as root authority in §17 precedence; added explicit finite test timeouts and phase-gate pass criteria (§12.1–§12.4); removed residual C++ phrasing (§4, §7.1, §12); added `## Amendments` lane (`base_tech_spec.md` §14) | Preamble, §0–§7, §11–§14, §16–§17, Amendments |
+| Added orientation-aware Multi-Display Contract (`§10.6`, `D22`) covering Classes `1, 2, 3a, 3b, 4, 5` with `shell/` vs. `@container` reflow ownership (`§4` rule 8, `§7.3`), viewport/touch/a11y hygiene, narrow-viewport error resilience (`§11.3`), and viewport-safe Tier-2 config clamping (`§14`); extended `§12` (L2, L3, `D19`, Always-Tested, Gates 3–4, and `project_plan.md` hooks), `§15`, `§16`, and `§17` to require single- and multi-screen min/max edge visual fidelity against design references and dynamic cross-class transition verification | §0, §2.1, §2.5, §4, §7.3, §9, §10.2, §10.6, §11.3, §12, §13.1, §14, §15, §16, §17 |
