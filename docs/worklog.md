@@ -462,3 +462,28 @@
   - `bash -n` on all 7 modified `scripts/*.sh` & `resolve_pnpm_store_dir` matrix (explicit override -> `/custom/store`, inside `cpp23-web` -> `/ws/ws-cache/pnpm`, missing/unwritable `WS_ROOT` -> `/tmp/.pnpm-store`): **PASS**.
   - `./scripts/ci.sh fast`: **PASS** (`10s`, `0` warnings; `scripts/lint.sh`, `debug` `89/89`, `minimal` `86/86`, `dev-asan` `89/89`, `dev-tsan` `89/89`, UI wire-codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
   - `./scripts/lint.sh` & `./scripts/lint_ui.sh`: **PASS** (`0` warnings, `0` host absolute paths).
+
+
+---
+
+## Spec Sync & Multi-Display Contract Alignment — Pre-Stage `2.1` (`2026-12-19` / `2026-12-23`)
+
+- **Specs synced (`docs/`):** Updated `docs/base_tech_spec.md` and `docs/web_ui_tech_spec.md` verbatim from the shared tech-specs library (all 5 core specs verified byte-identical).
+- **Docs aligned:** Updated `docs/project_understanding.md` (§9.2 `D1–D22`, adding `D22` Multi-Display Contract + updated `D19` Viewport Min/Max & Transition Matrix + `docs/ui-blueprints/` reference), `docs/testing_spec.md` (§1–§4.2.1, §7, §9.5), and `docs/project_plan.md` (Global Plan Invariants and UI Stages `3.1`, `3.2`, `5.2`) for `base_tech_spec.md` §9/§13 (default testing workflow: Gate 3.5 + Gate 4A/4B no-redundancy & doc-clarity checks) and `web_ui_tech_spec.md` §10.6/§12 (6-band D22 Multi-Display Contract `1, 2, 3a, 3b, 4, 5`, `320px` WCAG 1.4.10 reflow floor, explicit `/ui-design-blueprint` inputs ahead of `3.1.2`/`3.2.1`/`5.2.1`, `shell/` vs. `@container`, Tier-2 clamping, and inlined exact `W×H` min/max & transition-sweep bounds with `0` residual `§` pointers in Phase 2–5 briefs).
+
+
+---
+
+## Task `2.1.1` — Portable Linux OS Shims (`src/details/platform/`) & `TransportSystem` Public Types/Header (`2026-12-23`)
+
+- **Scope:** Implemented portable Linux OS shims (`scope_lab_platform` / `scope_lab::platform`) and `TransportSystem` public contracts ahead of Tasks `2.1.2` and `2.1.3`:
+  - **OS shims (`src/details/platform/{platform.h,linux/platform_linux.cpp,CMakeLists.txt}`):** Move-only RAII `eventfd`-backed `SignalWakeup` with strictly async-signal-safe `SIGINT`/`SIGTERM` handlers (single-owner slot with `EBUSY` duplicate rejection, lock-free `std::atomic<int>` signal/fd bridge, monotonic `poll` `wait_for`/`wait` with `EINTR` handling, `notify`, `reset`, and `native_fd`), UDS fallback resolver `resolve_default_uds_path()` (`/run/scoped/scoped.sock` -> `$XDG_RUNTIME_DIR/scoped/scoped.sock` -> `<tmp_root>/scoped-<uid>/scoped.sock` with `0700` private dir creation and `UdsPathResolutionEnv` test injection), `parse_octal_mode()`, symlink-refusing `apply_uds_permissions()`/`apply_uds_permissions_0660()`, and `default_node_id()`.
+  - **Public transport contracts (`include/system/systems/transport/{transport_types.h,transport_system.h}`, `CMakeLists.txt`):** Registered strictly self-contained `transport_types.h` (stdlib + `<ws/error/error.h>` only) in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation, defining all 11 `TransportErrorCode` values, 3-level `ApiErrorSeverity`, HTTP status mapping, `TransportMode`, 18-field `TransportSettings`, endpoint/client/status DTOs, and bus messages (`GetTransportStatus`, `TransportStarted`, `TransportClientConnected`, `TransportClientDisconnected`), alongside Pimpl `TransportSystem final : public ws::systems::ISystem` and `TransportSystemOptions`.
+  - **Unit tests (`tests/unit/transport/platform_test.cpp`):** Added 7 Catch2 test cases (`scope_lab_platform_test`) verifying `SignalWakeup` notify/timeout/reset/poll/move/TSan cross-thread wake/real `SIGTERM` delivery & slot ownership, `resolve_default_uds_path` fallback chain inside `mkdtemp`, `parse_octal_mode` + `apply_uds_permissions_0660` on a real bound `AF_UNIX` socket + symlink/missing refusal, `default_node_id()`, and full `transport_types.h`/`transport_system.h`/`<user_types.h>` contract + `config/systems/transport.json` parity.
+- **Verification (Gates 1–2):**
+  - `./scripts/lint.sh && ./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `96/96` tests)
+  - `./scripts/build.sh debug && ./scripts/test.sh debug`: **PASS** (`0` warnings, `96/96` tests)
+  - `./scripts/build.sh minimal && ./scripts/test.sh minimal`: **PASS** (`0` warnings, `93/93` tests)
+  - `./scripts/build.sh dev-asan && ./scripts/test.sh dev-asan`: **PASS** (`0` warnings, `96/96` tests, ASan+UBSan+LSan)
+  - `./scripts/build.sh dev-tsan && ./scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `96/96` tests, TSan)
+- **Handoff:** `tmp/handoff/2.1.1.md`

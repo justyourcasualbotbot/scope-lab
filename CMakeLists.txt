@@ -76,11 +76,13 @@ set(SCOPED_USER_TYPE_HEADERS
   systems/hardware/hardware_types.h
   systems/acquisition/acquisition_types.h
   systems/analysis/analysis_types.h
+  systems/transport/transport_types.h
 )
 
 scope_lab_generate_user_types()
 scope_lab_generate_plugin_registry()
 
+add_subdirectory(src/details/platform)
 add_subdirectory(src/systems/config)
 add_subdirectory(src/systems/hardware)
 add_subdirectory(src/systems/acquisition)
