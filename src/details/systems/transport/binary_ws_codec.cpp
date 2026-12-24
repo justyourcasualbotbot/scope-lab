@@ -380,6 +380,10 @@ TransportResult<std::size_t> encode_binary_envelope_frame(
     return std::unexpected(
         make_codec_error("PreviewEnvelopeReady bin_count must be >= 1"));
   }
+  if (env.analog.size() > kMaxAnalogChannels) {
+    return std::unexpected(make_codec_error(
+        "PreviewEnvelopeReady exceeds maximum 4 analog channels"));
+  }
 
   std::vector<const ws::systems::acquisition::AnalogEnvelopeSeries*> sorted;
   sorted.reserve(env.analog.size());

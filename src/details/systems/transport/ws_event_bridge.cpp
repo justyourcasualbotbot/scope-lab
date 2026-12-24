@@ -155,6 +155,7 @@ parse_subscribe_channels(const nlohmann::json& val) {
     const nlohmann::json& obj) {
   ParsedWsClientMessage msg;
   msg.kind = WsClientMessageKind::Ping;
+  bool has_client_ts = false;
   for (const auto& [key, val] : obj.items()) {
     if (key == "type") {
       continue;
@@ -170,10 +171,15 @@ parse_subscribe_channels(const nlohmann::json& val) {
             make_ws_parse_error("Field 'client_ts_ms' must be >= 0"));
       }
       msg.client_ts_ms = val.get<std::uint64_t>();
+      has_client_ts = true;
       continue;
     }
     return std::unexpected(make_ws_parse_error("Unknown field '" + key +
                                                "' in WebSocket ping message"));
+  }
+  if (!has_client_ts) {
+    return std::unexpected(make_ws_parse_error(
+        "WebSocket ping message requires integer field 'client_ts_ms'"));
   }
   return msg;
 }

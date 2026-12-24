@@ -460,7 +460,7 @@ export interface DecodedPacket {
  */
 export interface LockRequest {
   action: LockAction;
-  holder_id?: string;
+  holder_id: string;
   ws_client_id?: string;
 }
 /**

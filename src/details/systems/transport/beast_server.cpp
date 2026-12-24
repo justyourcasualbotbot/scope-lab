@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
@@ -20,8 +21,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,6 +34,7 @@
 #include "details/common/string_helpers.h"
 #include "details/systems/transport/api_dispatcher_internal.h"
 #include "details/systems/transport/api_error_mapper.h"
+#include "details/systems/transport/dispatch_worker_pool.h"
 #include "details/systems/transport/http_stream_helpers.h"
 #include "details/systems/transport/static_asset_handler.h"
 #include "details/systems/transport/ws_session.h"
@@ -57,7 +57,20 @@ using ws::systems::transport::TransportErrorCode;
 using ws::systems::transport::TransportResult;
 
 constexpr std::size_t kIoWorkerThreads = 4U;
+constexpr std::size_t kDispatchWorkerThreads = 12U;
+constexpr std::size_t kDispatchQueueCapacity = 128U;
 constexpr std::chrono::seconds kHandshakeReadTimeout{30};
+constexpr std::chrono::seconds kWriteTimeout{30};
+
+struct StaticRequestParams {
+  std::string method;
+  std::string raw_path;
+  std::string remote_ip;
+  std::string host;
+  std::string origin;
+  std::string authorization;
+  std::string corr_id;
+};
 
 [[nodiscard]] TransportError make_server_error(TransportErrorCode code,
                                                std::string message) {
@@ -174,21 +187,31 @@ struct BeastServer::Impl {
             std::max<std::uint32_t>(2U, config.ws_heartbeat_timeout_s)),
         max_request_body_bytes(config.max_request_body_bytes) {}
 
-  void register_http_conn(std::uint64_t id,
-                          const std::weak_ptr<IHttpConnection>& conn) {
-    std::scoped_lock lk(conn_mutex);
+  [[nodiscard]] bool register_http_conn(
+      std::uint64_t id, const std::weak_ptr<IHttpConnection>& conn) {
+    std::scoped_lock lk(sessions_mutex);
+    if (stopping_sessions) {
+      return false;
+    }
     http_conns[id] = conn;
+    return true;
   }
 
   void unregister_http_conn(std::uint64_t id) {
-    std::scoped_lock lk(conn_mutex);
+    std::scoped_lock lk(sessions_mutex);
     http_conns.erase(id);
   }
 
-  void register_ws_session(const std::string& id,
-                           std::shared_ptr<WsSession> session) {
+  [[nodiscard]] bool transition_http_to_ws(std::uint64_t conn_id,
+                                           const std::string& client_id,
+                                           std::shared_ptr<WsSession> session) {
     std::scoped_lock lk(sessions_mutex);
-    ws_sessions[id] = std::move(session);
+    http_conns.erase(conn_id);
+    if (stopping_sessions) {
+      return false;
+    }
+    ws_sessions[client_id] = std::move(session);
+    return true;
   }
 
   void on_ws_connected(const std::string& ws_client_id,
@@ -226,24 +249,21 @@ struct BeastServer::Impl {
   }
 
   [[nodiscard]] HttpResponse serve_static_or_spa(
-      const http::request<http::string_body>& req, const std::string& remote_ip,
-      std::string_view raw_path, std::string_view corr_id) const {
+      const StaticRequestParams& params) const {
     const RequestChannel channel =
         config.tls_enabled ? RequestChannel::Https : RequestChannel::Http;
-    const auto method_sv = req.method_string();
     const AuthRequestMeta auth_meta{
         .channel = channel,
-        .method = std::string_view(method_sv.data(), method_sv.size()),
-        .path = raw_path,
-        .remote_ip = remote_ip,
-        .host_header = beast_header_or_empty(req, http::field::host),
-        .origin_header = beast_header_or_empty(req, http::field::origin),
-        .authorization_header =
-            beast_header_or_empty(req, http::field::authorization),
+        .method = params.method,
+        .path = params.raw_path,
+        .remote_ip = params.remote_ip,
+        .host_header = params.host,
+        .origin_header = params.origin,
+        .authorization_header = params.authorization,
         .is_public_boot_route = true,
     };
-    return serve_static_ui_or_spa(auth, auth_meta, config.ui_dist_dir, raw_path,
-                                  corr_id);
+    return serve_static_ui_or_spa(auth, auth_meta, config.ui_dist_dir,
+                                  params.raw_path, params.corr_id);
   }
 
   template <typename StreamT>
@@ -255,15 +275,21 @@ struct BeastServer::Impl {
                    std::string remote_ip)
         : owner_(owner),
           conn_id_(conn_id),
+          strand_(beast::get_lowest_layer(stream).get_executor()),
           stream_(std::move(stream)),
           remote_ip_(std::move(remote_ip)) {}
 
     ~HttpConnection() override { owner_.unregister_http_conn(conn_id_); }
 
     void start() {
-      owner_.register_http_conn(conn_id_, this->weak_from_this());
       auto self = this->shared_from_this();
-      asio::post(stream_.get_executor(), [self = std::move(self)]() {
+      if (!owner_.register_http_conn(conn_id_, this->weak_from_this())) {
+        closing_.store(true, std::memory_order_release);
+        asio::post(strand_,
+                   [self = std::move(self)]() { self->close_socket(); });
+        return;
+      }
+      asio::post(strand_, [self = std::move(self)]() {
         if constexpr (std::is_same_v<StreamT, ssl::stream<beast::tcp_stream>>) {
           self->do_tls_handshake();
         } else {
@@ -275,38 +301,44 @@ struct BeastServer::Impl {
     void force_close() override {
       closing_.store(true, std::memory_order_release);
       auto self = this->shared_from_this();
-      asio::post(stream_.get_executor(), [self = std::move(self)]() {
-        beast::error_code ec;
-        auto& sock = beast::get_lowest_layer(self->stream_).socket();
-        if (sock.is_open()) {
-          sock.shutdown(tcp::socket::shutdown_both, ec);
-          sock.close(ec);
+      asio::post(strand_, [self = std::move(self)]() {
+        if (self->stream_transferred_) {
+          return;
         }
+        self->close_socket();
       });
     }
 
    private:
+    [[nodiscard]] bool is_closing() const noexcept {
+      return closing_.load(std::memory_order_acquire) ||
+             owner_.stopping.load(std::memory_order_acquire);
+    }
+
     void do_tls_handshake() {
       if constexpr (std::is_same_v<StreamT, ssl::stream<beast::tcp_stream>>) {
-        if (closing_.load(std::memory_order_acquire) ||
-            owner_.stopping.load(std::memory_order_acquire)) {
+        if (is_closing()) {
+          close_socket();
           return;
         }
         beast::get_lowest_layer(stream_).expires_after(kHandshakeReadTimeout);
         auto self = this->shared_from_this();
-        stream_.async_handshake(ssl::stream_base::server,
+        stream_.async_handshake(
+            ssl::stream_base::server,
+            asio::bind_executor(strand_,
                                 [self = std::move(self)](beast::error_code ec) {
-                                  if (ec) {
+                                  if (ec || self->is_closing()) {
+                                    self->close_socket();
                                     return;
                                   }
                                   self->do_read();
-                                });
+                                }));
       }
     }
 
     void do_read() {
-      if (closing_.load(std::memory_order_acquire) ||
-          owner_.stopping.load(std::memory_order_acquire)) {
+      if (is_closing()) {
+        close_socket();
         return;
       }
       auto& parser = parser_.emplace();
@@ -318,35 +350,53 @@ struct BeastServer::Impl {
       auto self = this->shared_from_this();
       http::async_read(
           stream_, buffer_, parser,
-          [self = std::move(self)](beast::error_code ec, std::size_t) {
+          asio::bind_executor(strand_, [self = std::move(self)](
+                                           beast::error_code ec, std::size_t) {
             self->on_read(ec);
-          });
+          }));
+    }
+
+    void async_write_and_close(http::response<http::string_body> res) {
+      if (is_closing() || stream_transferred_) {
+        close_socket();
+        return;
+      }
+      auto self = this->shared_from_this();
+      async_write_beast_response(
+          stream_, strand_, owner_.dispatch_pool, std::move(res), kWriteTimeout,
+          [self](std::chrono::seconds dur) {
+            if (!self->stream_transferred_) {
+              beast::get_lowest_layer(self->stream_).expires_after(dur);
+            }
+          },
+          [self]() {
+            if (!self->stream_transferred_) {
+              beast::get_lowest_layer(self->stream_).expires_never();
+            }
+          },
+          [self]() { return self->is_closing(); },
+          [self](beast::error_code) { self->close_socket(); });
     }
 
     void on_read(beast::error_code ec) {
-      if (ec == http::error::end_of_stream ||
-          closing_.load(std::memory_order_acquire) ||
-          owner_.stopping.load(std::memory_order_acquire)) {
+      if (ec == http::error::end_of_stream || is_closing()) {
         close_socket();
         return;
       }
       if (ec == http::error::body_limit) {
-        beast::error_code write_ec;
-        auto res = make_beast_transport_error_response(
+        async_write_and_close(make_beast_transport_error_response(
             TransportErrorCode::BadRequest,
-            "Request body exceeds max_request_body_bytes", {}, 11U, false);
-        http::write(stream_, res, write_ec);
-        close_socket();
+            "Request body exceeds max_request_body_bytes", {}, 11U, false));
         return;
       }
       if (ec) {
         if (ec != asio::error::operation_aborted &&
-            ec != asio::error::connection_reset && ec != asio::error::eof) {
-          beast::error_code write_ec;
-          auto res = make_beast_transport_error_response(
+            ec != asio::error::connection_reset && ec != asio::error::eof &&
+            ec != beast::error::timeout) {
+          async_write_and_close(make_beast_transport_error_response(
               TransportErrorCode::BadRequest,
-              "Malformed HTTP request: " + ec.message(), {}, 11U, false);
-          http::write(stream_, res, write_ec);
+              "Malformed HTTP request: " + ec.message(), {}, 11U, false));
+          return;
         }
         close_socket();
         return;
@@ -374,94 +424,189 @@ struct BeastServer::Impl {
       owner_.total_http_requests.fetch_add(1U, std::memory_order_relaxed);
       const bool is_head = (req.method() == http::verb::head);
 
-      // 2. REST API /api/v1/* routes -> ApiDispatcher
-      HttpResponse response;
+      // 2. REST API /api/v1/* routes -> offload blocking ApiDispatcher onto
+      // bounded DispatchWorkerPool (never block io_context threads).
       if (raw_path == "/api/v1" || raw_path.starts_with("/api/v1/") ||
           raw_path.starts_with("/api/")) {
-        const RequestChannel ch = owner_.config.tls_enabled
-                                      ? RequestChannel::Https
-                                      : RequestChannel::Http;
-        HttpRequest disp_req = build_dispatcher_request(req, ch, remote_ip_);
-        if (is_head) {
-          disp_req.method = "GET";
-        }
-        response = owner_.dispatcher.dispatch(disp_req);
-      } else if (req.method() == http::verb::get || is_head) {
-        // 3. Static ui/dist/ serving + SPA fallback
-        response =
-            owner_.serve_static_or_spa(req, remote_ip_, raw_path, corr_id);
-      } else {
-        const RequestChannel ch = owner_.config.tls_enabled
-                                      ? RequestChannel::Https
-                                      : RequestChannel::Http;
-        const auto method_sv = req.method_string();
-        const AuthRequestMeta auth_meta{
-            .channel = ch,
-            .method = std::string_view(method_sv.data(), method_sv.size()),
-            .path = raw_path,
-            .remote_ip = remote_ip_,
-            .host_header = beast_header_or_empty(req, http::field::host),
-            .origin_header = beast_header_or_empty(req, http::field::origin),
-            .authorization_header =
-                beast_header_or_empty(req, http::field::authorization),
-            .is_public_boot_route = false,
-        };
-        if (auto ok = owner_.auth.authorize_http(auth_meta); !ok.has_value()) {
-          response = internal::error_response(map_transport_error(ok.error()),
-                                              corr_id);
-        } else {
-          response = internal::transport_error_response(
-              TransportErrorCode::NotFound,
-              "Unknown route: " + std::string(raw_path), corr_id);
-        }
+        dispatch_api_request(req, corr_id, http_version, keep_alive, is_head);
+        return;
       }
 
-      beast::get_lowest_layer(stream_).expires_never();
-      const beast::error_code write_ec = write_http_response_sync(
-          stream_, std::move(response), http_version, keep_alive, is_head);
-      if (write_ec || !keep_alive ||
-          owner_.stopping.load(std::memory_order_acquire)) {
+      // 3. Static ui/dist/ serving + SPA fallback -> offload disk I/O onto
+      // bounded DispatchWorkerPool.
+      if (req.method() == http::verb::get || is_head) {
+        dispatch_static_request(req, raw_path, corr_id, http_version,
+                                keep_alive, is_head);
+        return;
+      }
+
+      // 4. Non-GET/HEAD unknown non-API routes (fast in-memory check)
+      const RequestChannel ch = owner_.config.tls_enabled
+                                    ? RequestChannel::Https
+                                    : RequestChannel::Http;
+      const auto method_sv = req.method_string();
+      const AuthRequestMeta auth_meta{
+          .channel = ch,
+          .method = std::string_view(method_sv.data(), method_sv.size()),
+          .path = raw_path,
+          .remote_ip = remote_ip_,
+          .host_header = beast_header_or_empty(req, http::field::host),
+          .origin_header = beast_header_or_empty(req, http::field::origin),
+          .authorization_header =
+              beast_header_or_empty(req, http::field::authorization),
+          .is_public_boot_route = false,
+      };
+      HttpResponse response;
+      if (auto ok = owner_.auth.authorize_http(auth_meta); !ok.has_value()) {
+        response =
+            internal::error_response(map_transport_error(ok.error()), corr_id);
+      } else {
+        response = internal::transport_error_response(
+            TransportErrorCode::NotFound,
+            "Unknown route: " + std::string(raw_path), corr_id);
+      }
+      on_dispatch_complete(std::move(response), http_version, keep_alive,
+                           is_head);
+    }
+
+    void dispatch_api_request(const http::request<http::string_body>& req,
+                              std::string_view corr_id, unsigned http_version,
+                              bool keep_alive, bool is_head) {
+      const RequestChannel ch = owner_.config.tls_enabled
+                                    ? RequestChannel::Https
+                                    : RequestChannel::Http;
+      HttpRequest disp_req = build_dispatcher_request(req, ch, remote_ip_);
+      if (is_head) {
+        disp_req.method = "GET";
+      }
+      auto self = this->shared_from_this();
+      const bool posted = owner_.dispatch_pool.try_post(
+          [self = std::move(self), disp_req = std::move(disp_req), http_version,
+           keep_alive, is_head]() mutable {
+            const auto exec = self->strand_;
+            if (self->is_closing()) {
+              asio::post(exec,
+                         [self = std::move(self)]() { self->close_socket(); });
+              return;
+            }
+            HttpResponse resp = self->owner_.dispatcher.dispatch(disp_req);
+            asio::post(exec, [self = std::move(self), resp = std::move(resp),
+                              http_version, keep_alive, is_head]() mutable {
+              self->on_dispatch_complete(std::move(resp), http_version,
+                                         keep_alive, is_head);
+            });
+          });
+      if (!posted) {
+        if (is_closing()) {
+          close_socket();
+          return;
+        }
+        async_write_and_close(
+            make_beast_queue_full_response(corr_id, http_version, false));
+      }
+    }
+
+    void dispatch_static_request(const http::request<http::string_body>& req,
+                                 std::string_view raw_path,
+                                 std::string_view corr_id,
+                                 unsigned http_version, bool keep_alive,
+                                 bool is_head) {
+      const auto method_sv = req.method_string();
+      StaticRequestParams static_params{
+          .method = std::string(method_sv.data(), method_sv.size()),
+          .raw_path = std::string(raw_path),
+          .remote_ip = remote_ip_,
+          .host = std::string(beast_header_or_empty(req, http::field::host)),
+          .origin =
+              std::string(beast_header_or_empty(req, http::field::origin)),
+          .authorization = std::string(
+              beast_header_or_empty(req, http::field::authorization)),
+          .corr_id = std::string(corr_id),
+      };
+      auto self = this->shared_from_this();
+      const bool posted = owner_.dispatch_pool.try_post(
+          [self = std::move(self), params = std::move(static_params),
+           http_version, keep_alive, is_head]() mutable {
+            const auto exec = self->strand_;
+            if (self->is_closing()) {
+              asio::post(exec,
+                         [self = std::move(self)]() { self->close_socket(); });
+              return;
+            }
+            HttpResponse resp = self->owner_.serve_static_or_spa(params);
+            asio::post(exec, [self = std::move(self), resp = std::move(resp),
+                              http_version, keep_alive, is_head]() mutable {
+              self->on_dispatch_complete(std::move(resp), http_version,
+                                         keep_alive, is_head);
+            });
+          });
+      if (!posted) {
+        if (is_closing()) {
+          close_socket();
+          return;
+        }
+        async_write_and_close(
+            make_beast_queue_full_response(corr_id, http_version, false));
+      }
+    }
+
+    void on_dispatch_complete(HttpResponse response, unsigned http_version,
+                              bool keep_alive, bool is_head) {
+      if (is_closing() || stream_transferred_) {
+        response.raw_stream.reset();
         close_socket();
         return;
       }
-      do_read();
+      auto self = this->shared_from_this();
+      async_write_http_response(
+          stream_, strand_, owner_.dispatch_pool, std::move(response),
+          http_version, keep_alive, is_head, kWriteTimeout,
+          [self](std::chrono::seconds dur) {
+            if (!self->stream_transferred_) {
+              beast::get_lowest_layer(self->stream_).expires_after(dur);
+            }
+          },
+          [self]() {
+            if (!self->stream_transferred_) {
+              beast::get_lowest_layer(self->stream_).expires_never();
+            }
+          },
+          [self]() { return self->is_closing(); },
+          [self, keep_alive](beast::error_code write_ec) {
+            if (write_ec || !keep_alive || self->is_closing()) {
+              self->close_socket();
+              return;
+            }
+            self->do_read();
+          });
     }
 
     void handle_ws_upgrade(http::request<http::string_body> req,
                            std::string_view raw_query, std::string_view corr_id,
                            unsigned http_version) {
       if (!websocket::is_upgrade(req)) {
-        beast::error_code write_ec;
-        auto res = make_beast_transport_error_response(
+        async_write_and_close(make_beast_transport_error_response(
             TransportErrorCode::BadRequest,
             "Expected WebSocket Upgrade headers on /ws/stream", corr_id,
-            http_version, false);
-        http::write(stream_, res, write_ec);
-        close_socket();
+            http_version, false));
         return;
       }
 
       auto params = internal::parse_query_params(raw_query);
       if (!params.has_value()) {
-        beast::error_code write_ec;
-        auto res = make_beast_api_error_response(
-            map_transport_error(params.error()), corr_id, http_version, false);
-        http::write(stream_, res, write_ec);
-        close_socket();
+        async_write_and_close(make_beast_api_error_response(
+            map_transport_error(params.error()), corr_id, http_version, false));
         return;
       }
 
       std::string ticket;
       for (const auto& [key, val] : *params) {
         if (key == "token") {
-          beast::error_code write_ec;
-          auto res = make_beast_transport_error_response(
+          async_write_and_close(make_beast_transport_error_response(
               TransportErrorCode::InvalidWsTicket,
               "Query parameter 'token' is forbidden on /ws/stream; use "
               "single-use ?ticket= from POST /api/v1/auth/ws-ticket",
-              corr_id, http_version, false);
-          http::write(stream_, res, write_ec);
-          close_socket();
+              corr_id, http_version, false));
           return;
         }
         if (key == "ticket") {
@@ -486,11 +631,13 @@ struct BeastServer::Impl {
       };
       if (auto auth_res = owner_.auth.authorize_ws_upgrade(meta, ticket);
           !auth_res.has_value()) {
-        beast::error_code write_ec;
-        auto res =
+        async_write_and_close(
             make_beast_api_error_response(map_transport_error(auth_res.error()),
-                                          corr_id, http_version, false);
-        http::write(stream_, res, write_ec);
+                                          corr_id, http_version, false));
+        return;
+      }
+
+      if (is_closing()) {
         close_socket();
         return;
       }
@@ -521,8 +668,9 @@ struct BeastServer::Impl {
               },
       };
 
-      // Detach this HTTP connection before transferring stream ownership.
-      owner_.unregister_http_conn(conn_id_);
+      // Mark stream transferred on strand before moving stream_ so any
+      // queued force_close() lambda never touches the moved-from stream_.
+      stream_transferred_ = true;
 
       std::shared_ptr<WsSession> session;
       if constexpr (std::is_same_v<StreamT, ssl::stream<beast::tcp_stream>>) {
@@ -532,11 +680,21 @@ struct BeastServer::Impl {
         session = create_plain_ws_session(std::move(stream_), std::move(ws_cfg),
                                           std::move(ws_cbs));
       }
-      owner_.register_ws_session(client_id, session);
+
+      // Atomically unregister HTTP conn and register WS session under
+      // sessions_mutex so stop() can never miss a session mid-upgrade.
+      if (!owner_.transition_http_to_ws(conn_id_, client_id, session)) {
+        session->close("shutdown");
+        return;
+      }
       session->start(std::move(req));
     }
 
-    void close_socket() noexcept {
+    void close_socket() {
+      if (stream_transferred_) {
+        return;
+      }
+      beast::get_lowest_layer(stream_).cancel();
       beast::error_code ec;
       auto& sock = beast::get_lowest_layer(stream_).socket();
       if (sock.is_open()) {
@@ -547,11 +705,13 @@ struct BeastServer::Impl {
 
     Impl& owner_;
     std::uint64_t conn_id_ = 0;
+    const asio::any_io_executor strand_;
     StreamT stream_;
     beast::flat_buffer buffer_;
     std::optional<http::request_parser<http::string_body>> parser_;
     std::string remote_ip_;
     std::atomic<bool> closing_{false};
+    bool stream_transferred_ = false;
   };
 
   void start_accept() {
@@ -564,27 +724,34 @@ struct BeastServer::Impl {
         asio::bind_executor(*acceptor_strand, [this](beast::error_code ec,
                                                      tcp::socket socket) {
           if (stopping.load(std::memory_order_acquire)) {
+            boost::system::error_code close_ec;
+            close_ec = socket.close(close_ec);
             return;
           }
           if (!ec) {
             boost::system::error_code ep_ec;
             const auto ep = socket.remote_endpoint(ep_ec);
-            const std::string remote_ip =
-                ep_ec ? std::string("127.0.0.1") : ep.address().to_string();
-            const std::uint64_t cid =
-                next_conn_id.fetch_add(1U, std::memory_order_relaxed);
-            if (config.tls_enabled && tls_ctx != nullptr) {
-              ssl::stream<beast::tcp_stream> tls_stream(
-                  beast::tcp_stream(std::move(socket)), *tls_ctx);
-              auto conn = std::make_shared<
-                  HttpConnection<ssl::stream<beast::tcp_stream>>>(
-                  *this, cid, std::move(tls_stream), remote_ip);
-              conn->start();
+            if (ep_ec) {
+              // Fail closed: never synthesize a loopback IP on endpoint error.
+              boost::system::error_code close_ec;
+              close_ec = socket.close(close_ec);
             } else {
-              beast::tcp_stream plain_stream(std::move(socket));
-              auto conn = std::make_shared<HttpConnection<beast::tcp_stream>>(
-                  *this, cid, std::move(plain_stream), remote_ip);
-              conn->start();
+              const std::string remote_ip = ep.address().to_string();
+              const std::uint64_t cid =
+                  next_conn_id.fetch_add(1U, std::memory_order_relaxed);
+              if (config.tls_enabled && tls_ctx != nullptr) {
+                ssl::stream<beast::tcp_stream> tls_stream(
+                    beast::tcp_stream(std::move(socket)), *tls_ctx);
+                auto conn = std::make_shared<
+                    HttpConnection<ssl::stream<beast::tcp_stream>>>(
+                    *this, cid, std::move(tls_stream), remote_ip);
+                conn->start();
+              } else {
+                beast::tcp_stream plain_stream(std::move(socket));
+                auto conn = std::make_shared<HttpConnection<beast::tcp_stream>>(
+                    *this, cid, std::move(plain_stream), remote_ip);
+                conn->start();
+              }
             }
           }
           if (!stopping.load(std::memory_order_acquire) &&
@@ -606,6 +773,7 @@ struct BeastServer::Impl {
   std::unique_ptr<ssl::context> tls_ctx;
   std::unique_ptr<tcp::acceptor> acceptor;
   std::vector<std::thread> workers;
+  DispatchWorkerPool dispatch_pool;
 
   std::atomic<bool> running{false};
   std::atomic<bool> stopping{false};
@@ -617,10 +785,9 @@ struct BeastServer::Impl {
   std::atomic<std::uint64_t> next_conn_id{1U};
   std::atomic<std::uint64_t> next_ws_seq{1U};
 
-  mutable std::mutex conn_mutex;
-  std::unordered_map<std::uint64_t, std::weak_ptr<IHttpConnection>> http_conns;
-
   mutable std::mutex sessions_mutex;
+  bool stopping_sessions = false;
+  std::unordered_map<std::uint64_t, std::weak_ptr<IHttpConnection>> http_conns;
   std::unordered_map<std::string, std::shared_ptr<WsSession>> ws_sessions;
   std::unordered_map<std::string, bool> connected_ws_ids;
 };
@@ -663,6 +830,10 @@ TransportResult<void> BeastServer::start() {
 
   impl_->ioc.restart();
   impl_->stopping.store(false, std::memory_order_release);
+  {
+    std::scoped_lock lk(impl_->sessions_mutex);
+    impl_->stopping_sessions = false;
+  }
 
   const tcp::endpoint endpoint(*addr_res, impl_->config.http_port);
   auto acc = std::make_unique<tcp::acceptor>(impl_->ioc);
@@ -703,6 +874,7 @@ TransportResult<void> BeastServer::start() {
   impl_->acceptor_strand.emplace(asio::make_strand(impl_->ioc));
   impl_->acceptor = std::move(acc);
   impl_->work_guard.emplace(asio::make_work_guard(impl_->ioc));
+  impl_->dispatch_pool.start(kDispatchWorkerThreads, kDispatchQueueCapacity);
   impl_->running.store(true, std::memory_order_release);
 
   asio::post(*impl_->acceptor_strand, [this]() { impl_->start_accept(); });
@@ -730,22 +902,16 @@ void BeastServer::stop() {
   }
 
   std::vector<std::shared_ptr<WsSession>> sessions;
+  std::vector<std::shared_ptr<IHttpConnection>> conns;
   {
     std::scoped_lock lk(impl_->sessions_mutex);
+    impl_->stopping_sessions = true;
     sessions.reserve(impl_->ws_sessions.size());
     for (const auto& [id, sess] : impl_->ws_sessions) {
       if (sess != nullptr) {
         sessions.push_back(sess);
       }
     }
-  }
-  for (const auto& sess : sessions) {
-    sess->close("shutdown");
-  }
-
-  std::vector<std::shared_ptr<IHttpConnection>> conns;
-  {
-    std::scoped_lock lk(impl_->conn_mutex);
     conns.reserve(impl_->http_conns.size());
     for (const auto& [id, weak] : impl_->http_conns) {
       if (auto locked = weak.lock()) {
@@ -753,9 +919,18 @@ void BeastServer::stop() {
       }
     }
   }
+  for (const auto& sess : sessions) {
+    sess->close("shutdown");
+  }
   for (const auto& conn : conns) {
     conn->force_close();
   }
+
+  // Drain dispatch workers while io_context threads are still running so any
+  // completing dispatch task can post cleanup cleanly onto connection strands.
+  impl_->dispatch_pool.stop();
+  conns.clear();
+  sessions.clear();
 
   impl_->work_guard.reset();
   for (auto& t : impl_->workers) {

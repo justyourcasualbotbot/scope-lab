@@ -6,15 +6,18 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/post.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/asio/strand.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <cerrno>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -29,6 +32,7 @@
 #include <vector>
 
 #include "details/platform/platform.h"
+#include "details/systems/transport/dispatch_worker_pool.h"
 #include "details/systems/transport/http_stream_helpers.h"
 
 namespace ws::details::transport {
@@ -45,6 +49,10 @@ using ws::systems::transport::TransportErrorCode;
 using ws::systems::transport::TransportResult;
 
 constexpr std::size_t kUdsWorkerThreads = 2U;
+constexpr std::size_t kUdsDispatchWorkerThreads = 8U;
+constexpr std::size_t kUdsDispatchQueueCapacity = 64U;
+constexpr std::chrono::seconds kUdsReadTimeout{30};
+constexpr std::chrono::seconds kUdsWriteTimeout{30};
 
 [[nodiscard]] TransportError make_uds_error(TransportErrorCode code,
                                             std::string message) {
@@ -136,9 +144,14 @@ struct UdsServer::Impl {
         config(std::move(cfg)),
         max_request_body_bytes(config.max_request_body_bytes) {}
 
-  void register_conn(std::uint64_t id, const std::weak_ptr<IUdsConnection>& c) {
+  [[nodiscard]] bool register_conn(std::uint64_t id,
+                                   const std::weak_ptr<IUdsConnection>& c) {
     std::scoped_lock lk(conn_mutex);
+    if (stopping_conns) {
+      return false;
+    }
     conns[id] = c;
+    return true;
   }
 
   void unregister_conn(std::uint64_t id) {
@@ -152,72 +165,113 @@ struct UdsServer::Impl {
    public:
     UdsConnection(Impl& owner, std::uint64_t conn_id,
                   local_stream::socket&& sock)
-        : owner_(owner), conn_id_(conn_id), socket_(std::move(sock)) {}
+        : owner_(owner),
+          conn_id_(conn_id),
+          strand_(sock.get_executor()),
+          socket_(std::move(sock)),
+          io_timer_(strand_) {}
 
     ~UdsConnection() override { owner_.unregister_conn(conn_id_); }
 
     void start() {
-      owner_.register_conn(conn_id_, this->weak_from_this());
       auto self = this->shared_from_this();
-      asio::post(socket_.get_executor(),
-                 [self = std::move(self)]() { self->do_read(); });
+      if (!owner_.register_conn(conn_id_, this->weak_from_this())) {
+        closing_.store(true, std::memory_order_release);
+        asio::post(strand_,
+                   [self = std::move(self)]() { self->close_socket(); });
+        return;
+      }
+      asio::post(strand_, [self = std::move(self)]() { self->do_read(); });
     }
 
     void force_close() override {
       closing_.store(true, std::memory_order_release);
       auto self = this->shared_from_this();
-      asio::post(socket_.get_executor(), [self = std::move(self)]() {
-        boost::system::error_code ec;
-        if (self->socket_.is_open()) {
-          ec = self->socket_.shutdown(local_stream::socket::shutdown_both, ec);
-          ec = self->socket_.close(ec);
-        }
+      asio::post(strand_, [self = std::move(self)]() {
+        self->cancel_io_timeout();
+        self->close_socket();
       });
     }
 
    private:
+    [[nodiscard]] bool is_closing() const noexcept {
+      return closing_.load(std::memory_order_acquire) ||
+             owner_.stopping.load(std::memory_order_acquire);
+    }
+
+    void arm_io_timeout(std::chrono::seconds dur) {
+      const std::uint64_t gen = ++io_timer_gen_;
+      io_timer_.expires_after(dur);
+      auto self = this->shared_from_this();
+      io_timer_.async_wait(asio::bind_executor(
+          strand_, [self = std::move(self), gen](beast::error_code ec) {
+            if (ec || self->io_timer_gen_ != gen) {
+              return;
+            }
+            self->closing_.store(true, std::memory_order_release);
+            self->close_socket();
+          }));
+    }
+
+    void cancel_io_timeout() {
+      ++io_timer_gen_;
+      io_timer_.cancel();
+    }
+
     void do_read() {
-      if (closing_.load(std::memory_order_acquire) ||
-          owner_.stopping.load(std::memory_order_acquire)) {
+      if (is_closing()) {
+        close_socket();
         return;
       }
       auto& parser = parser_.emplace();
       parser.body_limit(
           owner_.max_request_body_bytes.load(std::memory_order_acquire));
+      arm_io_timeout(kUdsReadTimeout);
 
       auto self = this->shared_from_this();
       http::async_read(
           socket_, buffer_, parser,
-          [self = std::move(self)](beast::error_code ec, std::size_t) {
+          asio::bind_executor(strand_, [self = std::move(self)](
+                                           beast::error_code ec, std::size_t) {
+            self->cancel_io_timeout();
             self->on_read(ec);
-          });
+          }));
+    }
+
+    void async_write_and_close(http::response<http::string_body> res) {
+      if (is_closing()) {
+        close_socket();
+        return;
+      }
+      auto self = this->shared_from_this();
+      async_write_beast_response(
+          socket_, strand_, owner_.dispatch_pool, std::move(res),
+          kUdsWriteTimeout,
+          [self](std::chrono::seconds dur) { self->arm_io_timeout(dur); },
+          [self]() { self->cancel_io_timeout(); },
+          [self]() { return self->is_closing(); },
+          [self](beast::error_code) { self->close_socket(); });
     }
 
     void on_read(beast::error_code ec) {
-      if (ec == http::error::end_of_stream ||
-          closing_.load(std::memory_order_acquire) ||
-          owner_.stopping.load(std::memory_order_acquire)) {
+      if (ec == http::error::end_of_stream || is_closing()) {
         close_socket();
         return;
       }
       if (ec == http::error::body_limit) {
-        beast::error_code write_ec;
-        auto res = make_beast_transport_error_response(
+        async_write_and_close(make_beast_transport_error_response(
             TransportErrorCode::BadRequest,
-            "Request body exceeds max_request_body_bytes", {}, 11U, false);
-        http::write(socket_, res, write_ec);
-        close_socket();
+            "Request body exceeds max_request_body_bytes", {}, 11U, false));
         return;
       }
       if (ec) {
         if (ec != asio::error::operation_aborted &&
             ec != asio::error::connection_reset && ec != asio::error::eof) {
-          beast::error_code write_ec;
-          auto res = make_beast_transport_error_response(
+          async_write_and_close(make_beast_transport_error_response(
               TransportErrorCode::BadRequest,
               "Malformed HTTP request over UDS: " + ec.message(), {}, 11U,
-              false);
-          http::write(socket_, res, write_ec);
+              false));
+          return;
         }
         close_socket();
         return;
@@ -231,6 +285,8 @@ struct UdsServer::Impl {
       const unsigned http_version = req.version();
       const bool keep_alive = req.keep_alive();
       const bool is_head = (req.method() == http::verb::head);
+      const std::string corr_id = resolve_correlation_id(
+          beast_header_or_empty(req, "X-Correlation-Id"));
 
       owner_.total_uds_requests.fetch_add(1U, std::memory_order_relaxed);
       HttpRequest disp_req =
@@ -238,21 +294,62 @@ struct UdsServer::Impl {
       if (is_head) {
         disp_req.method = "GET";
       }
-      HttpResponse response = owner_.dispatcher.dispatch(disp_req);
 
-      const beast::error_code write_ec = write_http_response_sync(
-          socket_, std::move(response), http_version, keep_alive, is_head);
-      if (write_ec || !keep_alive ||
-          owner_.stopping.load(std::memory_order_acquire)) {
+      auto self = this->shared_from_this();
+      const bool posted = owner_.dispatch_pool.try_post(
+          [self = std::move(self), disp_req = std::move(disp_req), http_version,
+           keep_alive, is_head]() mutable {
+            const auto exec = self->strand_;
+            if (self->is_closing()) {
+              asio::post(exec,
+                         [self = std::move(self)]() { self->close_socket(); });
+              return;
+            }
+            HttpResponse resp = self->owner_.dispatcher.dispatch(disp_req);
+            asio::post(exec, [self = std::move(self), resp = std::move(resp),
+                              http_version, keep_alive, is_head]() mutable {
+              self->on_dispatch_complete(std::move(resp), http_version,
+                                         keep_alive, is_head);
+            });
+          });
+      if (!posted) {
+        if (is_closing()) {
+          close_socket();
+          return;
+        }
+        async_write_and_close(
+            make_beast_queue_full_response(corr_id, http_version, false));
+      }
+    }
+
+    void on_dispatch_complete(HttpResponse response, unsigned http_version,
+                              bool keep_alive, bool is_head) {
+      if (is_closing()) {
+        response.raw_stream.reset();
         close_socket();
         return;
       }
-      do_read();
+      auto self = this->shared_from_this();
+      async_write_http_response(
+          socket_, strand_, owner_.dispatch_pool, std::move(response),
+          http_version, keep_alive, is_head, kUdsWriteTimeout,
+          [self](std::chrono::seconds dur) { self->arm_io_timeout(dur); },
+          [self]() { self->cancel_io_timeout(); },
+          [self]() { return self->is_closing(); },
+          [self, keep_alive](beast::error_code write_ec) {
+            if (write_ec || !keep_alive || self->is_closing()) {
+              self->close_socket();
+              return;
+            }
+            self->do_read();
+          });
     }
 
-    void close_socket() noexcept {
+    void close_socket() {
+      cancel_io_timeout();
       boost::system::error_code ec;
       if (socket_.is_open()) {
+        ec = socket_.cancel(ec);
         ec = socket_.shutdown(local_stream::socket::shutdown_both, ec);
         ec = socket_.close(ec);
       }
@@ -260,7 +357,10 @@ struct UdsServer::Impl {
 
     Impl& owner_;
     std::uint64_t conn_id_ = 0;
+    const asio::any_io_executor strand_;
     local_stream::socket socket_;
+    asio::steady_timer io_timer_;
+    std::uint64_t io_timer_gen_ = 0U;
     beast::flat_buffer buffer_;
     std::optional<http::request_parser<http::string_body>> parser_;
     std::atomic<bool> closing_{false};
@@ -277,6 +377,8 @@ struct UdsServer::Impl {
             *acceptor_strand,
             [this](beast::error_code ec, local_stream::socket sock) {
               if (stopping.load(std::memory_order_acquire)) {
+                boost::system::error_code close_ec;
+                close_ec = sock.close(close_ec);
                 return;
               }
               if (!ec) {
@@ -302,6 +404,7 @@ struct UdsServer::Impl {
   std::optional<asio::strand<asio::io_context::executor_type>> acceptor_strand;
   std::unique_ptr<local_stream::acceptor> acceptor;
   std::vector<std::thread> workers;
+  DispatchWorkerPool dispatch_pool;
 
   mutable std::mutex path_mutex;
   std::filesystem::path bound_path;
@@ -314,6 +417,7 @@ struct UdsServer::Impl {
   std::atomic<std::uint64_t> next_conn_id{1U};
 
   mutable std::mutex conn_mutex;
+  bool stopping_conns = false;
   std::unordered_map<std::uint64_t, std::weak_ptr<IUdsConnection>> conns;
 };
 
@@ -358,6 +462,10 @@ TransportResult<void> UdsServer::start() {
 
   impl_->ioc.restart();
   impl_->stopping.store(false, std::memory_order_release);
+  {
+    std::scoped_lock lk(impl_->conn_mutex);
+    impl_->stopping_conns = false;
+  }
 
   auto acc = std::make_unique<local_stream::acceptor>(impl_->ioc);
   const local_stream::endpoint ep(resolved.string());
@@ -408,6 +516,8 @@ TransportResult<void> UdsServer::start() {
   impl_->acceptor_strand.emplace(asio::make_strand(impl_->ioc));
   impl_->acceptor = std::move(acc);
   impl_->work_guard.emplace(asio::make_work_guard(impl_->ioc));
+  impl_->dispatch_pool.start(kUdsDispatchWorkerThreads,
+                             kUdsDispatchQueueCapacity);
   impl_->running.store(true, std::memory_order_release);
 
   asio::post(*impl_->acceptor_strand, [this]() { impl_->start_accept(); });
@@ -437,6 +547,7 @@ void UdsServer::stop() {
   std::vector<std::shared_ptr<IUdsConnection>> active;
   {
     std::scoped_lock lk(impl_->conn_mutex);
+    impl_->stopping_conns = true;
     active.reserve(impl_->conns.size());
     for (const auto& [id, weak] : impl_->conns) {
       if (auto locked = weak.lock()) {
@@ -447,6 +558,9 @@ void UdsServer::stop() {
   for (const auto& c : active) {
     c->force_close();
   }
+
+  impl_->dispatch_pool.stop();
+  active.clear();
 
   impl_->work_guard.reset();
   for (auto& t : impl_->workers) {

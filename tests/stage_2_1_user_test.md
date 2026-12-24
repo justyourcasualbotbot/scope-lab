@@ -410,6 +410,9 @@ print(\"OK raw stream: SCOPBIN1\", len(b), \"bytes; sidecar capture_id=\", j[\"c
   curl -sf --unix-socket "$SOCK" "http://localhost/api/v1/status" | grep -q "\"node_id\":\"stage21-sandbox\"" && echo "OK UDS /api/v1/status"
   curl -sf --unix-socket "$SOCK" -X POST "http://localhost/api/v1/lock" \
     -H "Content-Type: application/json" -d "{\"action\":\"acquire\",\"holder_id\":\"operator-1\"}" | grep -q "\"mode\":\"manual\"" && echo "OK UDS lock acquire"
+  HTTP_FR_CODE="$(curl -s -o "$RUN_DIR/http_fr.json" -w "%{http_code}" -X POST "http://127.0.0.1:$PORT/api/v1/lock/force-release" \
+    -H "Content-Type: application/json" -d "{\"reason\":\"unauth http\"}")"
+  test "$HTTP_FR_CODE" = "401" && grep -q "\"code\":\"Unauthorized\"" "$RUN_DIR/http_fr.json" && echo "OK HTTP unauth lock force-release rejected (401)"
   curl -sf --unix-socket "$SOCK" -X POST "http://localhost/api/v1/lock/force-release" \
     -H "Content-Type: application/json" -d "{\"reason\":\"uds recovery\"}" | grep -q "\"mode\":\"observe\"" && echo "OK UDS lock force-release"
 '

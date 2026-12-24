@@ -266,6 +266,8 @@ HttpResponse ApiDispatcher::dispatch(const HttpRequest& req) {
   const MatchedRoute route = match_route(path);
   const bool is_public_boot =
       (route.kind == RouteKind::UiConfig && req.method == "GET");
+  const bool require_uds_or_bearer =
+      (route.kind == RouteKind::LockForceRelease);
 
   const AuthRequestMeta auth_meta{
       .channel = req.channel,
@@ -276,6 +278,7 @@ HttpResponse ApiDispatcher::dispatch(const HttpRequest& req) {
       .origin_header = req.origin_header,
       .authorization_header = req.authorization_header,
       .is_public_boot_route = is_public_boot,
+      .require_uds_or_bearer = require_uds_or_bearer,
   };
   if (auto auth_res = auth_.authorize_http(auth_meta); !auth_res.has_value()) {
     return error_response(map_transport_error(auth_res.error()), corr_id);

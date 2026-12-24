@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <future>
 #include <limits>
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <span>
@@ -844,6 +846,38 @@ TEST_CASE("AuthMiddleware Bearer, CIDR, Host/Origin, UDS & single-use tickets",
     auto r2 = auth.authorize_http(mapped_outside);
     REQUIRE_FALSE(r2.has_value());
     CHECK(r2.error().code == tx::TransportErrorCode::ForbiddenCidr);
+
+    // Non-mapped IPv6 CIDRs (::/64, ::/80, ::/0) must NEVER match plain IPv4
+    // peers, while explicit ::ffff:<v4>/prefix (>= 96) must still match.
+    for (const std::string& non_mapped_v6 :
+         std::vector<std::string>{"::/64", "::/80", "::/0"}) {
+      tx::TransportSettings v6_cfg = settings;
+      v6_cfg.allowed_cidrs = {non_mapped_v6};
+      auto v6_auth_res = dt::AuthMiddleware::create(
+          v6_cfg, "super-secret-token", 20700, clock.fn());
+      REQUIRE(v6_auth_res.has_value());
+      for (const std::string_view v4_ip : {"127.0.0.1", "192.168.1.10"}) {
+        auto v4_req = base;
+        v4_req.remote_ip = v4_ip;
+        auto deny = v6_auth_res->authorize_http(v4_req);
+        REQUIRE_FALSE(deny.has_value());
+        CHECK(deny.error().code == tx::TransportErrorCode::ForbiddenCidr);
+      }
+    }
+
+    tx::TransportSettings mapped_v6_cfg = settings;
+    mapped_v6_cfg.allowed_cidrs = {"::ffff:192.168.1.0/120"};
+    auto mapped_auth_res = dt::AuthMiddleware::create(
+        mapped_v6_cfg, "super-secret-token", 20700, clock.fn());
+    REQUIRE(mapped_auth_res.has_value());
+    auto v4_in_mapped = base;
+    v4_in_mapped.remote_ip = "192.168.1.10";
+    CHECK(mapped_auth_res->authorize_http(v4_in_mapped).has_value());
+    auto v4_out_mapped = base;
+    v4_out_mapped.remote_ip = "127.0.0.1";
+    auto deny_mapped = mapped_auth_res->authorize_http(v4_out_mapped);
+    REQUIRE_FALSE(deny_mapped.has_value());
+    CHECK(deny_mapped.error().code == tx::TransportErrorCode::ForbiddenCidr);
   }
 
   SECTION(
@@ -1091,6 +1125,31 @@ TEST_CASE("Binary SCPF WS codec layout, round-trip, validation & golden bin",
     CHECK(dec_prev->flags ==
           (dt::kFrameFlagClippedAny | dt::kFrameFlagTriggerFired));
     CHECK(dec_prev->digital_mask == 0x00FFU);
+
+    // More than 4 analog channels in PreviewEnvelopeReady must be rejected
+    // cleanly without indexing past fixed stack arrays.
+    acq::PreviewEnvelopeReady too_many_analog = preview;
+    too_many_analog.envelope.analog.clear();
+    const std::array kFiveChannels = {acq::kChannelA, acq::kChannelB,
+                                      acq::kChannelC, acq::kChannelD,
+                                      acq::kChannelA};
+    for (const auto ch : kFiveChannels) {
+      too_many_analog.envelope.analog.push_back(acq::AnalogEnvelopeSeries{
+          .channel = ch,
+          .scale = acq::ChannelScale{.channel = ch,
+                                     .volts_per_count = 0.001,
+                                     .offset_volts = 0.0,
+                                     .probe_attenuation = 1},
+          .min_v = {},
+          .max_v = {},
+          .min_raw = {-10, -5},
+          .max_raw = {10, 5},
+          .clipped = false,
+      });
+    }
+    auto oob_res = dt::encode_binary_envelope_frame(too_many_analog, buf);
+    REQUIRE_FALSE(oob_res.has_value());
+    CHECK(oob_res.error().code == tx::TransportErrorCode::BadRequest);
   }
 
   SECTION("strict rejection of corrupt/malformed untrusted binary frames") {
@@ -1362,11 +1421,42 @@ TEST_CASE("ApiDispatcher routes all 17 endpoints, errors & golden fixtures",
     REQUIRE(rel_lock.status == 200);
     CHECK(harness.last_lock_action == "release");
 
-    const auto force_rel =
+    // Unauthenticated HTTP POST /api/v1/lock/force-release must fail with 401
+    // Unauthorized even in local mode (spec: UDS or Bearer token only).
+    const auto force_rel_http_unauth =
         dispatcher.dispatch(make_req("POST", "/api/v1/lock/force-release",
-                                     R"({"reason":"admin recovery"})"));
+                                     R"({"reason":"unauth attempt"})"));
+    REQUIRE(force_rel_http_unauth.status == 401);
+    const auto unauth_json = nlohmann::json::parse(force_rel_http_unauth.body);
+    CHECK(unauth_json["code"] == "Unauthorized");
+    CHECK(unauth_json["severity"] == "recoverable");
+
+    // UDS POST /api/v1/lock/force-release succeeds via 0660 socket auth.
+    auto force_rel_uds_req = make_req("POST", "/api/v1/lock/force-release",
+                                      R"({"reason":"admin recovery"})");
+    force_rel_uds_req.channel = dt::RequestChannel::Uds;
+    const auto force_rel = dispatcher.dispatch(force_rel_uds_req);
     REQUIRE(force_rel.status == 200);
     CHECK(harness.last_lock_action == "force-release:admin recovery");
+
+    // Bearer-authenticated HTTP POST /api/v1/lock/force-release in local mode
+    // also succeeds when SCOPED_API_TOKEN is configured.
+    {
+      auto tok_auth_res = dt::AuthMiddleware::create(
+          settings, "local-admin-token", 20700, clock.fn());
+      REQUIRE(tok_auth_res.has_value());
+      dt::ApiDispatcherConfig tok_cfg;
+      tok_cfg.node_id = "lab-node-01";
+      tok_cfg.clock_now = clock.fn();
+      dt::ApiDispatcher tok_disp(harness.bus, *tok_auth_res,
+                                 std::move(tok_cfg));
+      auto bearer_req = make_req("POST", "/api/v1/lock/force-release",
+                                 R"({"reason":"bearer recovery"})");
+      bearer_req.authorization_header = "Bearer local-admin-token";
+      const auto bearer_res = tok_disp.dispatch(bearer_req);
+      REQUIRE(bearer_res.status == 200);
+      CHECK(harness.last_lock_action == "force-release:bearer recovery");
+    }
 
     // Hardware release & acquire
     const auto hw_rel = dispatcher.dispatch(make_req(
@@ -1427,4 +1517,67 @@ TEST_CASE("ApiDispatcher routes all 17 endpoints, errors & golden fixtures",
     REQUIRE(wrong_method.status == 405);
     CHECK(nlohmann::json::parse(wrong_method.body)["code"] == "BadRequest");
   }
+}
+
+TEST_CASE("ApiDispatcher maps ws::Bus request timeout to HTTP 504",
+          "[transport][dispatcher][timeout]") {
+  FakeClock clock(3000);
+  tx::TransportSettings settings;
+  settings.mode = tx::TransportMode::Local;
+  settings.bind_host = "127.0.0.1";
+  settings.http_port = 20700;
+  auto auth_res = dt::AuthMiddleware::create(settings, "", 20700, clock.fn());
+  REQUIRE(auth_res.has_value());
+
+  ws::Bus bus;
+  auto ep_res = bus.create_endpoint(
+      ws::EndpointConfig{.name = "slow.hw", .queue_capacity = 8});
+  REQUIRE(ep_res.has_value());
+  auto ep = std::move(*ep_res);
+
+  std::mutex gate_mu;
+  std::condition_variable gate_cv;
+  bool release_handler = false;
+
+  auto reg = bus.register_request_handler<hw::GetHardwareStatus>(
+      ep, [&](const hw::GetHardwareStatus&) -> hw::HardwareStatusSnapshot {
+        std::unique_lock lk(gate_mu);
+        gate_cv.wait_for(lk, std::chrono::milliseconds(500),
+                         [&]() { return release_handler; });
+        return hw::HardwareStatusSnapshot{};
+      });
+  REQUIRE(reg.has_value());
+  REQUIRE(ep->start_worker().has_value());
+
+  dt::ApiDispatcherConfig disp_cfg;
+  disp_cfg.node_id = "timeout-node";
+  disp_cfg.metadata_timeout = std::chrono::milliseconds{25};
+  disp_cfg.clock_now = clock.fn();
+  dt::ApiDispatcher dispatcher(bus, *auth_res, disp_cfg);
+
+  dt::HttpRequest req;
+  req.channel = dt::RequestChannel::Http;
+  req.method = "GET";
+  req.target = "/api/v1/status";
+  req.remote_ip = "127.0.0.1";
+  req.host_header = "127.0.0.1:20700";
+  req.correlation_id_header = "corr-timeout-504";
+  const auto res = dispatcher.dispatch(req);
+
+  {
+    std::scoped_lock lk(gate_mu);
+    release_handler = true;
+  }
+  gate_cv.notify_all();
+  reg->unsubscribe();
+  REQUIRE(ep->stop_and_drain().has_value());
+
+  REQUIRE(res.status == 504);
+  CHECK(res.correlation_id == "corr-timeout-504");
+  const auto j = nlohmann::json::parse(res.body);
+  CHECK(j.at("code") == "RequestTimeout");
+  CHECK(j.at("severity") == "recoverable");
+  CHECK(j.at("correlation_id") == "corr-timeout-504");
+  CHECK_FALSE(j.at("message").get<std::string>().empty());
+  CHECK_FALSE(j.at("source").get<std::string>().empty());
 }

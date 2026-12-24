@@ -204,6 +204,9 @@ struct ParsedIpAddress {
     return bits_match(ip.v6.data(), cidr.network.data(), cidr.prefix_len);
   }
   // Also allow plain IPv4 peer to match an explicit ::ffff:a.b.c.d/prefix CIDR.
+  if (cidr.prefix_len < 96U || !is_ipv4_mapped_v6(cidr.network)) {
+    return false;
+  }
   std::array<std::uint8_t, 16> mapped{};
   mapped[10] = 0xFFU;
   mapped[11] = 0xFFU;
@@ -751,7 +754,8 @@ TransportResult<void> AuthMiddleware::authorize_http(
   if (auto r = state_->check_origin_locked(req.origin_header); !r.has_value()) {
     return r;
   }
-  if (!req.is_public_boot_route && state_->auth_required_unlocked()) {
+  if (!req.is_public_boot_route &&
+      (state_->auth_required_unlocked() || req.require_uds_or_bearer)) {
     return state_->check_bearer_locked(req.authorization_header);
   }
   return {};

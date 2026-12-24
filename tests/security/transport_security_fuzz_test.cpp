@@ -18,8 +18,10 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/stream.hpp>
+#include <boost/asio/write.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include <boost/beast/ssl.hpp>
@@ -34,6 +36,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -47,7 +50,11 @@
 #include <utility>
 #include <vector>
 
+#include "details/systems/transport/api_dispatcher.h"
+#include "details/systems/transport/auth_middleware.h"
+#include "details/systems/transport/beast_server.h"
 #include "details/systems/transport/binary_ws_codec.h"
+#include "details/systems/transport/uds_server.h"
 #include "ephemeral_tls_cert.h"
 
 namespace {
@@ -1121,6 +1128,7 @@ TEST_CASE(
         R"({"type":"unknown_cmd"})",
         R"({"type":"subscribe","preview_bins":1})",
         R"({"type":"subscribe","extra":true})",
+        R"({"type":"ping"})",
         R"({"type":"ping","client_ts_ms":-1})",
         R"({"type":"ping","extra":1})",
     };
@@ -1246,6 +1254,7 @@ TEST_CASE("Security 10: Isolated PORTMAP_HOME claim, collision & release",
         << "CMD=\"${1:-}\"\n"
         << "if [ \"$CMD\" = \"claim\" ]; then\n"
         << "  if [ -f \"$STATE_FILE\" ]; then\n"
+        << "    echo \"port already claimed by owner-app (pid 99999)\" >&2\n"
         << "    exit 1\n"
         << "  fi\n"
         << "  echo \"$*\" > \"$STATE_FILE\"\n"
@@ -1280,6 +1289,8 @@ TEST_CASE("Security 10: Isolated PORTMAP_HOME claim, collision & release",
   REQUIRE(!col_res.has_value());
   REQUIRE(sys2.health().state == Health::Failed);
   REQUIRE(sys2.health().detail.value_or("").find("PortmapCollision") !=
+          std::string::npos);
+  REQUIRE(sys2.health().detail.value_or("").find("owner-app") !=
           std::string::npos);
 
   REQUIRE(sys1.stop().has_value());
@@ -1414,4 +1425,521 @@ TEST_CASE(
   REQUIRE(uds_bad.initialize(fx.tmp.transport_cfg(), "{}").has_value());
   REQUIRE(!uds_bad.start().has_value());
   REQUIRE(std::filesystem::is_regular_file(regular_file));
+}
+
+TEST_CASE(
+    "Security 12: Live HTTP 499 CaptureAborted wire status & single ui.json "
+    "config.changed",
+    "[security][transport]") {
+  // 12a. Live HTTP wire status line for CaptureAborted must be valid
+  // "HTTP/1.1 499 Client Closed Request" (never "HTTP/1.1 000").
+  {
+    ws::Bus bus;
+    auto ep_res = bus.create_endpoint(
+        ws::EndpointConfig{.name = "abort.acq", .queue_capacity = 8});
+    REQUIRE(ep_res.has_value());
+    auto ep = std::move(*ep_res);
+    auto reg = bus.register_request_handler<
+        ws::systems::acquisition::RequestCapture>(
+        ep,
+        [](const ws::systems::acquisition::RequestCapture&)
+            -> ws::systems::acquisition::AcquisitionResult<
+                ws::systems::acquisition::CaptureSubmission> {
+          std::promise<ws::systems::acquisition::CaptureResult> prom;
+          prom.set_value(std::unexpected(ws::systems::acquisition::CaptureError{
+              .error = ws::make_error(
+                  ws::systems::acquisition::AcquisitionErrorCode::QueueFull,
+                  "Capture aborted by peer", "hardware"),
+              .upstream_domain = "hardware",
+              .upstream_code = "CaptureAborted",
+          }));
+          return ws::systems::acquisition::CaptureSubmission{
+              .future = prom.get_future().share(),
+              .deduplicated = false,
+          };
+        });
+    REQUIRE(reg.has_value());
+    REQUIRE(ep->start_worker().has_value());
+
+    ws::systems::transport::TransportSettings settings;
+    settings.mode = ws::systems::transport::TransportMode::Local;
+    settings.bind_host = "127.0.0.1";
+    settings.http_port = 0;
+    auto auth_res =
+        ws::details::transport::AuthMiddleware::create(settings, "", 0);
+    REQUIRE(auth_res.has_value());
+    ws::details::transport::ApiDispatcherConfig disp_cfg;
+    disp_cfg.node_id = "wire-499-node";
+    ws::details::transport::ApiDispatcher dispatcher(bus, *auth_res, disp_cfg);
+
+    ws::details::transport::BeastServerConfig srv_cfg;
+    srv_cfg.node_id = "wire-499-node";
+    srv_cfg.bind_host = "127.0.0.1";
+    srv_cfg.http_port = 0;
+    ws::details::transport::BeastServer server(dispatcher, *auth_res, srv_cfg);
+    REQUIRE(server.start().has_value());
+    const std::uint16_t port = server.bound_port();
+    auth_res->set_bound_http_port(port);
+
+    asio::io_context ioc;
+    tcp::socket sock(ioc);
+    sock.connect(tcp::endpoint(asio::ip::address_v4::loopback(), port));
+    const std::string raw_req =
+        "POST /api/v1/capture HTTP/1.1\r\n"
+        "Host: 127.0.0.1:" +
+        std::to_string(port) +
+        "\r\n"
+        "Content-Type: application/json\r\n"
+        "Content-Length: 2\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "{}";
+    asio::write(sock, asio::buffer(raw_req));
+
+    std::string raw_resp;
+    boost::system::error_code read_ec;
+    asio::read(sock, asio::dynamic_buffer(raw_resp), read_ec);
+    const std::size_t line_end = raw_resp.find("\r\n");
+    REQUIRE(line_end != std::string::npos);
+    REQUIRE(raw_resp.substr(0, line_end) ==
+            "HTTP/1.1 499 Client Closed Request");
+    const std::size_t body_sep = raw_resp.find("\r\n\r\n");
+    REQUIRE(body_sep != std::string::npos);
+    const auto err_json = nlohmann::json::parse(raw_resp.substr(body_sep + 4U));
+    REQUIRE(err_json.at("code") == "CaptureAborted");
+    REQUIRE(err_json.at("severity") == "recoverable");
+    REQUIRE(err_json.at("source") == "hardware");
+
+    server.stop();
+    reg->unsubscribe();
+    discard_result(ep->stop_and_drain());
+  }
+
+  // 12b. Hot-reloading config/ui.json emits exactly ONE config.changed WS
+  // frame (never duplicated by UiConfigUpdated + ConfigChanged).
+  {
+    FiveSystemFixture fx;
+    fx.start_transport(make_tx_opts(
+        {{"mode", "local"}, {"bind_host", "127.0.0.1"}, {"http_port", 0}},
+        std::string(""), true, false, false));
+    const std::uint16_t port =
+        fx.transport_sys->endpoint_info().bound_http_port;
+
+    asio::io_context ioc;
+    websocket::stream<tcp::socket> ws(ioc);
+    ws.next_layer().connect(
+        tcp::endpoint(asio::ip::address_v4::loopback(), port));
+    ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+
+    beast::flat_buffer buf;
+    ws.read(buf);
+    REQUIRE(nlohmann::json::parse(beast::buffers_to_string(buf.data()))
+                .at("type") == "hello");
+    buf.consume(buf.size());
+
+    const std::filesystem::path ui_cfg_path = fx.tmp.root() / "config/ui.json";
+    nlohmann::json ui_json;
+    {
+      std::ifstream in(ui_cfg_path);
+      REQUIRE(in.is_open());
+      in >> ui_json;
+    }
+    const std::string cur_theme = ui_json.at("theme").get<std::string>();
+    ui_json["theme"] = (cur_theme == "dark") ? "light" : "dark";
+    {
+      std::ofstream out(ui_cfg_path, std::ios::trunc);
+      REQUIRE(out.is_open());
+      out << ui_json.dump(2) << '\n';
+    }
+    REQUIRE(fx.config_sys.poll_watched_files() >= 1U);
+
+    // Trigger a subsequent capture.ready event on the same FIFO control
+    // endpoint as a deterministic fence after the ui.json reload events.
+    ClientHttpRequest cap_req;
+    cap_req.method = http::verb::post;
+    cap_req.target = "/api/v1/capture";
+    cap_req.body = R"({"persist":false,"num_samples":512})";
+    REQUIRE(send_plain_http(port, cap_req).status == 200U);
+
+    int ui_config_changed_count = 0;
+    bool saw_capture_ready = false;
+    for (int i = 0; i < 16 && !saw_capture_ready; ++i) {
+      ws.read(buf);
+      const auto j =
+          nlohmann::json::parse(beast::buffers_to_string(buf.data()));
+      buf.consume(buf.size());
+      const std::string type = j.at("type").get<std::string>();
+      if (type == "config.changed" && j.at("payload").at("target") == "ui") {
+        ++ui_config_changed_count;
+      } else if (type == "capture.ready") {
+        saw_capture_ready = true;
+      }
+    }
+    REQUIRE(saw_capture_ready);
+    REQUIRE(ui_config_changed_count == 1);
+
+    beast::error_code close_ec;
+    ws.close(websocket::close_code::normal, close_ec);
+  }
+}
+
+TEST_CASE(
+    "Security 13: Non-blocking io_context under slow captures & stalled-client "
+    "stop()",
+    "[security][transport]") {
+  // 13a. >4 concurrent delayed captures must NOT starve /api/v1/status or
+  // /ws/stream events.
+  {
+    ws::Bus bus;
+    auto ep_res = bus.create_endpoint(
+        ws::EndpointConfig{.name = "slow.cap", .queue_capacity = 32});
+    REQUIRE(ep_res.has_value());
+    auto ep = std::move(*ep_res);
+
+    std::promise<ws::systems::acquisition::CaptureResult> gate_prom;
+    auto gate_fut = gate_prom.get_future().share();
+    std::atomic<int> entered_captures{0};
+
+    auto reg_status =
+        bus.register_request_handler<ws::systems::hardware::GetHardwareStatus>(
+            ep,
+            [](const ws::systems::hardware::GetHardwareStatus&)
+                -> ws::systems::hardware::HardwareStatusSnapshot {
+              ws::systems::hardware::HardwareStatusSnapshot snap;
+              snap.profile_id = "mock";
+              snap.variant = "5444D MSO";
+              return snap;
+            });
+    REQUIRE(reg_status.has_value());
+
+    auto reg_cap =
+        bus.register_request_handler<ws::systems::acquisition::RequestCapture>(
+            ep,
+            [&](const ws::systems::acquisition::RequestCapture&)
+                -> ws::systems::acquisition::AcquisitionResult<
+                    ws::systems::acquisition::CaptureSubmission> {
+              entered_captures.fetch_add(1, std::memory_order_release);
+              return ws::systems::acquisition::CaptureSubmission{
+                  .future = gate_fut,
+                  .deduplicated = false,
+              };
+            });
+    REQUIRE(reg_cap.has_value());
+    REQUIRE(ep->start_worker().has_value());
+
+    ws::systems::transport::TransportSettings settings;
+    settings.mode = ws::systems::transport::TransportMode::Local;
+    settings.bind_host = "127.0.0.1";
+    settings.http_port = 0;
+    auto auth_res =
+        ws::details::transport::AuthMiddleware::create(settings, "", 0);
+    REQUIRE(auth_res.has_value());
+    ws::details::transport::ApiDispatcherConfig disp_cfg;
+    disp_cfg.node_id = "nonblock-node";
+    ws::details::transport::ApiDispatcher dispatcher(bus, *auth_res, disp_cfg);
+
+    ws::details::transport::BeastServerConfig srv_cfg;
+    srv_cfg.node_id = "nonblock-node";
+    srv_cfg.bind_host = "127.0.0.1";
+    srv_cfg.http_port = 0;
+    ws::details::transport::BeastServer server(dispatcher, *auth_res, srv_cfg);
+    REQUIRE(server.start().has_value());
+    const std::uint16_t port = server.bound_port();
+    auth_res->set_bound_http_port(port);
+
+    // Connect a WS client before launching 6 slow captures (>4 io_context
+    // threads).
+    asio::io_context ws_ioc;
+    websocket::stream<tcp::socket> ws(ws_ioc);
+    ws.next_layer().connect(
+        tcp::endpoint(asio::ip::address_v4::loopback(), port));
+    ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+    beast::flat_buffer ws_buf;
+    ws.read(ws_buf);
+    ws_buf.consume(ws_buf.size());
+
+    constexpr int kSlowCaptures = 6;
+    std::vector<std::thread> slow_clients;
+    std::atomic<int> completed_captures{0};
+    slow_clients.reserve(kSlowCaptures);
+    for (int i = 0; i < kSlowCaptures; ++i) {
+      slow_clients.emplace_back([port, &completed_captures]() {
+        ClientHttpRequest req;
+        req.method = http::verb::post;
+        req.target = "/api/v1/capture";
+        req.body = R"({"timeout_ms":5000})";
+        const auto r = send_plain_http(port, req);
+        if (r.status == 499U) {
+          completed_captures.fetch_add(1, std::memory_order_release);
+        }
+      });
+    }
+
+    const auto wait_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (entered_captures.load(std::memory_order_acquire) < kSlowCaptures &&
+           std::chrono::steady_clock::now() < wait_deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(entered_captures.load(std::memory_order_acquire) == kSlowCaptures);
+
+    // While all 6 captures are blocked in dispatch workers, fast /api/v1/status
+    // AND /ws/stream broadcasts must complete promptly.
+    const auto t_fast = std::chrono::steady_clock::now();
+    const auto status_res = send_plain_http(port, ClientHttpRequest{});
+    REQUIRE(status_res.status == 200U);
+    server.broadcast_text_event(std::make_shared<const std::string>(
+        R"({"type":"ping.probe","ok":true})"));
+    ws.read(ws_buf);
+    REQUIRE(nlohmann::json::parse(beast::buffers_to_string(ws_buf.data()))
+                .at("ok") == true);
+    ws_buf.consume(ws_buf.size());
+    const auto fast_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - t_fast)
+                             .count();
+    REQUIRE(fast_ms < 1000);
+
+    // Release all 6 slow captures cleanly.
+    gate_prom.set_value(std::unexpected(ws::systems::acquisition::CaptureError{
+        .error = ws::make_error(
+            ws::systems::acquisition::AcquisitionErrorCode::QueueFull,
+            "Released test capture", "hardware"),
+        .upstream_domain = "hardware",
+        .upstream_code = "CaptureAborted",
+    }));
+    for (auto& t : slow_clients) {
+      t.join();
+    }
+    REQUIRE(completed_captures.load(std::memory_order_acquire) ==
+            kSlowCaptures);
+
+    beast::error_code close_ec;
+    ws.close(websocket::close_code::normal, close_ec);
+    server.stop();
+    reg_cap->unsubscribe();
+    reg_status->unsubscribe();
+    discard_result(ep->stop_and_drain());
+  }
+
+  // 13b. Stalled clients that stop reading mid-/raw download must NOT hang
+  // BeastServer::stop() or UdsServer::stop() (< 2 s) and must release raw
+  // streams via RAII.
+  {
+    TempTestDir tmp("scope_lab_stall_");
+    ws::Bus bus;
+    auto ep_res = bus.create_endpoint(
+        ws::EndpointConfig{.name = "raw.stall", .queue_capacity = 16});
+    REQUIRE(ep_res.has_value());
+    auto ep = std::move(*ep_res);
+
+    std::atomic<int> open_streams{0};
+    std::atomic<int> chunks_read{0};
+    constexpr std::uint64_t kLargeRawBytes = 32ULL * 1024ULL * 1024ULL;
+
+    auto reg_raw = bus.register_request_handler<
+        ws::systems::acquisition::OpenCaptureRawStream>(
+        ep,
+        [&](const ws::systems::acquisition::OpenCaptureRawStream& req)
+            -> ws::systems::acquisition::AcquisitionResult<
+                ws::systems::acquisition::RawCaptureStreamInfo> {
+          open_streams.fetch_add(1, std::memory_order_release);
+          auto guard = std::shared_ptr<void>(nullptr, [&open_streams](void*) {
+            open_streams.fetch_sub(1, std::memory_order_release);
+          });
+          ws::systems::acquisition::RawCaptureStreamInfo info;
+          info.capture_id = req.capture_id;
+          info.part = req.part;
+          info.content_type = "application/octet-stream";
+          info.total_bytes = kLargeRawBytes;
+          info.read_chunk = [guard = std::move(guard), &chunks_read](
+                                std::uint64_t offset, std::size_t max_bytes)
+              -> ws::systems::acquisition::AcquisitionResult<
+                  ws::systems::acquisition::RawCaptureChunk> {
+            chunks_read.fetch_add(1, std::memory_order_release);
+            const std::uint64_t rem =
+                (offset < kLargeRawBytes) ? (kLargeRawBytes - offset) : 0ULL;
+            const auto sz = static_cast<std::size_t>(
+                rem < max_bytes ? rem : static_cast<std::uint64_t>(max_bytes));
+            return ws::systems::acquisition::RawCaptureChunk{
+                .offset_bytes = offset,
+                .data = std::vector<std::uint8_t>(sz, 0x5AU),
+                .eof = (offset + sz >= kLargeRawBytes),
+            };
+          };
+          return info;
+        });
+    REQUIRE(reg_raw.has_value());
+    REQUIRE(ep->start_worker().has_value());
+
+    ws::systems::transport::TransportSettings settings;
+    settings.mode = ws::systems::transport::TransportMode::Local;
+    settings.bind_host = "127.0.0.1";
+    settings.http_port = 0;
+    auto auth_res =
+        ws::details::transport::AuthMiddleware::create(settings, "", 0);
+    REQUIRE(auth_res.has_value());
+    ws::details::transport::ApiDispatcherConfig disp_cfg;
+    disp_cfg.node_id = "stall-node";
+    ws::details::transport::ApiDispatcher dispatcher(bus, *auth_res, disp_cfg);
+
+    // TCP stalled reader -> BeastServer::stop() completes in < 2 s
+    {
+      ws::details::transport::BeastServerConfig srv_cfg;
+      srv_cfg.node_id = "stall-node";
+      srv_cfg.bind_host = "127.0.0.1";
+      srv_cfg.http_port = 0;
+      ws::details::transport::BeastServer server(dispatcher, *auth_res,
+                                                 srv_cfg);
+      REQUIRE(server.start().has_value());
+      const std::uint16_t port = server.bound_port();
+      auth_res->set_bound_http_port(port);
+
+      asio::io_context ioc;
+      tcp::socket stalled(ioc);
+      stalled.connect(tcp::endpoint(asio::ip::address_v4::loopback(), port));
+      boost::system::error_code opt_ec;
+      opt_ec = stalled.set_option(asio::socket_base::receive_buffer_size(4096),
+                                  opt_ec);
+      const std::string req =
+          "GET /api/v1/captures/cap-big/raw?part=bin HTTP/1.1\r\n"
+          "Host: 127.0.0.1:" +
+          std::to_string(port) + "\r\n\r\n";
+      asio::write(stalled, asio::buffer(req));
+
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      while (chunks_read.load(std::memory_order_acquire) < 2 &&
+             std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      REQUIRE(chunks_read.load(std::memory_order_acquire) >= 1);
+
+      const auto t0 = std::chrono::steady_clock::now();
+      server.stop();
+      const auto stop_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - t0)
+              .count();
+      REQUIRE(stop_ms < 2000);
+      REQUIRE(open_streams.load(std::memory_order_acquire) == 0);
+    }
+
+    // UDS stalled reader -> UdsServer::stop() completes in < 2 s
+    chunks_read.store(0, std::memory_order_release);
+    {
+      ws::details::transport::UdsServerConfig uds_cfg;
+      uds_cfg.preferred_uds_path = tmp.uds_sock();
+      uds_cfg.uds_mode = "0660";
+      ws::details::transport::UdsServer uds(dispatcher, uds_cfg);
+      REQUIRE(uds.start().has_value());
+
+      asio::io_context ioc;
+      local_stream::socket stalled(ioc);
+      stalled.connect(local_stream::endpoint(uds.resolved_path().string()));
+      boost::system::error_code opt_ec;
+      opt_ec = stalled.set_option(asio::socket_base::receive_buffer_size(4096),
+                                  opt_ec);
+      const std::string req =
+          "GET /api/v1/captures/cap-big/raw?part=bin HTTP/1.1\r\n"
+          "Host: localhost\r\n\r\n";
+      asio::write(stalled, asio::buffer(req));
+
+      const auto deadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      while (chunks_read.load(std::memory_order_acquire) < 2 &&
+             std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      REQUIRE(chunks_read.load(std::memory_order_acquire) >= 1);
+
+      const auto t0 = std::chrono::steady_clock::now();
+      uds.stop();
+      const auto stop_ms =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              std::chrono::steady_clock::now() - t0)
+              .count();
+      REQUIRE(stop_ms < 2000);
+      REQUIRE(open_streams.load(std::memory_order_acquire) == 0);
+    }
+
+    reg_raw->unsubscribe();
+    discard_result(ep->stop_and_drain());
+  }
+}
+
+TEST_CASE("Security 14: Concurrent WS upgrade + BeastServer::stop() stress",
+          "[security][transport]") {
+  ws::Bus bus;
+  ws::systems::transport::TransportSettings settings;
+  settings.mode = ws::systems::transport::TransportMode::Local;
+  settings.bind_host = "127.0.0.1";
+  settings.http_port = 0;
+  auto auth_res =
+      ws::details::transport::AuthMiddleware::create(settings, "", 0);
+  REQUIRE(auth_res.has_value());
+  ws::details::transport::ApiDispatcherConfig disp_cfg;
+  disp_cfg.node_id = "ws-race-node";
+  ws::details::transport::ApiDispatcher dispatcher(bus, *auth_res, disp_cfg);
+
+  for (int round = 0; round < 8; ++round) {
+    ws::details::transport::BeastServerConfig srv_cfg;
+    srv_cfg.node_id = "ws-race-node";
+    srv_cfg.bind_host = "127.0.0.1";
+    srv_cfg.http_port = 0;
+    ws::details::transport::BeastServer server(dispatcher, *auth_res, srv_cfg);
+    REQUIRE(server.start().has_value());
+    const std::uint16_t port = server.bound_port();
+    auth_res->set_bound_http_port(port);
+
+    std::atomic<bool> go{false};
+    std::atomic<int> attempted{0};
+    std::atomic<int> expected_errors{0};
+    constexpr int kClients = 8;
+    std::vector<std::thread> threads;
+    threads.reserve(kClients);
+    for (int i = 0; i < kClients; ++i) {
+      threads.emplace_back([port, &go, &attempted, &expected_errors]() {
+        while (!go.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        attempted.fetch_add(1, std::memory_order_release);
+        try {
+          asio::io_context ioc;
+          websocket::stream<tcp::socket> ws(ioc);
+          ws.next_layer().connect(
+              tcp::endpoint(asio::ip::address_v4::loopback(), port));
+          ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+          beast::flat_buffer buf;
+          beast::error_code ec;
+          ws.read(buf, ec);
+          ws.close(websocket::close_code::normal, ec);
+        } catch (...) {
+          // Expected when BeastServer::stop() closes sockets mid-upgrade.
+          expected_errors.fetch_add(1, std::memory_order_relaxed);
+        }
+      });
+    }
+
+    go.store(true, std::memory_order_release);
+    const auto wait_start = std::chrono::steady_clock::now();
+    while (attempted.load(std::memory_order_acquire) < kClients / 2 &&
+           std::chrono::steady_clock::now() - wait_start <
+               std::chrono::milliseconds(200)) {
+      std::this_thread::yield();
+    }
+    if (round % 3 != 0) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(round % 4));
+    }
+
+    const auto t0 = std::chrono::steady_clock::now();
+    server.stop();
+    const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - t0)
+                             .count();
+    REQUIRE(stop_ms < 2000);
+
+    for (auto& t : threads) {
+      t.join();
+    }
+  }
 }

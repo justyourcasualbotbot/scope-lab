@@ -3,6 +3,7 @@
 # ws::Bus lifecycle wiring.
 
 add_library(ws-sys-transport STATIC
+  "${CMAKE_SOURCE_DIR}/src/details/systems/transport/dispatch_worker_pool.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/transport/static_asset_handler.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/transport/transport_config_schema.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/transport/ws_event_bridge.cpp"

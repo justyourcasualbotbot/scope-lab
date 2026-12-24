@@ -33,10 +33,17 @@ apply_transport_hot_config_diff_item(
     const ws::systems::config::ConfigFieldDiff& diff,
     ws::systems::transport::TransportSettings& next, bool& changed);
 
+struct PortmapExecResult {
+  int exit_code = -1;
+  std::string output;
+};
+
 // Invokes portmap.sh via POSIX fork + execv (NEVER std::system() / shell
-// interpolation). Returns child exit code (3 = portmap not installed).
-[[nodiscard]] int run_portmap_execv(const std::filesystem::path& script_path,
-                                    const std::vector<std::string>& args);
+// interpolation). Captures bounded combined stdout/stderr diagnostics and
+// returns {exit_code, output} (exit_code == 3 means portmap not installed).
+[[nodiscard]] PortmapExecResult run_portmap_execv(
+    const std::filesystem::path& script_path,
+    const std::vector<std::string>& args);
 
 }  // namespace ws::details::transport
 

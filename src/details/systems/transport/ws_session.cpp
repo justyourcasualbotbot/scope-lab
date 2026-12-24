@@ -188,8 +188,11 @@ class WsSessionImpl final
     }
 
     beast::get_lowest_layer(ws_).expires_never();
-    ws_.set_option(
-        websocket::stream_base::timeout::suggested(beast::role_type::server));
+    ws_.set_option(websocket::stream_base::timeout{
+        .handshake_timeout = std::chrono::seconds(30),
+        .idle_timeout = websocket::stream_base::none(),
+        .keep_alive_pings = false,
+    });
     ws_.read_message_max(kMaxClientMessageBytes);
     ws_.set_option(
         websocket::stream_base::decorator([](websocket::response_type& res) {

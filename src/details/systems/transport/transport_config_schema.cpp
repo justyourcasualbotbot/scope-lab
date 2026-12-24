@@ -4,7 +4,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <array>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -403,12 +406,52 @@ std::optional<HotConfigRejection> apply_transport_hot_config_diff_item(
   return reject("Unsupported hot-reload field '" + diff.field_path + "'");
 }
 
-int run_portmap_execv(const std::filesystem::path& script_path,
-                      const std::vector<std::string>& args) {
+namespace {
+
+[[nodiscard]] std::string drain_pipe_bounded(int fd, std::size_t max_bytes) {
+  std::string captured;
+  std::array<char, 512> buf{};
+  while (true) {
+    const ssize_t n = ::read(fd, buf.data(), buf.size());
+    if (n > 0) {
+      const auto count = static_cast<std::size_t>(n);
+      if (captured.size() < max_bytes) {
+        const std::size_t avail = max_bytes - captured.size();
+        captured.append(buf.data(), std::min(count, avail));
+      }
+      continue;
+    }
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    break;
+  }
+  return captured;
+}
+
+[[nodiscard]] int wait_for_child(pid_t pid) {
+  int status = 0;
+  while (::waitpid(pid, &status, 0) < 0) {
+    if (errno == EINTR) {
+      continue;
+    }
+    return -1;
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+}  // namespace
+
+PortmapExecResult run_portmap_execv(const std::filesystem::path& script_path,
+                                    const std::vector<std::string>& args) {
+  constexpr std::size_t kMaxPortmapOutputBytes = 4096U;
   std::error_code ec;
   if (script_path.empty() ||
       !std::filesystem::is_regular_file(script_path, ec)) {
-    return kPortmapExitNotInstalled;
+    return PortmapExecResult{
+        .exit_code = kPortmapExitNotInstalled,
+        .output = "portmap script not found",
+    };
   }
 
   std::vector<std::string> storage;
@@ -426,35 +469,44 @@ int run_portmap_execv(const std::filesystem::path& script_path,
   }
   argv.push_back(nullptr);
 
+  std::array<int, 2> pipe_fds{-1, -1};
+  if (::pipe2(pipe_fds.data(), O_CLOEXEC) != 0) {
+    return PortmapExecResult{.exit_code = -1, .output = {}};
+  }
+
   const pid_t pid = ::fork();
   if (pid < 0) {
-    return -1;
+    ::close(pipe_fds[0]);
+    ::close(pipe_fds[1]);
+    return PortmapExecResult{.exit_code = -1, .output = {}};
   }
   if (pid == 0) {
-    const int dev_null = ::open("/dev/null", O_RDWR);
+    ::close(pipe_fds[0]);
+    const int dev_null = ::open("/dev/null", O_RDONLY);
     if (dev_null >= 0) {
       ::dup2(dev_null, STDIN_FILENO);
-      ::dup2(dev_null, STDOUT_FILENO);
-      ::dup2(dev_null, STDERR_FILENO);
       if (dev_null > STDERR_FILENO) {
         ::close(dev_null);
       }
+    }
+    ::dup2(pipe_fds[1], STDOUT_FILENO);
+    ::dup2(pipe_fds[1], STDERR_FILENO);
+    if (pipe_fds[1] > STDERR_FILENO) {
+      ::close(pipe_fds[1]);
     }
     ::execv("/bin/bash", argv.data());
     ::_exit(127);
   }
 
-  int status = 0;
-  while (::waitpid(pid, &status, 0) < 0) {
-    if (errno == EINTR) {
-      continue;
-    }
-    return -1;
-  }
-  if (WIFEXITED(status)) {
-    return WEXITSTATUS(status);
-  }
-  return -1;
+  ::close(pipe_fds[1]);
+  const std::string captured =
+      drain_pipe_bounded(pipe_fds[0], kMaxPortmapOutputBytes);
+  ::close(pipe_fds[0]);
+
+  return PortmapExecResult{
+      .exit_code = wait_for_child(pid),
+      .output = std::string(trim_ascii(captured)),
+  };
 }
 
 }  // namespace ws::details::transport

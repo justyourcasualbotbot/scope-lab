@@ -529,3 +529,33 @@
   - `bench-release` (`./scripts/bench.sh`): **PASS** (`acquisition_bench`: `10,600.4 MS/s` analog, `9,305.6 MS/s` digital, `4,074.0 MS/s` RLE, `0` allocs; `ws_encode_bench`: `min 2.560 us`, `median 2.620 us`, `p95 2.659 us` [`0.003 ms`] vs `<= 10.0 ms` CI ceiling)
   - UI wire codegen / Biome + `tsc` / Vite build (`4.43 KB / 250 KB`) / Vitest (`4/4`): **PASS**
 - **Handoff:** `tmp/handoff/2.1.3.md`
+
+
+---
+
+## Stage `2.1` Gate 3.5 Fixes — All 13 Verified `ACCEPT` Findings (`2026-12-24`)
+
+- **Scope:** Resolved all 13 verified `ACCEPT` findings (`BLOCKER=2, MAJOR=5, MINOR=6`) from `tmp/handoff/gate3_5_stage_2_1_triage.md` across `ws-sys-transport`, `scope_lab_transport_core`, wire schemas, unit/security suites, and the Stage `2.1` Gate-4 checklist:
+  1. **Non-blocking `io_context` + bounded `DispatchWorkerPool` + async HTTP/raw writes (`dispatch_worker_pool.{h,cpp}`, `http_stream_helpers.h`, `beast_server.cpp`, `uds_server.cpp`, `src/systems/transport/CMakeLists.txt`):** Offloaded blocking `ApiDispatcher::dispatch()`, static UI file reads, and `64 KiB` `/raw` stream chunk reads onto bounded `DispatchWorkerPool` (`12` workers / `128` queue on TCP/TLS; `8` workers / `64` queue on UDS, returning `503 QueueFull` `ApiError` when saturated). Replaced all synchronous `http::write()` / `http::write_header()` calls with `http::async_write()` / `http::async_write_header()` / `asio::async_write()` with per-write `30 s` deadlines (`expires_after()` on TCP/TLS; paired `asio::steady_timer` on UDS) and RAII `RawCaptureStreamInfo` cleanup on EOF, error, timeout, or `force_close()`.
+  2. **Race-free WS upgrade & atomic `stop()` session handoff (`beast_server.cpp`, `uds_server.cpp`):** Stored immutable `const asio::any_io_executor strand_` on `HttpConnection`/`UdsConnection`, guarded `stream_` in `force_close()` via strand-only `stream_transferred_`, and unified `stopping_sessions` + `http_conns` + `ws_sessions` under `sessions_mutex` (`transition_http_to_ws()` returns `false` if stopping, triggering `session->close("shutdown")` instead of `session->start()`).
+  3. **Binary `SCPF` analog channel cap (`binary_ws_codec.cpp`):** Rejected `PreviewEnvelopeReady` with `env.analog.size() > 4` before indexing fixed stack arrays.
+  4. **IPv4-against-IPv6 CIDR hardening (`auth_middleware.cpp`):** Required `cidr.prefix_len >= 96U && is_ipv4_mapped_v6(cidr.network)` before matching plain IPv4 peers against IPv6 CIDRs (`::/64`, `::/80`, `::/0` no longer match IPv4, while `::ffff:192.168.1.0/120` still matches).
+  5. **Fail-closed `remote_endpoint()` error handling (`beast_server.cpp`):** Closed accepted sockets immediately on `remote_endpoint()` failure instead of synthesizing `"127.0.0.1"`.
+  6. **`POST /api/v1/lock/force-release` auth enforcement (`auth_middleware.{h,cpp}`, `api_dispatcher.cpp`, `tests/stage_2_1_user_test.md`):** Added `AuthRequestMeta::require_uds_or_bearer` for `RouteKind::LockForceRelease` so unauthenticated HTTP returns `401 Unauthorized` even in `local` mode while UDS (`0660`) and Bearer-authenticated HTTP succeed (`200 OK`).
+  7. **Valid `HTTP/1.1 499 Client Closed Request` status serialization (`http_stream_helpers.h`):** Replaced `http::int_to_status()` with `res.result(static_cast<unsigned>(status))` + explicit `"Client Closed Request"` reason phrase for `499` (`HardwareErrorCode::CaptureAborted`).
+  8. **Single WS heartbeat owner (`ws_session.cpp`):** Replaced Beast `timeout::suggested(server)` (300 s idle timeout + duplicate keep-alive pings) with explicit `{handshake_timeout = 30s, idle_timeout = none(), keep_alive_pings = false}` so `heartbeat_timer_` owns heartbeats up to `600 s`.
+  9. **Strict WS ping `client_ts_ms` requirement (`ws_event_bridge.cpp`):** Rejected `{"type":"ping"}` missing `client_ts_ms` with `BadRequest`.
+  10. **`LockRequest.holder_id` schema parity (`schemas/api.schema.json`, regenerated `ui/src/types/generated/api.ts`):** Updated `LockRequest.required` to `["action", "holder_id"]` and regenerated TS wire types via `./scripts/generate_ui.sh`.
+  11. **Single `"config.changed"` WS frame on `config/ui.json` hot-reload (`transport_system.cpp`):** Bridged `cfg::UiConfigUpdated` only when `ev.diffs.empty()` (degraded-only reloads) so normal field edits emit exactly one `"config.changed"` via `cfg::ConfigChanged`.
+  12. **`portmap` owner diagnostics & exit-3 warning (`transport_config_schema.{h,cpp}`, `transport_system.cpp`):** Captured bounded combined `stdout`/`stderr` over an `O_CLOEXEC` pipe in `run_portmap_execv()`, appended trimmed owner diagnostics to `PortmapCollision` errors, and emitted a clear `std::cerr` warning on exit `3` (`kPortmapExitNotInstalled`).
+  13. **Regression coverage (`dispatcher_auth_codec_test.cpp`, `transport_security_fuzz_test.cpp`):** Added automated unit and live-wire/TSan/ASan tests for `504 RequestTimeout`, 5-channel `PreviewEnvelopeReady` rejection, non-mapped IPv6 CIDR rejection, `lock/force-release` auth matrix, live `HTTP/1.1 499 Client Closed Request`, single `ui.json` `"config.changed"`, missing ping `client_ts_ms`, `portmap` owner diagnostics, >4 concurrent slow captures non-starvation, stalled TCP/UDS `/raw` `stop() < 2 s` + RAII stream cleanup, and concurrent WS-upgrade + `stop()` TSan stress.
+- **Verification (Full Stage `2.1` Gates 1–3 via `./scripts/ci.sh deep`, `0` warnings):**
+  - Host isolated `PORTMAP_HOME` claim/collision/release: **PASS** (collision refused exit `1`; host registry untouched)
+  - `./scripts/lint.sh` + `./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json`, host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `112/112` tests)
+  - `debug`: **PASS** (`0` warnings, `112/112` tests; `5/5` integration, `11/11` security)
+  - `minimal` (`0` plugins): **PASS** (`0` warnings, `109/109` tests)
+  - `dev-asan` (ASan+UBSan+LSan): **PASS** (`0` warnings, `112/112` tests, `0` leaks / `0` UB)
+  - `dev-tsan` (TSan): **PASS** (`0` warnings, `112/112` tests, `0` data races)
+  - `bench-release` (`./scripts/bench.sh`): **PASS** (`acquisition_bench`: `10,391.7 MS/s` analog, `10,555.5 MS/s` analog raw, `9,118.1 MS/s` digital envelope, `4,353.6 MS/s` RLE, `0` allocs; `ws_encode_bench`: `min 2.160 us`, `median 2.200 us`, `p95 2.230 us` [`0.002 ms`] vs `<= 10.0 ms` CI ceiling)
+  - UI wire codegen determinism / Biome + `tsc` / Vite build (`4.43 KB / 250 KB`) / Vitest (`4/4`): **PASS**
+  - Cold-consumer dry-run (`tests/stage_2_1_user_test.md` all 7 blocks, incl. unauth HTTP `401` + UDS `200` on `/api/v1/lock/force-release`): **PASS** (`tmp/sandbox/stage_2_1/` removed)

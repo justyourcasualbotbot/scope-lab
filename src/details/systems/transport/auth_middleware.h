@@ -30,6 +30,7 @@ struct AuthRequestMeta {
   std::string_view origin_header;
   std::string_view authorization_header;
   bool is_public_boot_route = false;
+  bool require_uds_or_bearer = false;
 };
 
 struct WsTicket {

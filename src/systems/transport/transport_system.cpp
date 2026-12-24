@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -384,8 +385,21 @@ struct TransportSystem::Impl {
         !r.has_value()) {
       return r;
     }
-    if (auto r = subscribe_ws_bridge<cfg::UiConfigUpdated>(
-            ctrl_ep, handles, "uicfg", &tx::build_ws_ui_config_updated_event);
+    // Normal field edits on config/ui.json emit both ConfigChanged and
+    // UiConfigUpdated; bridge UiConfigUpdated only when diffs is empty
+    // (degraded/unknown-key-only reloads) so clients receive exactly one
+    // config.changed WS event per reload.
+    if (auto r = add(bus.subscribe<cfg::UiConfigUpdated>(
+            ctrl_ep,
+            [this](const ws::EventEnvelope<cfg::UiConfigUpdated>& env) {
+              if (!env.payload.diffs.empty()) {
+                return;
+              }
+              broadcast_json_event(tx::build_ws_ui_config_updated_event(
+                  env.payload,
+                  format_bus_correlation_id(env.meta.correlation_id, "uicfg"),
+                  current_wall_timestamp_ns()));
+            }));
         !r.has_value()) {
       return r;
     }
@@ -401,6 +415,41 @@ struct TransportSystem::Impl {
       return r;
     }
     return {};
+  }
+
+  [[nodiscard]] std::expected<bool, std::string> claim_portmap_if_enabled(
+      std::uint16_t http_port) const {
+    if (!options.enable_portmap || !options.enable_tcp || http_port == 0U) {
+      return false;
+    }
+    const auto pm =
+        run_portmap_execv(options.portmap_script_path,
+                          {"claim", "--app", std::string(kPortmapAppName),
+                           "--port", std::to_string(http_port), "--pid",
+                           std::to_string(::getpid()), "--no-prompt"});
+    if (pm.exit_code == 0) {
+      return true;
+    }
+    if (pm.exit_code == kPortmapExitNotInstalled) {
+      std::cerr << "[transport] WARNING: portmap is unavailable; port "
+                << http_port << " is unregistered";
+      if (!pm.output.empty()) {
+        std::cerr << " (" << pm.output << ")";
+      }
+      std::cerr << '\n';
+      return false;
+    }
+    std::string detail = "portmap claim failed for scope-lab-api port " +
+                         std::to_string(http_port) + " (exit " +
+                         std::to_string(pm.exit_code) + ")";
+    if (!pm.output.empty()) {
+      detail += ": ";
+      detail += pm.output;
+    }
+    const TransportError err =
+        ws::make_error(TransportErrorCode::PortmapCollision, std::move(detail),
+                       std::string(kSystemName));
+    return std::unexpected(format_transport_error(err));
   }
 
   void release_portmap_if_claimed(bool was_claimed) const {
@@ -695,25 +744,11 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
                                 std::move(msg), "TransportSystem::start");
   };
 
-  if (impl_->options.enable_portmap && impl_->options.enable_tcp &&
-      active_settings.http_port != 0U) {
-    const int rc =
-        run_portmap_execv(impl_->options.portmap_script_path,
-                          {"claim", "--app", std::string(kPortmapAppName),
-                           "--port", std::to_string(active_settings.http_port),
-                           "--pid", std::to_string(::getpid()), "--no-prompt"});
-    if (rc == 0) {
-      portmap_claimed = true;
-    } else if (rc != kPortmapExitNotInstalled) {
-      const TransportError err =
-          ws::make_error(TransportErrorCode::PortmapCollision,
-                         "portmap claim failed for scope-lab-api port " +
-                             std::to_string(active_settings.http_port) +
-                             " (exit " + std::to_string(rc) + ")",
-                         std::string(kSystemName));
-      return fail_start(format_transport_error(err));
-    }
+  auto pm_res = impl_->claim_portmap_if_enabled(active_settings.http_port);
+  if (!pm_res.has_value()) {
+    return fail_start(std::move(pm_res.error()));
   }
+  portmap_claimed = *pm_res;
 
   std::uint16_t bound_port = 0U;
   if (impl_->options.enable_tcp) {

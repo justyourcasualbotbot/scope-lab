@@ -539,7 +539,7 @@
       "description": "Request payload for POST /api/v1/lock.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["action"],
+      "required": ["action", "holder_id"],
       "properties": {
         "action": { "$ref": "#/definitions/LockAction" },
         "holder_id": { "type": "string", "minLength": 1 },
