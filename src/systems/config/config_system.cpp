@@ -2,7 +2,6 @@
 #include <ws/config/config_loader.h>
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -19,10 +18,15 @@
 #include <variant>
 #include <vector>
 
+#include "details/common/config_helpers.h"
 #include "details/systems/config/file_watcher.h"
 
 namespace ws::systems::config {
 namespace {
+
+using ws::details::common::extract_error_field_path;
+using ws::details::common::extract_tier1_values;
+using ws::details::common::parse_json_object_string;
 
 constexpr std::string_view kSystemName = "config";
 constexpr std::string_view kSystemVersion = "0.1.0";
@@ -54,78 +58,6 @@ struct ChangedTargets {
   bool ui_changed = false;
   std::set<std::string> systems;
 };
-
-[[nodiscard]] std::string_view trim_ascii(std::string_view sv) noexcept {
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
-    sv.remove_prefix(1);
-  }
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
-    sv.remove_suffix(1);
-  }
-  return sv;
-}
-
-[[nodiscard]] ConfigResult<nlohmann::json> parse_json_object_string(
-    std::string_view text, std::string_view source) {
-  const std::string_view trimmed = trim_ascii(text);
-  if (trimmed.empty()) {
-    return nlohmann::json::object();
-  }
-  try {
-    nlohmann::json parsed = nlohmann::json::parse(trimmed);
-    if (!parsed.is_object()) {
-      return ws::unexpected_error(
-          ConfigErrorCode::TypeMismatch,
-          "Configuration override payload must be a JSON object",
-          std::string(source));
-    }
-    return parsed;
-  } catch (const nlohmann::json::exception& ex) {
-    return ws::unexpected_error(
-        ConfigErrorCode::ParseError,
-        std::string("Failed to parse JSON: ") + ex.what(), std::string(source));
-  }
-}
-
-[[nodiscard]] ConfigResult<nlohmann::json> extract_tier1_values(
-    const nlohmann::json& doc, std::string_view source) {
-  if (!doc.is_object()) {
-    return ws::unexpected_error(ConfigErrorCode::TypeMismatch,
-                                "System config root must be a JSON object",
-                                std::string(source));
-  }
-  if (const auto it = doc.find("values"); it != doc.end()) {
-    if (!it->is_object()) {
-      return ws::unexpected_error(
-          ConfigErrorCode::TypeMismatch,
-          "System config 'values' section must be a JSON object",
-          std::string(source));
-    }
-    return *it;
-  }
-  return doc;
-}
-
-[[nodiscard]] std::string extract_error_field_path(std::string_view system_name,
-                                                   const ConfigError& error) {
-  if (error.message.has_value()) {
-    constexpr std::string_view kKeyPrefix = "key '";
-    const auto pos = error.message->find(kKeyPrefix);
-    if (pos != std::string::npos) {
-      const auto start = pos + kKeyPrefix.size();
-      const auto end = error.message->find('\'', start);
-      if (end != std::string::npos && end > start) {
-        std::string path(system_name);
-        path.push_back('.');
-        path.append(error.message->substr(start, end - start));
-        return path;
-      }
-    }
-  }
-  return std::string(system_name);
-}
 
 [[nodiscard]] std::optional<std::string> validate_watch_poll_ms(
     const nlohmann::json& val) {
@@ -624,18 +556,6 @@ void diff_json_trees_recursive(std::string_view system_name,
   });
 }
 
-[[nodiscard]] std::filesystem::path infer_project_root_from_system_config(
-    const std::filesystem::path& config_path) {
-  const auto systems_dir = config_path.parent_path();
-  if (systems_dir.filename() == "systems") {
-    const auto config_dir = systems_dir.parent_path();
-    if (config_dir.filename() == "config") {
-      return config_dir.parent_path();
-    }
-  }
-  return {};
-}
-
 [[nodiscard]] std::filesystem::path infer_project_root_from_app_config(
     const std::filesystem::path& app_config_path) {
   auto parent = app_config_path.parent_path();
@@ -995,7 +915,7 @@ struct ConfigSystem::Impl {
     }
 
     if (base_dir.empty()) {
-      base_dir = infer_project_root_from_system_config(config_path);
+      base_dir = ws::details::common::project_root_of(config_path);
     }
     const ConfigSystemSettings next_settings = extract_settings(*loaded_self);
     const std::filesystem::path ui_path = resolve_config_path(

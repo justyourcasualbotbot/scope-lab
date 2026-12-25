@@ -411,3 +411,289 @@
   - `scripts/test.sh clang-tidy`: **PASS** (`81/81` Clang 21 tests).
   - `scripts/bench.sh`: **PASS** (`0` hot-path allocs; `10,356.4 MS/s` analog / `10,513.0 MS/s` analog raw / `9,033.7 MS/s` digital envelope / `4,183.8 MS/s` digital RLE).
   - Doc link & path hygiene audit: **PASS** (`0` broken relative Markdown links and `0` host absolute paths across all modified files).
+
+---
+
+## Pre-Phase-2 Spec Sync & Project Plan Alignment (`2026-12-18`)
+
+- **Scope:**
+  - **Core tech specs (`docs/{base_tech_spec,cpp23_tech_spec,system_architecture_spec,typescript_tech_spec,web_ui_tech_spec}.md`):** Replaced all 5 specs verbatim from the updated spec library (`0664`, verified byte-for-byte via `cmp`/`sha256sum`; `0` stray duplicates).
+  - **Wire `ApiError.severity` contract (`schemas/common.schema.json`, `ui/src/types/generated/{common,ws_events}.ts`, `docs/api_projection.md`):** Replaced `ApiError.recoverable: boolean` with 3-level `severity: "recoverable" | "degraded" | "fatal"`, regenerated TypeScript wire types deterministically via `scripts/generate_ui.sh`, and updated `docs/api_projection.md` §5 example & prose.
+  - **3-root `app/main.cpp` isolation (`CMakeLists.txt`, `cmake/generate_user_types.cmake`):** Removed `systems/config/config_types.h` from `SCOPED_USER_TYPE_HEADERS` (leaving `hardware_types.h`, `acquisition_types.h`, `analysis_types.h`) and added a build-time check in `_scope_lab_verify_user_type_includes` rejecting any `#include <ws/...>` / `#include "ws/..."` not under `ws/error/` (or containing `..`). Zero Phase 1 tests required adjustment.
+  - **Single authoritative manifest per dependency (`deps.json`, `schemas/deps.schema.json`, `scripts/lint.sh`, `AGENTS.md`, `docs/dev/README.md`, `ui/package.json`, `ui/pnpm-lock.yaml`):** Removed duplicate `ws-error-typescript` from `deps.json` `ws_libs`, added top-level `"native_manifests": { "ui": "ui/package.json" }`, updated `schemas/deps.schema.json` and `scripts/lint.sh` to enforce zero duplicate TS `ws_libs` and valid relative `native_manifests` paths, and switched `ui/package.json` `ws-error-typescript` pin from raw SHA to tag `#v0.1.0` (refreshed `ui/pnpm-lock.yaml` cleanly in `cpp23-web`, resolving to exact commit `6125847da2e3b09c8d0ee5c4a945d7641cc53d9d` and passing `--frozen-lockfile`).
+  - **Project plan alignment (`docs/project_plan.md`):** Called out `ApiError.severity` in Tasks `2.1.2`, `2.2.1`, `3.1.1`, `3.1.2`; enforced 3-root include isolation in Stage `2.2` / Task `2.2.1`; added mandatory **Library Lifecycle Review** to Global Plan Invariants and Phase Gates `2.2`, `3.2`, `4.1`, `5.2`; inlined all WCAG 2.2 AA, Hardware Pre-Flight Setup Checklist, and 9 HIL check items so `0` residual `§` pointers remain in Phase 2–5 briefs (lines 316+); documented accepted Phase-0/1 baselines (`timestamp_ns`, `ui/src/types/generated/`, `ws-*-cpp23` `v0.2.0` + `cpp23-web` pins).
+- **Verification:**
+  - `./scripts/ci.sh fast`: **PASS** (`140s`, `0` warnings; `scripts/lint.sh` [Clang 21 + `clang-tidy`], `debug` `81/81`, `minimal` `78/78`, `dev-asan` `81/81`, `dev-tsan` `81/81`, UI codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
+  - Schema & policy checks: Draft 2020-12 validation of `deps.json` against `schemas/deps.schema.json` **PASS**; `cmake -P` negative/positive tests on `_scope_lab_verify_user_type_includes` **PASS** (`ws/error/error.h` accepted; `ws/config/*`, `ws/bus/*`, `ws/error/../*` rejected); `111/111` relative Markdown links valid across `docs/`/`README.md`/`AGENTS.md`; `0` residual `§` pointers in `docs/project_plan.md` lines 316+.
+
+
+---
+
+## Pre-Phase-2 Tech Debt Step 1 — Extract `src/details/common/` Internal Helpers (`2026-12-18`)
+
+- **Scope:** Resolved Tech Debt Backlog Item #1 ahead of Phase 2 (`TransportSystem` / `scope-cli`) with zero edits to `include/user/` or `include/system/` and zero behavioral changes to Phase 1 systems or plugins:
+  - **Header-only internal utilities (`ws::details::common`):**
+    - `src/details/common/string_helpers.h`: stdlib-only (`<string_view>`) `constexpr` `trim_ascii()` (`' '`, `'\t'`, `'\r'`, `'\n'`).
+    - `src/details/common/json_helpers.h`: `<nlohmann/json.hpp>` + `string_helpers.h` only (zero `ws-config` dependency) non-throwing `parse_json_int()` (strict signed 64-bit bounds check rejecting `UINT64_MAX`, booleans, floats, and strings), `parse_json_bool()`, and `parse_json_non_empty_string_array()`.
+    - `src/details/common/config_helpers.h`: `parse_json_object_string()`, `extract_tier1_values()`, `load_merged_system_config()` (with GCC 15 `std::optional<nlohmann::json>{std::in_place, ...}` wrapping), and `extract_error_field_path()`.
+  - **Mechanical call-site migration (7 files):** Removed duplicated local anonymous-namespace helpers and unused `<cctype>` includes across `src/plugins/{basic_voltage,timing_edges,gpio_events}.cpp` (`string_helpers.h` only), `src/systems/config/config_system.cpp`, `src/systems/analysis/analysis_system.cpp`, and CODEOWNERS-protected `src/systems/{hardware/hardware_system,acquisition/acquisition_system}.cpp` (net ~440 duplicated lines removed across the 7 call sites).
+  - **Focused unit tests & compile-time isolation guardrail (`CMakeLists.txt`, `tests/unit/common/{common_no_config_test,common_helpers_test}.cpp`):** Added 8 new Catch2 test cases (`81 -> 89` in full presets, `78 -> 86` in `minimal`), including `scope_lab_common_no_config_test` linking only `nlohmann_json::nlohmann_json` + `Catch2::Catch2WithMain` (no `ws::config`) to enforce `string_helpers.h`/`json_helpers.h` isolation at compile time.
+  - **Backlog tracking (`docs/project_plan.md`):** Marked Tech Debt Backlog Item #1 as resolved while leaving Items #2–#4 intact.
+- **Verification:**
+  - `./scripts/ci.sh fast`: **PASS** (`73s`, `0` warnings; `scripts/lint.sh` [Clang 21 + `clang-tidy --warnings-as-errors=*`], `debug` `89/89`, `minimal` `86/86`, `dev-asan` `89/89`, `dev-tsan` `89/89`, UI codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
+  - `./scripts/test.sh clang-tidy`: **PASS** (`89/89` Clang 21 tests).
+  - `./scripts/lint.sh` & `./scripts/lint_ui.sh`: **PASS** (`0` warnings, `0` host absolute paths, `0` duplicate helper definitions remaining outside `src/details/common/`).
+
+
+---
+
+## Pre-Phase-2 Tech Debt Step 2 — CI Hardening, Lint Coverage, `pnpm` Store Alignment & Backlog Update (`2026-12-18`)
+
+- **Scope:** Resolved Tech Debt Backlog Item #2 and hardened CI/scripts ahead of Phase 2 (`TransportSystem` / `scoped` / `scope-cli`):
+  - **Local composite actions:**
+    - `.github/actions/checkout-ws-libs/action.yml`: parses pinned `cpp23` entries from `deps.json` (failing loud if the expected `{"ws-error-cpp23", "ws-config-cpp23", "ws-bus-cpp23"}` set ever drifts) and runs `actions/checkout@v4` with zero hardcoded `v0.2.0` refs anywhere in `.github/`.
+    - `.github/actions/setup-ccache/action.yml`: restores/saves job-scoped `${{ github.workspace }}/.ccache` via `actions/cache@v4`, installs `ccache` cleanly inside root CI containers when absent, exports `CCACHE_*` + `CMAKE_CXX_COMPILER_LAUNCHER=ccache` into `$GITHUB_ENV` (gracefully skipping if unavailable), and zeroes per-run stats.
+  - **CI workflow hardening (`.github/workflows/ci.yml`):** Pinned all 8 jobs from `:latest` to immutable `ghcr.io/ws-workspaces/cpp23-web:sha-30292ff`, replaced 21 hardcoded `ws-libs` checkout steps across the 7 C++ jobs with `./.github/actions/checkout-ws-libs`, added distinct `./.github/actions/setup-ccache` keys across all 7 C++ jobs, and added `actions/cache@v4` for `${{ env.pnpm_config_store_dir }}` in `fast-ui` and `deep-ui-e2e`.
+  - **Lint coverage (`scripts/lint.sh`):** Added `"app"` to the forbidden-host-path scan loop and updated `clang-format` directory discovery to check existing directories in `app include src tests` dynamically (ready for Stage `2.2` `app/main.cpp`).
+  - **`pnpm` store alignment (`scripts/_in_workspace.sh`, `scripts/{generate,lint,build,test,dev}_ui.sh`):** Added `resolve_pnpm_store_dir()` (preserving explicit `pnpm_config_store_dir` overrides, defaulting to `$WS_ROOT/ws-cache/pnpm` when writable, and falling back to `/tmp/.pnpm-store`) and wired all 5 UI wrappers to `export pnpm_config_store_dir="$(resolve_pnpm_store_dir)"`.
+  - **Backlog tracking (`docs/project_plan.md`):** Moved Backlog Items #1 and #2 into a concise `Resolved` subsection and added the 3 additional >1,000-line files (`hardware_worker.cpp`, `analysis_system.cpp`, `acquisition_types.h`) to open Backlog Item #3.
+- **Verification:**
+  - YAML validation & hygiene (`.github/workflows/ci.yml`, `.github/actions/{checkout-ws-libs,setup-ccache}/action.yml`): **PASS** (`PyYAML`, `0` hardcoded `v0.2.0` or `:latest` refs in `.github/`, `8/8` jobs pinned to `sha-30292ff`, `7/7` `checkout-ws-libs` & distinct `setup-ccache` keys, `2/2` `pnpm` cache jobs, positive + negative `deps.json` pin-extraction dry-run, `setup-ccache` `bash -n`).
+  - `bash -n` on all 7 modified `scripts/*.sh` & `resolve_pnpm_store_dir` matrix (explicit override -> `/custom/store`, inside `cpp23-web` -> `/ws/ws-cache/pnpm`, missing/unwritable `WS_ROOT` -> `/tmp/.pnpm-store`): **PASS**.
+  - `./scripts/ci.sh fast`: **PASS** (`10s`, `0` warnings; `scripts/lint.sh`, `debug` `89/89`, `minimal` `86/86`, `dev-asan` `89/89`, `dev-tsan` `89/89`, UI wire-codegen clean-diff / Biome / `tsc` / Vite build `4.43 KB / 250 KB` / Vitest `4/4`).
+  - `./scripts/lint.sh` & `./scripts/lint_ui.sh`: **PASS** (`0` warnings, `0` host absolute paths).
+
+
+---
+
+## Spec Sync & Multi-Display Contract Alignment — Pre-Stage `2.1` (`2026-12-19` / `2026-12-23`)
+
+- **Specs synced (`docs/`):** Updated `docs/base_tech_spec.md` and `docs/web_ui_tech_spec.md` verbatim from the shared tech-specs library (all 5 core specs verified byte-identical).
+- **Docs aligned:** Updated `docs/project_understanding.md` (§9.2 `D1–D22`, adding `D22` Multi-Display Contract + updated `D19` Viewport Min/Max & Transition Matrix + `docs/ui-blueprints/` reference), `docs/testing_spec.md` (§1–§4.2.1, §7, §9.5), and `docs/project_plan.md` (Global Plan Invariants and UI Stages `3.1`, `3.2`, `5.2`) for `base_tech_spec.md` §9/§13 (default testing workflow: Gate 3.5 + Gate 4A/4B no-redundancy & doc-clarity checks) and `web_ui_tech_spec.md` §10.6/§12 (6-band D22 Multi-Display Contract `1, 2, 3a, 3b, 4, 5`, `320px` WCAG 1.4.10 reflow floor, explicit `/ui-design-blueprint` inputs ahead of `3.1.2`/`3.2.1`/`5.2.1`, `shell/` vs. `@container`, Tier-2 clamping, and inlined exact `W×H` min/max & transition-sweep bounds with `0` residual `§` pointers in Phase 2–5 briefs).
+
+
+---
+
+## Task `2.1.1` — Portable Linux OS Shims (`src/details/platform/`) & `TransportSystem` Public Types/Header (`2026-12-23`)
+
+- **Scope:** Implemented portable Linux OS shims (`scope_lab_platform` / `scope_lab::platform`) and `TransportSystem` public contracts ahead of Tasks `2.1.2` and `2.1.3`:
+  - **OS shims (`src/details/platform/{platform.h,linux/platform_linux.cpp,CMakeLists.txt}`):** Move-only RAII `eventfd`-backed `SignalWakeup` with strictly async-signal-safe `SIGINT`/`SIGTERM` handlers (single-owner slot with `EBUSY` duplicate rejection, lock-free `std::atomic<int>` signal/fd bridge, monotonic `poll` `wait_for`/`wait` with `EINTR` handling, `notify`, `reset`, and `native_fd`), UDS fallback resolver `resolve_default_uds_path()` (`/run/scoped/scoped.sock` -> `$XDG_RUNTIME_DIR/scoped/scoped.sock` -> `<tmp_root>/scoped-<uid>/scoped.sock` with `0700` private dir creation and `UdsPathResolutionEnv` test injection), `parse_octal_mode()`, symlink-refusing `apply_uds_permissions()`/`apply_uds_permissions_0660()`, and `default_node_id()`.
+  - **Public transport contracts (`include/system/systems/transport/{transport_types.h,transport_system.h}`, `CMakeLists.txt`):** Registered strictly self-contained `transport_types.h` (stdlib + `<ws/error/error.h>` only) in `SCOPED_USER_TYPE_HEADERS` for verbatim `user_types.h` concatenation, defining all 11 `TransportErrorCode` values, 3-level `ApiErrorSeverity`, HTTP status mapping, `TransportMode`, 18-field `TransportSettings`, endpoint/client/status DTOs, and bus messages (`GetTransportStatus`, `TransportStarted`, `TransportClientConnected`, `TransportClientDisconnected`), alongside Pimpl `TransportSystem final : public ws::systems::ISystem` and `TransportSystemOptions`.
+  - **Unit tests (`tests/unit/transport/platform_test.cpp`):** Added 7 Catch2 test cases (`scope_lab_platform_test`) verifying `SignalWakeup` notify/timeout/reset/poll/move/TSan cross-thread wake/real `SIGTERM` delivery & slot ownership, `resolve_default_uds_path` fallback chain inside `mkdtemp`, `parse_octal_mode` + `apply_uds_permissions_0660` on a real bound `AF_UNIX` socket + symlink/missing refusal, `default_node_id()`, and full `transport_types.h`/`transport_system.h`/`<user_types.h>` contract + `config/systems/transport.json` parity.
+- **Verification (Gates 1–2):**
+  - `./scripts/lint.sh && ./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `96/96` tests)
+  - `./scripts/build.sh debug && ./scripts/test.sh debug`: **PASS** (`0` warnings, `96/96` tests)
+  - `./scripts/build.sh minimal && ./scripts/test.sh minimal`: **PASS** (`0` warnings, `93/93` tests)
+  - `./scripts/build.sh dev-asan && ./scripts/test.sh dev-asan`: **PASS** (`0` warnings, `96/96` tests, ASan+UBSan+LSan)
+  - `./scripts/build.sh dev-tsan && ./scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `96/96` tests, TSan)
+- **Handoff:** `tmp/handoff/2.1.1.md`
+
+
+---
+
+## Task `2.1.2` — Transport-Agnostic `ApiDispatcher`, `AuthMiddleware`, Binary `SCPF` WS Codec, Golden Wire Fixtures & `ws_encode_bench` (`2026-12-23`)
+
+- **Scope:** Implemented zero-socket `scope_lab_transport_core` (`scope_lab::transport_core`) under `src/details/systems/transport/`, deterministic golden wire fixtures (`tests/fixtures/wire/`), Catch2 unit coverage, and `ws_encode_bench`:
+  - **`AuthMiddleware` (`auth_middleware.{h,cpp}`):** Fail-closed `validate_transport_security_config()` (`relay_client` -> `UnsupportedTransportMode`, `lan` requires token + TLS or `behind_tls_proxy`, `local` loopback-only bind, IPv4/IPv6 CIDR & numeric bounds validation), constant-time OpenSSL `CRYPTO_memcmp` Bearer verification, IPv4/IPv6/IPv4-mapped CIDR allowlist, `Host`/`Origin` DNS-rebinding & ephemeral local port checks, UDS `0660` bypass vs TCP enforcement, public boot route bypass (`/api/v1/ui-config`), and thread-safe 32-byte OpenSSL `RAND_bytes` CSPRNG single-use `ws-ticket` table with injectable `ClockNowFn` and hot-reloadable policy.
+  - **Binary `SCPF` WS Codec (`binary_ws_codec.{h,cpp}`):** Byte-exact Little-Endian `SCPF` v1 40-byte header + 16B scale table + 4B-aligned analog `int16_t` min/max payload + 2B-aligned digital `(low, high, toggle)` envelope payload, `fnv1a_64`, overflow-safe `compute_binary_frame_size`, direct `PreviewEnvelopeReady` encoder overload, and strict untrusted-input decoder.
+  - **Modular `ApiDispatcher` & Wire Layer (`api_error_mapper.{h,cpp}`, `api_wire_json.h`, `api_wire_parse.cpp`, `api_wire_json.cpp`, `api_dispatcher.{h,cpp}`, `api_dispatcher_internal.h`, `api_dispatcher_captures.cpp`):** Mapped all 17 `/api/v1/*` routes onto `ws::Bus` commands (peer-system isolated via `*_types.h` only), strict `additionalProperties: false` request parsing, `RawCaptureStreamInfo` pass-through on `/raw`, fast `is_valid_capture_id` path traversal rejection (`400 InvalidCaptureId`), `max_request_body_bytes` enforcement, `X-Correlation-Id` echo/generation, and structured upstream error preservation (`is_upstream_error()` / `wire_domain()` / `wire_code()`) emitting canonical 3-level `severity` (`"recoverable" | "degraded" | "fatal"`).
+  - **Golden Wire Fixtures (`tests/fixtures/wire/{status.json,capabilities.json,error_lock.json,envelope_frame.bin}`):** Generated directly from `scope_lab_transport_core`, schema-validated against `schemas/{api,common}.schema.json` (`jsonschema 4.19.2` `Draft7Validator`, `0` errors), and verified byte-for-byte / JSON-exact in `tests/unit/transport/dispatcher_auth_codec_test.cpp`.
+  - **Benchmark (`tests/bench/ws_encode_bench.cpp`, wired in root `CMakeLists.txt`):** DCE-proof 4A + 16D × 1,200-bin (`26,504` B) `SCPF` encode benchmark with round-trip decode check and `<= 10.0 ms` CI fail ceiling.
+- **Verification (Gates 1–2 + `bench-release`):**
+  - `./scripts/lint.sh && ./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json` + host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `100/100` tests)
+  - `./scripts/build.sh debug && ./scripts/test.sh debug`: **PASS** (`0` warnings, `100/100` tests)
+  - `./scripts/build.sh minimal && ./scripts/test.sh minimal`: **PASS** (`0` warnings, `97/97` tests)
+  - `./scripts/build.sh dev-asan && ./scripts/test.sh dev-asan`: **PASS** (`0` warnings, `100/100` tests, ASan+UBSan+LSan)
+  - `./scripts/build.sh dev-tsan && ./scripts/test.sh dev-tsan`: **PASS** (`0` warnings, `100/100` tests, TSan)
+  - `./scripts/bench.sh` (`bench-release`): **PASS** (`ws_encode_bench` `min 2.120 us`, `median 2.160 us`, `p95 2.180 us` [`0.002 ms`] vs `<= 5.0 ms` target / `<= 10.0 ms` CI ceiling; `acquisition_bench` `0` hot-path allocs)
+- **Handoff:** `tmp/handoff/2.1.2.md`
+
+---
+
+## Task `2.1.3` — `BeastServer` HTTP/HTTPS/WS, `0660` `UdsServer`, `TransportSystem` (`ws-sys-transport`), Security/Fuzz Suite & Stage `2.1` Gate-4 Checklist (`2026-12-24`)
+
+- **Scope:** Completed Stage `2.1` by implementing live Boost.Beast TCP/TLS/WebSocket and `0660` UDS listeners, full `TransportSystem` `ws::Bus` wiring, mandatory live security + fuzz coverage, and the Stage `2.1` real-wire Gate-4 checklist:
+  - **Modular `ws-sys-transport` (`src/details/systems/transport/{http_stream_helpers.h,static_asset_handler.{h,cpp},transport_config_schema.{h,cpp},ws_event_bridge.{h,cpp},ws_session.{h,cpp},beast_server.{h,cpp},uds_server.{h,cpp}}`, `src/systems/transport/{transport_system.cpp,CMakeLists.txt}`, `CMakeLists.txt`, `CMakePresets.json`):**
+    - `BeastServer` + `WsSession`: plain TCP and native OpenSSL TLS 1.2+ HTTP/HTTPS/WS (`/api/v1/*` -> `ApiDispatcher`, chunked `64 KiB` `/raw` streaming without RAM buffering, `max_request_body_bytes` parser limit -> `400 BadRequest`, public-boot static `ui_dist_dir` serving + SPA fallback with canonical path-traversal confinement, `/ws/stream` upgrade gated by `AuthMiddleware::authorize_ws_upgrade` forbidding `?token=`, strict 1-slot drop-oldest binary `SCPF` preview mailbox, bounded 128-entry JSON text event queue, single strand-serialized write/ping pump, RFC 6455 Ping/Pong heartbeats, and exactly-once disconnect notification).
+    - `UdsServer`: `AF_UNIX` Boost.Beast HTTP/1.1 listener using `ws::details::platform` path fallback, `::lstat` + probe-connect stale-socket cleanup (refusing non-sockets and active listeners), `0660` permissions applied before `listen()`, sharing `ApiDispatcher` (`RequestChannel::Uds`), and unlink on `stop()`.
+    - `TransportSystem`: 18-field `ws::ConfigSchema`, fail-closed security validation (`lan` token + TLS/`behind_tls_proxy`, `relay_client` -> `UnsupportedTransportMode`), safe POSIX `fork`/`execv` `portmap.sh` claim/release, `ws::Bus` event bridge for all 15 `schemas/ws_events.schema.json` topics + `PreviewEnvelopeReady` single-encode fan-out, atomic `ConfigChanged` hot-reload, `NotifyWsClientDisconnected` dispatch for `LeaseLock` grace expiry, and deterministic reverse-order drain on `stop()`. Added `-DBOOST_ASIO_DISABLE_FENCED_BLOCK` to `dev-tsan` in `CMakePresets.json` for GCC 15 + Boost.Asio TSan compatibility.
+  - **Mandatory Security & Fuzz Suite (`tests/security/{ephemeral_tls_cert.h,transport_security_fuzz_test.cpp}`):** Reusable OpenSSL EVP/X509 P-256 ephemeral self-signed cert helper + 8 Catch2 test cases (`LABELS "security"`) verifying live `lan` fail-closed startup, HTTPS + Bearer + SPA traversal, single-use WSS `ws-ticket` replay/expiry/`?token=` rejection, `Host`/`Origin`/`allowed_cidrs` `403` guardrails, `0660` UDS parity + byte-exact chunked `/raw` streaming + lock force-release, WS 1-slot drop-oldest preview mailbox (`frames_dropped > 0`) + heartbeat timeout -> `NotifyWsClientDisconnected` -> `LeaseLock` grace revert, `capture_id` traversal + body-limit enforcement, deterministic malformed HTTP/WS/binary-`SCPF` fuzz corpus, isolated `PORTMAP_HOME` claim/collision/release, and WS event bridge + `ConfigChanged` hot-reload + UDS non-socket refusal.
+  - **Real-Wire Gate-4 Checklist (`tests/stage_2_1_user_test.md`):** Self-contained cold-consumer public-header-only live-transport harness + real-wire `curl`, `0660` UDS, Node 24 WebSocket (`hello` + binary `SCPF` + events), `lan` HTTPS/WSS single-use `ws-ticket` replay, `403` Origin/CIDR, and fail-closed checks (zero Gate-3 redundancy; dry-run green and cleaned up).
+- **Verification (Full Stage `2.1` Gates 1–3 via `./scripts/ci.sh deep`, `51s`, `0` warnings):**
+  - Host isolated `PORTMAP_HOME` claim/collision/release: **PASS** (collision refused exit `1`, host registry untouched)
+  - `./scripts/lint.sh` + `./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json`, host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `108/108` tests)
+  - `debug`: **PASS** (`0` warnings, `108/108` tests; `5/5` integration, `8/8` security)
+  - `minimal` (`0` plugins): **PASS** (`0` warnings, `105/105` tests)
+  - `dev-asan` (ASan+UBSan+LSan): **PASS** (`0` warnings, `108/108` tests, `0` leaks / `0` UB)
+  - `dev-tsan` (TSan): **PASS** (`0` warnings, `108/108` tests, `0` data races)
+  - `bench-release` (`./scripts/bench.sh`): **PASS** (`acquisition_bench`: `10,600.4 MS/s` analog, `9,305.6 MS/s` digital, `4,074.0 MS/s` RLE, `0` allocs; `ws_encode_bench`: `min 2.560 us`, `median 2.620 us`, `p95 2.659 us` [`0.003 ms`] vs `<= 10.0 ms` CI ceiling)
+  - UI wire codegen / Biome + `tsc` / Vite build (`4.43 KB / 250 KB`) / Vitest (`4/4`): **PASS**
+- **Handoff:** `tmp/handoff/2.1.3.md`
+
+
+---
+
+## Stage `2.1` Gate 3.5 Fixes — All 13 Verified `ACCEPT` Findings (`2026-12-24`)
+
+- **Scope:** Resolved all 13 verified `ACCEPT` findings (`BLOCKER=2, MAJOR=5, MINOR=6`) from `tmp/handoff/gate3_5_stage_2_1_triage.md` across `ws-sys-transport`, `scope_lab_transport_core`, wire schemas, unit/security suites, and the Stage `2.1` Gate-4 checklist:
+  1. **Non-blocking `io_context` + bounded `DispatchWorkerPool` + async HTTP/raw writes (`dispatch_worker_pool.{h,cpp}`, `http_stream_helpers.h`, `beast_server.cpp`, `uds_server.cpp`, `src/systems/transport/CMakeLists.txt`):** Offloaded blocking `ApiDispatcher::dispatch()`, static UI file reads, and `64 KiB` `/raw` stream chunk reads onto bounded `DispatchWorkerPool` (`12` workers / `128` queue on TCP/TLS; `8` workers / `64` queue on UDS, returning `503 QueueFull` `ApiError` when saturated). Replaced all synchronous `http::write()` / `http::write_header()` calls with `http::async_write()` / `http::async_write_header()` / `asio::async_write()` with per-write `30 s` deadlines (`expires_after()` on TCP/TLS; paired `asio::steady_timer` on UDS) and RAII `RawCaptureStreamInfo` cleanup on EOF, error, timeout, or `force_close()`.
+  2. **Race-free WS upgrade & atomic `stop()` session handoff (`beast_server.cpp`, `uds_server.cpp`):** Stored immutable `const asio::any_io_executor strand_` on `HttpConnection`/`UdsConnection`, guarded `stream_` in `force_close()` via strand-only `stream_transferred_`, and unified `stopping_sessions` + `http_conns` + `ws_sessions` under `sessions_mutex` (`transition_http_to_ws()` returns `false` if stopping, triggering `session->close("shutdown")` instead of `session->start()`).
+  3. **Binary `SCPF` analog channel cap (`binary_ws_codec.cpp`):** Rejected `PreviewEnvelopeReady` with `env.analog.size() > 4` before indexing fixed stack arrays.
+  4. **IPv4-against-IPv6 CIDR hardening (`auth_middleware.cpp`):** Required `cidr.prefix_len >= 96U && is_ipv4_mapped_v6(cidr.network)` before matching plain IPv4 peers against IPv6 CIDRs (`::/64`, `::/80`, `::/0` no longer match IPv4, while `::ffff:192.168.1.0/120` still matches).
+  5. **Fail-closed `remote_endpoint()` error handling (`beast_server.cpp`):** Closed accepted sockets immediately on `remote_endpoint()` failure instead of synthesizing `"127.0.0.1"`.
+  6. **`POST /api/v1/lock/force-release` auth enforcement (`auth_middleware.{h,cpp}`, `api_dispatcher.cpp`, `tests/stage_2_1_user_test.md`):** Added `AuthRequestMeta::require_uds_or_bearer` for `RouteKind::LockForceRelease` so unauthenticated HTTP returns `401 Unauthorized` even in `local` mode while UDS (`0660`) and Bearer-authenticated HTTP succeed (`200 OK`).
+  7. **Valid `HTTP/1.1 499 Client Closed Request` status serialization (`http_stream_helpers.h`):** Replaced `http::int_to_status()` with `res.result(static_cast<unsigned>(status))` + explicit `"Client Closed Request"` reason phrase for `499` (`HardwareErrorCode::CaptureAborted`).
+  8. **Single WS heartbeat owner (`ws_session.cpp`):** Replaced Beast `timeout::suggested(server)` (300 s idle timeout + duplicate keep-alive pings) with explicit `{handshake_timeout = 30s, idle_timeout = none(), keep_alive_pings = false}` so `heartbeat_timer_` owns heartbeats up to `600 s`.
+  9. **Strict WS ping `client_ts_ms` requirement (`ws_event_bridge.cpp`):** Rejected `{"type":"ping"}` missing `client_ts_ms` with `BadRequest`.
+  10. **`LockRequest.holder_id` schema parity (`schemas/api.schema.json`, regenerated `ui/src/types/generated/api.ts`):** Updated `LockRequest.required` to `["action", "holder_id"]` and regenerated TS wire types via `./scripts/generate_ui.sh`.
+  11. **Single `"config.changed"` WS frame on `config/ui.json` hot-reload (`transport_system.cpp`):** Bridged `cfg::UiConfigUpdated` only when `ev.diffs.empty()` (degraded-only reloads) so normal field edits emit exactly one `"config.changed"` via `cfg::ConfigChanged`.
+  12. **`portmap` owner diagnostics & exit-3 warning (`transport_config_schema.{h,cpp}`, `transport_system.cpp`):** Captured bounded combined `stdout`/`stderr` over an `O_CLOEXEC` pipe in `run_portmap_execv()`, appended trimmed owner diagnostics to `PortmapCollision` errors, and emitted a clear `std::cerr` warning on exit `3` (`kPortmapExitNotInstalled`).
+  13. **Regression coverage (`dispatcher_auth_codec_test.cpp`, `transport_security_fuzz_test.cpp`):** Added automated unit and live-wire/TSan/ASan tests for `504 RequestTimeout`, 5-channel `PreviewEnvelopeReady` rejection, non-mapped IPv6 CIDR rejection, `lock/force-release` auth matrix, live `HTTP/1.1 499 Client Closed Request`, single `ui.json` `"config.changed"`, missing ping `client_ts_ms`, `portmap` owner diagnostics, >4 concurrent slow captures non-starvation, stalled TCP/UDS `/raw` `stop() < 2 s` + RAII stream cleanup, and concurrent WS-upgrade + `stop()` TSan stress.
+- **Verification (Full Stage `2.1` Gates 1–3 via `./scripts/ci.sh deep`, `0` warnings):**
+  - Host isolated `PORTMAP_HOME` claim/collision/release: **PASS** (collision refused exit `1`; host registry untouched)
+  - `./scripts/lint.sh` + `./scripts/test.sh clang-tidy`: **PASS** (`0` warnings; `deps.json`, host-path hygiene, `clang-format --dry-run --Werror`, Clang 21 + `clang-tidy --warnings-as-errors=*`, `112/112` tests)
+  - `debug`: **PASS** (`0` warnings, `112/112` tests; `5/5` integration, `11/11` security)
+  - `minimal` (`0` plugins): **PASS** (`0` warnings, `109/109` tests)
+  - `dev-asan` (ASan+UBSan+LSan): **PASS** (`0` warnings, `112/112` tests, `0` leaks / `0` UB)
+  - `dev-tsan` (TSan): **PASS** (`0` warnings, `112/112` tests, `0` data races)
+  - `bench-release` (`./scripts/bench.sh`): **PASS** (`acquisition_bench`: `10,391.7 MS/s` analog, `10,555.5 MS/s` analog raw, `9,118.1 MS/s` digital envelope, `4,353.6 MS/s` RLE, `0` allocs; `ws_encode_bench`: `min 2.160 us`, `median 2.200 us`, `p95 2.230 us` [`0.002 ms`] vs `<= 10.0 ms` CI ceiling)
+  - UI wire codegen determinism / Biome + `tsc` / Vite build (`4.43 KB / 250 KB`) / Vitest (`4/4`): **PASS**
+  - Cold-consumer dry-run (`tests/stage_2_1_user_test.md` all 7 blocks, incl. unauth HTTP `401` + UDS `200` on `/api/v1/lock/force-release`): **PASS** (`tmp/sandbox/stage_2_1/` removed)
+
+---
+
+## Stage `2.1` Gate 3.5 Re-Check Closure (`2026-12-25`)
+
+- **Triage (`tmp/handoff/gate3_5_stage_2_1_recheck_triage.md`):** `ACCEPT=1 [MAJOR] | DEFER=0 | REJECT=1 | SPEC_GAP=0` (`REJECT=1` verified false positive against Boost 1.90.0 `basic_stream.hpp` timer semantics — `expires_after()` does not arm an active `async_wait()` while idle between offloaded dispatches).
+- **Fix (`src/details/systems/transport/auth_middleware.cpp`, `tests/unit/transport/dispatcher_auth_codec_test.cpp`):** Tightened `ip_matches_cidr()` from `if (ip.is_ipv6)` to `if (ip.is_ipv6 && !ip.has_mapped_v4)` so dual-stack IPv4-mapped IPv6 peers (`::ffff:a.b.c.d`) enforce `cidr.prefix_len >= 96U && is_ipv4_mapped_v6(cidr.network)` alongside plain IPv4 peers; extended regression tests to assert `::ffff:127.0.0.1` and `::ffff:192.168.1.10` are rejected by `{"::/64", "::/80", "::/0"}` while `::ffff:192.168.1.10` matches `::ffff:192.168.1.0/120` and `::ffff:127.0.0.1` is rejected.
+- **Verification:** `./scripts/ci.sh fast` + `./scripts/test.sh clang-tidy` **PASS** (`0` warnings; `debug` `112/112`, `minimal` `109/109`, `dev-asan` `112/112`, `dev-tsan` `112/112`, `clang-tidy` `112/112`, UI codegen/Biome/`tsc`/build `4.43 KB / 250 KB` / Vitest `4/4`).
+
+
+---
+
+## Stage `2.1` Pre-Gate-4B Audit Fixes (`2026-12-25`)
+
+- **Scope:** Fixed the 6 findings a full-repository audit marked as required before Gate 4B sign-off. The remaining findings are Backlog items 5–23 in `docs/project_plan.md`.
+  1. **Remote crash on invalid UTF-8 (BLOCKER):** One unauthenticated request with a `0xFF` byte in `Origin` or the target aborted the process, because `nlohmann::json::dump()` threw on an `io_context` thread. All transport output now uses `dump_json_utf8_safe()` (`src/details/common/json_helpers.h`), and `run_io_context_guarded()` keeps handler exceptions from terminating the process.
+  2. **Shutdown blocked by captures:** `TransportSystem::stop()` waited out in-flight captures (19 s measured). `ApiDispatcher::begin_shutdown()` now withdraws queued captures and aborts the running one.
+  3. **Timed-out requests still ran:** Captures not started within 5 s are withdrawn via the new `CancelQueuedCapture` bus request and return `503 QueueFull`. `ApplyHardwareConfig::not_after` stops an expired `PUT /config` from being applied. The capture wait follows the configured default timeout instead of a constant.
+  4. **Accept-loop spin on fd exhaustion:** `BeastServer` and `UdsServer` pause 100 ms before accepting again (138% CPU before, 1.7% after).
+  5. **Lease timestamps:** `acquired_at_ns` and `expires_at_ns` are Unix time instead of monotonic time.
+  6. **Stale docs:** `AGENTS.md`, `README.md`, `docs/{dev,user,agent}/README.md`, `docs/services.md`, and `docs/api_projection.md` describe the implemented transport; the Gate-4 checklist uses `5444DMSO` and covers fixes 1 and 5 on the wire.
+- **Regression tests:** `tests/security/transport_resilience_test.cpp` (4 cases) and a `LeaseLock` case. All 4 resilience cases were confirmed to fail against the previous code.
+- **Verification (Gates 1–3):** `debug` `117/117`, `minimal` `114/114`, `dev-asan` `117/117`, `dev-tsan` `117/117`, `lint.sh` + `clang-tidy` `117/117`, UI lint/build/Vitest, `bench.sh`, and the isolated `PORTMAP_HOME` claim/collision/release check all **PASS**. The new resilience tests also passed 5 repeats under ASan and TSan.
+- **Gate 4A rerun:** **PASS**, `7/7` checklist sections, `0` blockers (`tmp/handoff/gate4_stage_2_1.md`; the earlier report is kept as `gate4_stage_2_1_run1.md`). All 99 measured shutdowns exited `0`, the slowest in 765 ms. Its non-blocking findings are in Backlog items 9, 22, and 23. Shutdown during a real trigger wait is covered only by the `Resilience 2` test, because `MockDriver` never waits for a trigger in the harness.
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-25`); the lead reported every check passing. Stage `2.1` is closed. Next: settle Backlog items 5–12, then Task `2.2.1`.
+
+---
+
+## Test Fix — Thread-Unsafe Catch2 Assertions (`2026-12-25`)
+
+- **Cause:** CI run `51731726640` (`a64baf2`) aborted in the `dev-asan` job at the concurrent `AnalysisSystem` test. Catch2 assertions are not thread-safe, and the test used `REQUIRE` inside worker threads. This was a test defect, not a product defect.
+- **Fix:** A scan of all tests found 6 such assertions in 3 files (`analysis_system_test.cpp`, `tier1_plugins_test.cpp`, `capture_store_test.cpp`). Threads now record failures and the main thread asserts after joining, as in `92d0945`.
+- **Verification (Gates 1–2):** `debug` `117/117`, `minimal` `114/114`, `dev-asan` `117/117`, `dev-tsan` `117/117`, `lint.sh` + `clang-tidy` `117/117` all **PASS**. The 3 affected tests also passed 30 repeats each under ASan and TSan.
+
+---
+
+## Backlog Items 5–12 (`2026-12-25`)
+
+The lead approved a six-step plan for Backlog items 5–12, with two decisions: per-capture settings apply to that capture only, and saved captures are limited to 10 GB by default (oldest deleted first, `0` = unlimited).
+
+### Steps 1–2 — Test Script, Mock Clock, Capture Limits & Cancellation (Items 9, 11, 12, 22)
+
+- **`scripts/test.sh`** always runs the incremental build before CTest, so tests cannot run stale binaries.
+- **`MockDriver`** dates captures with the system clock. A fixed base is now opt-in.
+- **Capture limit:** at most 4 captures run or wait across TCP and UDS, fewer than either server's workers, so other routes always have a free worker. The excess gets `503 QueueFull` at once, and the 5 s start limit counts from request arrival.
+- **`POST /api/v1/capture/cancel`** stops a queued or running capture by `request_id`. Aborts are targeted, so cancelling one capture cannot stop the next one. A capture submitted with a `holder_id` can be cancelled only by that holder. `CaptureAborted` no longer marks the hardware as degraded.
+- **Shutdown:** a connection whose request is still being handled gets its response (`499 CaptureAborted` for captures) before it closes, with a 1 s write limit.
+- **Tests:** `Resilience 2` now checks the TCP and UDS replies; new `Resilience 5` covers the limit, late requests, ownership, and cancelling queued and running captures.
+
+### Step 3 — Capture-Only Settings & One Config Parser (Items 7, 13, 19)
+
+- **Capture-only settings:** `num_samples` and `config` on a capture no longer change the active config or its revision. This also covers full `config` overrides, which had the same defect as `num_samples`. The worker puts the active config back before the next capture or preview that does not bring its own.
+- **One parser:** `src/details/common/hardware_config_json.h` replaces the separate parsers in transport and acquisition and the enum parsers in `device_profile.cpp`. Unknown nested fields and out-of-range `range_mv` values in `config_override_json` are now rejected everywhere.
+- **Bug fixed on the way:** a capture `config` without `trigger.digital_pin` silently inherited the active config's pin.
+- **Fewer round trips:** `CapturedBlockMetadata` carries `config_revision`, so acquisition no longer queries hardware status for it on every preview frame.
+
+### Step 4 — Opt-In Digital Transitions (Item 5)
+
+- `GET /captures/{id}/envelope` returns `digital_rle` only with `?transitions=true` and adds `digital_rle_truncated`. By default the list is neither sent nor computed.
+- Live preview used to compute the list for every frame and discard it; it no longer does.
+
+### Step 5 — One Preview Stream, Owned by Its Subscribers (Items 6, 8)
+
+- **Owner:** `TransportSystem` starts the preview stream when the first WS client subscribes and stops it when the last one unsubscribes or disconnects. Preview is now off after connecting, so event-only clients never start the oscilloscope.
+- **Schema:** `preview_bins` and `channels` were accepted but ignored; they are removed until the UI needs them.
+- **Removed:** the hardware worker's own preview loop, `StartPreview`, `StopPreview`, and `PreviewFrameReady` (about 300 lines plus their tests).
+- **Config:** `preview_target_fps` moved from `hardware.json` to `acquisition.json` and now controls the real stream, including hot reload.
+- **State:** `HardwareState` stays `previewing` between frames and returns to `idle` 1.5 s after the last one. Otherwise a running stream would publish about 60 state changes per second.
+
+### Step 6 — Capture Retention & Lazy Slab Memory (Item 10)
+
+- **Retention:** `capture_storage_limit_mb` (default 10 GiB, `0` = unlimited, hot reload) limits persisted captures. The background worker deletes the oldest first after each write, at startup, and when the limit changes. The newest capture always stays, open downloads and views keep working, and files the store does not recognize are never touched.
+- **Idle memory:** `SlabPool` no longer zero-fills every slab at startup. Pages are zero by definition and take up RAM only once a capture writes to them.
+
+### Review & Verification
+
+- **Review:** Neon reviewed the whole series and found no data loss, deadlock, or auth bypass. Six of its seven findings are fixed: a deleted capture could reappear in the list during a concurrent lookup; a client that subscribed while the server was starting got no preview; three tests relied on fixed sleeps; plus three smaller points. Declined: `flush_persistence()` waits for writes, not for clean-up, as documented.
+- **Measured on the live harness** (4 MS, 4 analog + 16 digital channels; earlier figures from the pre-Gate-4B audit): idle memory 467 MB → 13 MB; `GET /status` during 24 concurrent captures 5.8 s → 2 ms; default envelope response 839 KB → 137 KB.
+
+---
+
+## Task `2.2.1` — App Layer & `scoped` Daemon (`2026-12-26`)
+
+- **`include/user/user_api.h`:** `ws::App` (`start`, `wait_for_shutdown`, `request_shutdown`, `stop`, `status`, `endpoint`, `ready_line`), `AppConfig`, `AppStatus`, `AppErrorCode`, and command-line parsing.
+- **`src/app/`:** `app_api.cpp` starts the five systems in order, stops them in reverse order, and undoes a partial start. `app_options.cpp` handles flags, the config search path, and `SCOPED_DATA_DIR`. Flags win over every config file.
+- **`app/main.cpp`** includes only `<user_api.h>`. It links only `scope_lab::app_api`, which exposes the three allowed include roots; `app_api_test.cpp` fails to compile if an internal header becomes reachable.
+- **Exit codes:** `0` clean shutdown, `1` a system failed, `2` bad arguments or configuration.
+- **Signals:** handlers are installed before startup, so an early `SIGTERM` still shuts down cleanly. They are removed when shutdown begins, so a second signal ends a stuck process.
+- **Status:** `GET /api/v1/status` now reports the real health of all five systems. `App` reads it through `ISystem::health()`, because no health events exist on the bus.
+- **Fixed on the way:** relative `ui_dist_dir` and TLS paths were resolved from the working directory. They now resolve from the project root of the config file, like `data_dir`. One shared helper replaces three copies.
+- **Also fixed:** starting `scoped` twice made the second process take over and then delete the first one's `portmap` claim. The port is now checked before the registry is touched.
+- **Schemas:** `AppErrorCode` gained `InvalidArgument`, `SystemStartFailed`, and `SystemStopFailed`. The wire shapes needed no change: 33 live responses covering every JSON route and the 12 WebSocket event types seen match `schemas/`.
+- **Review:** Neon found 9 issues, all fixed. The main ones: `stop()` did not wake a thread in `wait_for_shutdown()`; the three new error codes were missing from the schemas; and `/api/v1/status` could briefly report `degraded` during startup.
+
+---
+
+## Task `2.2.2` — `scope-cli` & Daemon End-to-End Tests (`2026-12-26`)
+
+- **`cli/`:** `cli_profile` picks the daemon and the token, `cli_client` speaks HTTP over a Unix socket, TCP, or TLS, `cli_commands` maps commands to API calls. The client uses only the wire API and shares no code with the systems.
+- **Exit codes:** `0` success, `1` request failed, `2` bad arguments or connection settings, `3` daemon unreachable or connection lost. Errors have the same fields as API errors.
+- **Added beyond the plan:** `cancel` and `captures`, because the API has them and agents need them; `--set` on `capture`, because `config` must otherwise be complete; `--ca-cert`.
+- **Lost connections:** `capture` always sends a `request_id` and prints it when the reply is lost. Repeating the command with it returns the same capture.
+- **Concurrency:** `config --set` reads the configuration, changes it, and sends the revision it read, so it never overwrites someone else's change.
+- **Tokens:** a profile's token is used only with that profile's address, and no token is sent over plain HTTP to another machine.
+- **Tests:** `daemon_cli_e2e_test.cpp` runs the real binaries over a Unix socket, loopback HTTP, a relay that stands in for `ssh -R`, and LAN HTTPS. Every reply type is checked against `schemas/`; the checker fails on schema keywords it does not know.
+- **Documented:** the layout of the raw `.bin` file, which clients receive but no document described.
+
+## Task `2.2.3` — Packaging, Guides & Skills (`2026-12-26`)
+
+- **Package:** `scripts/package_release.sh` builds the new `release` preset (static C++ runtime) into a 3.7 MB archive that needs glibc 2.38 and OpenSSL 3. `scripts/install.sh` supports `--user`, `--system`, and `--cli-only`. Upgrades keep `user.config.json` and captures; `install_test.sh` checks this.
+- **Service:** one systemd unit; the installer adapts it for user services.
+- **Port registry:** `scoped` no longer warns about `portmap` when its wrapper script is absent, as in every installed package.
+- **Browser UI:** not in the package until `v0.2.0`, because it is still a placeholder.
+- **Guides and skills:** installation, overview, remote access, command line, agent workflow, `scope-ops`, `scope-plugin-author`.
+- **Rehearsed** with the installed package: a real SSH tunnel broken during a capture and recovered with `--request-id`, LAN mode, and each refusal in the troubleshooting table.
+- **Review (2.2.2 and 2.2.3):** Neon found 14 issues, all fixed. The main ones: `export` relied on the daemon alone to reject IDs that are paths; `--profile` could fall back to a `SCOPED_TOKEN` meant for another daemon; a failed export could leave files behind; the user service kept sandbox settings that need privileges; the installer depended on the caller's `umask`; and the test for a certificate with the wrong name never reached TLS.
+
+### Stage `2.2` Gate 3.5 — External Review (`2026-12-26`)
+
+- **Result:** AI Studio reported 15 findings on `f5e6ae9..ae1b313`, none a blocker. Triage by Neon: 5 accepted, 7 minor ones fixed at once, 1 deferred (backlog item 24), 2 rejected.
+- **Bug fixed:** captures stayed visible while their files were being deleted: in the list, in lookups, and for `.json` downloads. The new test counted 1,990 such entries before the fix and none after.
+- **Contract:** `holder_id` now has one limit, 1024 characters, in every request and in `schemas/`. Before, a client could take the manual lock with a longer ID and then not capture with it. The unused `map_config_error()` is removed, so the error catalog no longer lists HTTP codes for configuration errors.
+- **Tests:** `SystemStopFailed`, `IoError`, and `MissingRequired` were never tested.
+- **Guides:** LAN certificates for the system service, the real socket paths for SSH, removal of a `--system` installation, and which errors mean that a capture may have run.
+- **Rejected:** the shutdown loop in `AcquisitionSystem` cannot run forever, because every call inside it has a time limit; and user installs keep captures below `~/.local/share/scope-lab` on purpose, as documented.
+
+### Stage `2.2` Gate 4A — User Test (`2026-12-26`)
+
+- **Result:** PASS, 21 of 21 checks in sections 0–4, 6, and 7, no blockers. Section 5 passed too: an agent that had only the installed `scope-ops` skill measured the signal correctly at the first attempt and reported that it was simulated.
+- **Fixed afterwards:** 10 findings of the tester and 5 suggestions of the skill-only agent, nearly all in guides and the skill. In the product: error messages name settings the way users type them, the installer names both programs, and the service gives up after five failed starts within a minute.
+- **Not tested:** the systemd services, `--system` installation, and `behind_tls_proxy`.
+
+### Stage `2.2` Gate 4B — Lead Test (`2026-12-26`)
+
+- **Tested by the lead:** installation from the package, status and capture, and the user service including a restart. Guides and the protected `hardware` and `acquisition` changes were reviewed, with two notes, both fixed.
+- **Capture revision:** a configuration change that finished just after a capture could put the newer `config_revision` on it. The hardware worker now stamps captures itself, because it alone runs captures and changes in order. It also checks `expected_config_revision` again when the capture starts, so a change that was applied while the capture waited is no longer missed.
+- **Preview state:** an aborted or failed preview no longer keeps the state at `previewing` for 1.5 s. A preview that only waits for its trigger still does.
+- **Guides:** examples no longer contain `<capture_id>`, which a shell reads as a redirection.

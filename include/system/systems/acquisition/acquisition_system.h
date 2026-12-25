@@ -25,6 +25,8 @@ struct AcquisitionSystemSettings {
   std::uint32_t capture_ring_slabs = 8;
   std::string data_dir{"var/captures"};
   bool persist_captures = true;
+  std::uint32_t capture_storage_limit_mb = 10240;
+  std::uint32_t preview_target_fps = 30;
   std::uint32_t default_envelope_bins = 1200;
   std::uint32_t request_id_cache_size = 64;
   std::uint32_t request_id_ttl_s = 300;

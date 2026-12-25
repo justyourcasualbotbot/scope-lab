@@ -1,0 +1,7 @@
+{
+  "code": "ManualLockActive",
+  "correlation_id": "corr-fixture-lock",
+  "message": "Browser holds exclusive Manual write lease (holder: browser-1)",
+  "severity": "recoverable",
+  "source": "hardware"
+}

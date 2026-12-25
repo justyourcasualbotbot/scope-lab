@@ -26,7 +26,7 @@ function(scope_lab_apply_warnings target_name)
   if(SCOPED_ENABLE_CLANG_TIDY)
     find_program(SCOPED_CLANG_TIDY_EXE NAMES clang-tidy REQUIRED)
     set(_tidy_cmd "${SCOPED_CLANG_TIDY_EXE}" "--warnings-as-errors=*")
-    set(_header_filter "^${CMAKE_SOURCE_DIR}/(include|src)/")
+    set(_header_filter "^${CMAKE_SOURCE_DIR}/(include|src|cli)/")
     list(APPEND _tidy_cmd "--header-filter=${_header_filter}")
     if(NOT EXISTS "${CMAKE_SOURCE_DIR}/.clang-tidy")
       list(APPEND _tidy_cmd

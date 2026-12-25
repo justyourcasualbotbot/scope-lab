@@ -1,0 +1,116 @@
+name: Checkout pinned C++ ws-libs
+description: >-
+  Read pinned C++23 ws_libs versions and subpaths from deps.json and check out
+  each ws-base-libs repository at its pinned ref into the CI workspace root.
+
+inputs:
+  token:
+    description: GitHub token used to check out pinned ws-base-libs repositories
+    required: false
+    default: ${{ github.token }}
+  ws_root_rel:
+    description: Workspace root path relative to GITHUB_WORKSPACE where ws-libs are checked out
+    required: false
+    default: .ci-ws
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve pinned C++ ws-libs from deps.json
+      id: pins
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import json
+        import os
+        import pathlib
+        import sys
+
+        deps_path = pathlib.Path("deps.json")
+        if not deps_path.is_file():
+            print("error: deps.json not found in workspace root", file=sys.stderr)
+            sys.exit(1)
+
+        deps = json.loads(deps_path.read_text(encoding="utf-8"))
+        ws_libs = deps.get("ws_libs")
+        if not isinstance(ws_libs, dict):
+            print("error: deps.json missing 'ws_libs' object", file=sys.stderr)
+            sys.exit(1)
+
+        cpp_libs = {
+            name: entry
+            for name, entry in ws_libs.items()
+            if isinstance(entry, dict) and entry.get("language") == "cpp23"
+        }
+
+        expected = {"ws-error-cpp23", "ws-config-cpp23", "ws-bus-cpp23"}
+        actual = set(cpp_libs.keys())
+        if actual != expected:
+            missing = sorted(expected - actual)
+            extra = sorted(actual - expected)
+            print(
+                "error: deps.json C++ ws_libs set mismatch "
+                f"(expected={sorted(expected)}, actual={sorted(actual)}, "
+                f"missing={missing}, extra={extra}); "
+                "update .github/actions/checkout-ws-libs/action.yml to match deps.json",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+        output_path = os.environ.get("GITHUB_OUTPUT")
+        if not output_path:
+            print("error: GITHUB_OUTPUT is not set", file=sys.stderr)
+            sys.exit(1)
+
+        lines = []
+        for name in sorted(expected):
+            entry = cpp_libs[name]
+            version = entry.get("version")
+            subpath = entry.get("subpath")
+            if not isinstance(version, str) or not version or "\n" in version or "\r" in version:
+                print(f"error: deps.json ws_libs.{name}.version must be a non-empty single-line string", file=sys.stderr)
+                sys.exit(1)
+            if (
+                not isinstance(subpath, str)
+                or not subpath
+                or "\n" in subpath
+                or "\r" in subpath
+                or subpath.startswith("/")
+                or ".." in pathlib.Path(subpath).parts
+            ):
+                print(f"error: deps.json ws_libs.{name}.subpath must be a safe relative path", file=sys.stderr)
+                sys.exit(1)
+
+            safe_name = name.replace("-", "_")
+            lines.append(f"{safe_name}_version={version}")
+            lines.append(f"{safe_name}_subpath={subpath}")
+
+        with open(output_path, "a", encoding="utf-8") as fh:
+            for line in lines:
+                fh.write(f"{line}\n")
+        PY
+
+    - name: Checkout ws-error-cpp23 (${{ steps.pins.outputs.ws_error_cpp23_version }})
+      uses: actions/checkout@v4
+      with:
+        repository: ws-base-libs/ws-error-cpp23
+        ref: ${{ steps.pins.outputs.ws_error_cpp23_version }}
+        path: ${{ inputs.ws_root_rel }}/${{ steps.pins.outputs.ws_error_cpp23_subpath }}
+        token: ${{ inputs.token }}
+
+    - name: Checkout ws-config-cpp23 (${{ steps.pins.outputs.ws_config_cpp23_version }})
+      uses: actions/checkout@v4
+      with:
+        repository: ws-base-libs/ws-config-cpp23
+        ref: ${{ steps.pins.outputs.ws_config_cpp23_version }}
+        path: ${{ inputs.ws_root_rel }}/${{ steps.pins.outputs.ws_config_cpp23_subpath }}
+        token: ${{ inputs.token }}
+
+    - name: Checkout ws-bus-cpp23 (${{ steps.pins.outputs.ws_bus_cpp23_version }})
+      uses: actions/checkout@v4
+      with:
+        repository: ws-base-libs/ws-bus-cpp23
+        ref: ${{ steps.pins.outputs.ws_bus_cpp23_version }}
+        path: ${{ inputs.ws_root_rel }}/${{ steps.pins.outputs.ws_bus_cpp23_subpath }}
+        token: ${{ inputs.token }}

@@ -1,0 +1,36 @@
+{
+  "active_ws_clients": 2,
+  "auth_required": false,
+  "config_revision": 3,
+  "control_mode": "observe",
+  "daemon_health": "healthy",
+  "driver": "mock",
+  "hardware_state": "previewing",
+  "lease": {
+    "mode": "observe"
+  },
+  "node_id": "lab-bench-01",
+  "profile_id": "picoscope_5444d_mso",
+  "profile_matched": true,
+  "systems": {
+    "acquisition": {
+      "state": "healthy"
+    },
+    "analysis": {
+      "state": "healthy"
+    },
+    "config": {
+      "state": "healthy"
+    },
+    "hardware": {
+      "state": "healthy"
+    },
+    "transport": {
+      "state": "healthy"
+    }
+  },
+  "transport_mode": "local",
+  "uptime_s": 42.0,
+  "variant": "5444D MSO",
+  "version": "0.1.0"
+}

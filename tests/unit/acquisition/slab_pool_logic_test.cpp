@@ -2,6 +2,7 @@
 // Include acquisition_system.h AFTER user_types.h to verify include-guard
 // coexistence and public header isolation from src/details/.
 #include <systems/acquisition/acquisition_system.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <new>
@@ -891,4 +893,27 @@ TEST_CASE(
   }
   REQUIRE(analog_edge_count == 7U);
   REQUIRE(digital_edge_count == 15U);
+}
+
+TEST_CASE("SlabPool takes up memory only as slabs are written",
+          "[acquisition][slab_pool]") {
+  const auto resident_bytes = []() {
+    std::ifstream statm("/proc/self/statm");
+    std::size_t total = 0;
+    std::size_t resident = 0;
+    statm >> total >> resident;
+    return resident * static_cast<std::size_t>(::sysconf(_SC_PAGESIZE));
+  };
+  constexpr std::size_t kMiB = 1'048'576;
+  const std::size_t before = resident_bytes();
+  // 6 slabs x 6 planes x 2 MiB = 72 MiB.
+  auto pool = SlabPool::create({.max_samples_per_capture = kMiB,
+                                .preview_slab_count = 2,
+                                .capture_ring_slabs = 4});
+  REQUIRE(pool.has_value());
+  CHECK(resident_bytes() < before + (16U * kMiB));
+  auto slab = (*pool)->acquire_capture();
+  REQUIRE(slab.has_value());
+  const auto plane = slab->analog_span(0);
+  CHECK(std::ranges::all_of(plane, [](std::int16_t v) { return v == 0; }));
 }

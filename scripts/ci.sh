@@ -212,6 +212,7 @@ if [ "$MODE" = "deep" ]; then
   run_step "C++ tests (clang-tidy: Clang 21 cross-compile)" "$SCRIPT_DIR/test.sh" clang-tidy
   run_step "C++ benchmarks (bench-release)" "$SCRIPT_DIR/bench.sh"
   run_step "C++ integration suite (when present)" run_integration_if_present
+  run_step "Release package" "$SCRIPT_DIR/package_release.sh"
   run_step "UI Playwright L3 E2E (when present)" run_e2e_if_present
   run_step "Isolated PORTMAP_HOME contract check" run_isolated_portmap_check
 fi

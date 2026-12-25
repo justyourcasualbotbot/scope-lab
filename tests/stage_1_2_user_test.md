@@ -465,6 +465,7 @@ int run_demo(ws::Bus& bus, ConfigSystem& cfg_sys, AcquisitionSystem& acq_sys,
               .channels = {"A", "PORT0"},
               .source_tool = "sandbox-demo",
               .is_agent_inspection = true,
+              .include_transitions = true,
           }},
       {}, std::chrono::milliseconds{2000});
   if (!slice.has_value() || !slice->has_value() ||

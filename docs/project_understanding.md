@@ -147,9 +147,9 @@ Ratified from `docs/spec_selection.md` §4 in Round 1, completed with UI framewo
   - **`Manual`**: browser holds exclusive write lease; agent mutating commands fail fast with `HardwareErrorCode::ManualLockActive` (`409 Conflict`).
   - Automatic expiry after `manual_lock_idle_timeout_s` (`300` s) of inactivity or `ws_disconnect_grace_s` (`15` s) after lock-holding browser WS disconnect, plus explicit admin release (`lock release-admin`).
 - **Public types (`include/system/systems/hardware/hardware_types.h`):** `ChannelId`, `DigitalPortId`, `ProbeAttenuation` (`X1`, `X10`, `X100`), `TriggerConfig`, `ChannelConfig`, `AcquisitionConfig`, `DeviceCapabilities`, `HardwareState` (`Disconnected`, `Released`, `Idle`, `Previewing`, `Capturing`, `Error`), `ControlMode` (`Observe`, `Manual`), `LeaseStatus`, `HardwareStatusSnapshot`, `HardwareErrorCode`, `HardwareError`.
-- **Commands accepted:** `GetHardwareStatus`, `GetCapabilities`, `ValidateHardwareConfig`, `ApplyHardwareConfig`, `ExecuteBlockCapture`, `StartPreview`, `StopPreview`, `AcquireLease`, `ReleaseLease`, `ForceReleaseLease`, `ReleaseHardware`, `AcquireHardware`.
-- **Events published:** `HardwareStatusChanged`, `CapabilitiesUpdated`, `HardwareConfigApplied`, `BlockCaptureCompleted`, `BlockCaptureFailed`, `PreviewFrameAcquired`, `LeaseChanged`, `HardwareReleased`, `HardwareAcquired`.
-- **Config (`config/systems/hardware.json`):** `driver` (`"mock"` | `"pico"`, `user_override: true`, `requires_restart: true`), `mock_profile` (`"5444DMSO"`, `user_override: true`, `requires_restart: true`), `profiles_dir` (`"config/profiles"`, `requires_restart: true`), `capture_timeout_default_ms` (`5000`, `user_override: true`, hot-swappable), `capture_timeout_max_ms` (`60000`, hot-swappable), `manual_lock_idle_timeout_s` (`300`, `user_override: true`, hot-swappable), `ws_disconnect_grace_s` (`15`, hot-swappable), `preview_target_fps` (`30`, `user_override: true`, hot-swappable).
+- **Commands accepted:** `GetHardwareStatus`, `GetCapabilities`, `ValidateHardwareConfig`, `ApplyHardwareConfig`, `ExecuteBlockCapture`, `ExecutePreviewCapture`, `AbortCapture`, `AcquireLease`, `ReleaseLease`, `ForceReleaseLease`, `ReleaseHardware`, `AcquireHardware`.
+- **Events published:** `HardwareStatusChanged`, `CapabilitiesUpdated`, `HardwareConfigApplied`, `BlockCaptureCompleted`, `BlockCaptureFailed`, `LeaseChanged`, `HardwareReleased`, `HardwareAcquired`.
+- **Config (`config/systems/hardware.json`):** `driver` (`"mock"` | `"pico"`, `user_override: true`, `requires_restart: true`), `mock_profile` (`"5444DMSO"`, `user_override: true`, `requires_restart: true`), `profiles_dir` (`"config/profiles"`, `requires_restart: true`), `capture_timeout_default_ms` (`5000`, `user_override: true`, hot-swappable), `capture_timeout_max_ms` (`60000`, hot-swappable), `manual_lock_idle_timeout_s` (`300`, `user_override: true`, hot-swappable), `ws_disconnect_grace_s` (`15`, hot-swappable).
 
 #### 3.3.3 `acquisition` (`AcquisitionSystem` — Protected)
 - **Responsibility:** Owns all high-throughput sample memory, decimation, compression, viewport slicing, capture idempotency, and persistence:
@@ -162,9 +162,9 @@ Ratified from `docs/spec_selection.md` §4 in Round 1, completed with UI framewo
   - **`CaptureStore`:** RAM-first ring buffer + async background persistence queue writing `<capture_id>.bin` + `<capture_id>.json` inside confined `data_dir` (`var/captures`). Supports safe streaming read for `GET /api/v1/captures/<id>/raw`.
   - **`LogicSource`:** Zero-copy unified digital view over hardware `D0..D15` pins or analog/math channel + software Schmitt threshold `(v_low, v_high)`.
 - **Public types (`include/system/systems/acquisition/acquisition_types.h`):** `CaptureId`, `SlabHandle`, `ChannelScale`, `SampleMetadata`, `AnalogStats`, `AnalogEnvelopeBin`, `DigitalEnvelopeBin`, `DigitalTransition`, `CaptureSummary`, `EnvelopePayload`, `SliceRequest`, `SliceResult`, `LogicSourceSpec`, `AgentInspectionEvent`, `AcquisitionErrorCode`, `AcquisitionError`.
-- **Commands accepted:** `RequestCapture` (inline config override, optional `expected_config_revision`, optional `request_id`), `GetCaptureEnvelope`, `GetCaptureSlice`, `ListCaptures`, `GetCaptureMetadata`, `OpenCaptureRawStream`.
+- **Commands accepted:** `RequestCapture` (inline config override for that capture only, optional `expected_config_revision`, optional `request_id`), `CancelQueuedCapture` (withdraws a capture that has not started), `CancelCapture` (cancels a queued or running capture by `request_id`), `GetCaptureEnvelope`, `GetCaptureSlice`, `ListCaptures`, `GetCaptureMetadata`, `OpenCaptureRawStream`, `CapturePreviewFrame`, `StartPreviewStream`, `StopPreviewStream`.
 - **Events published:** `CaptureReady`, `CapturePersisted`, `CaptureFailed`, `PreviewEnvelopeReady`, `AgentInspectionRecorded`.
-- **Config (`config/systems/acquisition.json`):** `max_samples_per_capture` (`4000000`, `user_override: true`, `requires_restart: true`), `preview_slab_count` (`2`, `requires_restart: true`), `capture_ring_slabs` (`8`, `requires_restart: true`), `data_dir` (`"var/captures"`, `user_override: true`, `requires_restart: true`), `persist_captures` (`true`, `user_override: true`, hot-swappable), `default_envelope_bins` (`1200`, hot-swappable), `request_id_cache_size` (`64`, `requires_restart: true`), `request_id_ttl_s` (`300`, hot-swappable).
+- **Config (`config/systems/acquisition.json`):** `max_samples_per_capture` (`4000000`, `user_override: true`, `requires_restart: true`), `preview_slab_count` (`2`, `requires_restart: true`), `capture_ring_slabs` (`8`, `requires_restart: true`), `data_dir` (`"var/captures"`, `user_override: true`, `requires_restart: true`), `persist_captures` (`true`, `user_override: true`, hot-swappable), `capture_storage_limit_mb` (`10240`, `user_override: true`, hot-swappable; the oldest persisted captures are deleted beyond it, `0` = unlimited), `preview_target_fps` (`30`, `user_override: true`, hot-swappable), `default_envelope_bins` (`1200`, hot-swappable), `request_id_cache_size` (`64`, `requires_restart: true`), `request_id_ttl_s` (`300`, hot-swappable).
 
 #### 3.3.4 `analysis` (`AnalysisSystem`)
 - **Responsibility:** Owns the two-level opt-in `PluginRegistry` (CMake `option(SCOPED_PLUGIN_<NAME>)` + `configure_file()` generated `register_builtin_plugins()` + runtime `enabled_plugins`), reusable on-demand `float` scratch arena, and pure-function stateless interfaces (`IMeasurementPlugin`, `IMathPlugin`, `IDecoderPlugin`).
@@ -241,18 +241,20 @@ Answers `system_architecture_spec.md` §2.5, §5.7, and §5.8:
 
 ## 5. Error-Code Catalog
 
-Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Every code lives in its owning system's `<name>_types.h` (or base lib) alongside its `Error<Code>` alias and is projected to the wire as `{ "code", "message", "source", "correlation_id", "recoverable" }`.
+Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Every code lives in its owning system's `<name>_types.h` (or base lib) alongside its `Error<Code>` alias and is projected to the wire as `{ "code", "message", "source", "correlation_id", "severity" }`.
 
 ### 5.1 Lifecycle & App Errors (`AppErrorCode`, `SystemErrorCode`, `ConfigErrorCode`)
 
 | Code Set & Value | HTTP | Severity | Meaning | Typical Recovery |
 |---|---|---|---|---|
+| `AppErrorCode::InvalidArgument` | — | Fatal | Unknown, repeated, or incomplete command-line flag | See `scoped --help` |
 | `AppErrorCode::ConfigNotFound` | — | Fatal | `config/app.config.json` missing | Fix config path argument or restore default config |
 | `AppErrorCode::ConfigInvalid` | — | Fatal | Top-level app config malformed | Fix JSON syntax/schema and restart `scoped` |
 | `AppErrorCode::SystemInitFailed` | — | Fatal | One or more systems failed `initialize()` | Inspect `message`/`source` in startup log; fix offending system config |
+| `AppErrorCode::SystemStartFailed` / `SystemStopFailed` | — | Fatal | A system failed `start()` or `stop()` (for example, port or socket in use) | Inspect the named system in `message` |
 | `AppErrorCode::AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Programmer/caller lifecycle check |
 | `SystemErrorCode::InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and system log |
-| `ConfigErrorCode::*` *(aliased from `ws-config-cpp23`)* | `400` / `422` | Recoverable / Fatal | Missing file, schema mismatch, or non-whitelisted `user_override` field | Fix offending field named in `message` |
+| `ConfigErrorCode::*` *(aliased from `ws-config-cpp23`)* | — | Recoverable / Fatal | Missing file, schema mismatch, or non-whitelisted `user_override` field, at startup (fatal) or on hot reload (`config.rejected` event) | Fix offending field named in `message` |
 
 ### 5.2 `HardwareErrorCode` (`include/system/systems/hardware/hardware_types.h`)
 
@@ -308,7 +310,7 @@ Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Ev
 | `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` upgrade ticket | Request a fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
 | `ForbiddenCidr` | `403` | Recoverable | Peer IP is outside configured `allowed_cidrs` | Connect from an allowed LAN/VPN subnet or update `allowed_cidrs` |
 | `ForbiddenOrigin` | `403` | Recoverable | Non-allowed `Host` or `Origin` header rejected | Access via configured loopback/LAN origin |
-| `BadRequest` | `400` | Recoverable | Malformed JSON body, missing query param, or body too large | Fix request payload per `docs/api_projection.md` |
+| `BadRequest` | `400` / `405` | Recoverable | Malformed JSON body, missing query param, or body too large (`400`); HTTP method not allowed for the route (`405`) | Fix request payload per `docs/api_projection.md` |
 | `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation id (or same `request_id` for capture) |
 | `NotFound` | `404` | Recoverable | Unknown API route | Check `docs/api_projection.md` |
 
@@ -458,21 +460,23 @@ scope-lab/
 
 ### 8.1 `scope-cli` Behavior Contract
 - **Connection resolution (highest to lowest precedence):**
-  1. Explicit CLI flags: `--unix <path>`, `--url <http://...|https://...>`, `--token <tok>` (or `--token-file <path>`).
+  1. Explicit CLI flags: `--unix <path>`, `--url <http://...|https://...>`, or `--profile <name>`; `--token <tok>` or `--token-file <path>`; `--ca-cert <file>`.
   2. Environment variables: `SCOPED_UNIX`, `SCOPED_URL`, `SCOPED_TOKEN`.
-  3. Named connection profile (`--profile <name>` or default profile) from `~/.config/scoped/cli.json` (each profile holds `unix` or `url`, optional `token_env` — never encouraging plaintext secrets in shared files — and optional `tls_ca_cert`).
+  3. The `default_profile` from `~/.config/scoped/cli.json` (each profile holds `unix` or `url`, optional `token_env` — never encouraging plaintext secrets in shared files — and optional `tls_ca_cert`).
   4. Default local UDS fallback chain: `/run/scoped/scoped.sock` → `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`.
-- **Output & exit codes:** Compact single-line JSON on stdout by default (`--pretty` optional). Exit `0` on success; non-zero on error with `{code, message, source, correlation_id, recoverable}` JSON on stderr.
+- **Output & exit codes:** Compact single-line JSON on stdout by default (`--pretty` optional). Exit `0` on success, `1` when the request failed, `2` for bad arguments or connection settings, `3` when the daemon is unreachable or the connection was lost. Errors are `{code, message, source, correlation_id, severity}` JSON on stderr, the fields of `ApiError`; a `capture` whose reply was lost adds its `request_id`.
 - **Subcommands:**
   - `scope-cli status` → `GET /api/v1/status` — prints `node_id`, daemon health, hardware state, active profile (`profile_matched`), active `config_revision`, control mode (`Observe`/`Manual`), lock holder/expiry, and active `transport.mode`.
   - `scope-cli capabilities` → `GET /api/v1/capabilities` — prints `node_id`, supported analog/digital channels, FlexRes bits, voltage ranges, sample rates, AWG presence, compiled & enabled plugins + parameter schemas.
-  - `scope-cli config [--check] [--file <json> | --set k=v ...]` → `GET`/`PUT /api/v1/config` (`?dry_run=true` on `--check`) — validates or applies hardware configuration, returning active `config_revision` or structured `ConfigInvalid` / `ManualLockActive` error.
-  - `scope-cli capture [--timeout-ms N] [--samples N] [--config <json>] [--expect-rev R] [--request-id ID]` → `POST /api/v1/capture` — arms and executes a single mixed-signal capture with idempotent `request_id` retry support; returns `capture_id`, `SampleMetadata`, fused analog stats (`min_v`, `max_v`, `mean_v`, `clipped`), and digital transition summary.
-  - `scope-cli analyze <capture_id> --plugin <id> [--params <json>]` → `POST /api/v1/analyze` — runs a stateless compiled & enabled plugin on `<capture_id>` and returns structured measurements or decoded protocol packets.
-  - `scope-cli slice <capture_id> --from-ns T0 --to-ns T1 [--bins N] [--channels ...]` → `GET /api/v1/captures/<id>/envelope?source=agent` — returns honest min/max downsampled analog bins and digital RLE transitions; triggers `AgentInspectionRecorded` on `/ws/stream` so the browser highlights the inspected region.
+  - `scope-cli config [--check] [--file <json> | --set k=v ...] [--expect-rev R] [--holder-id ID]` → `GET`/`PUT /api/v1/config` (`?dry_run=true` on `--check`) — validates or applies hardware configuration, returning active `config_revision` or structured `ConfigInvalid` / `ManualLockActive` error.
+  - `scope-cli capture [--timeout-ms N] [--samples N] [--config <json> | --set k=v ...] [--expect-rev R] [--request-id ID] [--holder-id ID] [--no-persist]` → `POST /api/v1/capture` — arms and executes a single mixed-signal capture with idempotent `request_id` retry support; returns `capture_id`, `SampleMetadata`, fused analog stats (`min_v`, `max_v`, `mean_v`, `clipped`), and digital transition summary.
+  - `scope-cli cancel <request_id> [--holder-id ID]` → `POST /api/v1/capture/cancel` — stops a queued or running capture.
+  - `scope-cli captures [<capture_id>]` → `GET /api/v1/captures[/<id>]` — lists captures, or shows one.
+  - `scope-cli analyze <capture_id> --plugin <id> [--params <json>] [--from-ns T0 --to-ns T1]` → `POST /api/v1/analyze` — runs a stateless compiled & enabled plugin on `<capture_id>` and returns structured measurements or decoded protocol packets.
+  - `scope-cli slice <capture_id> --from-ns T0 --to-ns T1 [--bins N] [--channels ...] [--transitions]` → `GET /api/v1/captures/<id>/envelope?source=agent` — returns honest min/max downsampled analog bins and digital masks, plus digital RLE transitions with `--transitions`; triggers `AgentInspectionRecorded` on `/ws/stream` so the browser highlights the inspected region.
   - `scope-cli export <capture_id> --out <dir>` → streams `<capture_id>.bin` + `<capture_id>.json` via `GET /api/v1/captures/<id>/raw` (confined to `data_dir`, auth-checked) and writes them locally on the CLI machine — works identically locally, over SSH reverse tunnels, and over LAN without exposing server-side write paths.
-  - `scope-cli lock status | release-admin` → `GET /api/v1/lock` / `POST /api/v1/lock/force-release` (allowed on UDS — note that `ssh -R` socket forwarding delegates UDS privilege to the SSH peer — or authenticated with `SCOPED_API_TOKEN`).
-  - `scope-cli hardware release | acquire` → `POST /api/v1/hardware/release` / `POST /api/v1/hardware/acquire` — hands USB ownership cleanly to/from PicoScope 7.
+  - `scope-cli lock status | release-admin [--reason TEXT]` → `GET /api/v1/lock` / `POST /api/v1/lock/force-release` (allowed on UDS — note that `ssh -R` socket forwarding delegates UDS privilege to the SSH peer — or authenticated with `SCOPED_API_TOKEN`).
+  - `scope-cli hardware release | acquire [--reason TEXT]` → `POST /api/v1/hardware/release` / `POST /api/v1/hardware/acquire` — hands USB ownership cleanly to/from PicoScope 7.
 
 ### 8.2 Repo-Local Agent Artifacts
 - `AGENTS.md` — concise operating rules, protected-core boundaries, canonical scripts, and skill/doc pointers.
@@ -531,7 +535,7 @@ Realizes `web_ui_tech_spec.md` §16.3.
 - **Users:** Embedded firmware engineer inspecting live/captured mixed-signal traces and supervising AI agent inspections.
 - **Access & network:** Localhost (`http://127.0.0.1:20700`), SSH forward (`ssh -L 20700:127.0.0.1:20700` or reverse tunnel `ssh -R`), or Direct LAN / VPN HTTPS (`https://<scope-host>:20700` in `lan` mode). Dev HMR runs on `127.0.0.1:20710` proxying `/api/*` and `/ws/*` to `127.0.0.1:20700`.
 
-### 9.2 Decision Catalog Answers (`web_ui_tech_spec.md` D1–D21)
+### 9.2 Decision Catalog Answers (`web_ui_tech_spec.md` D1–D22)
 
 | ID | Topic | Accepted Decision |
 |---|---|---|
@@ -551,12 +555,13 @@ Realizes `web_ui_tech_spec.md` §16.3.
 | D14 | Performance budget tier | **Standard** (`< 100 ms` interaction, `< 2 s` first meaningful render, render-cadence coalescing up to 60 Hz, `@tanstack/solid-virtual` virtualization for Agent Activity Log & Protocol Decode table) |
 | D15 | Styling approach | **Tailwind CSS v4** (`4.3.5`) consuming CSS custom-property design tokens |
 | D16 | Theming scope | **Dark-first** with **Light + Dark** token swap (Tier 1 default in `config/ui.json`, Tier 2 user preference in `localStorage`) |
-| D17 | Accessibility target | **WCAG 2.2 AA** (full keyboard navigation, visible focus, 4.5:1 text / 3:1 UI contrast, reduced-motion support) |
+| D17 | Accessibility target | **WCAG 2.2 AA** (full keyboard navigation, visible focus, 4.5:1 text / 3:1 UI contrast, reduced-motion support, `320px` CSS reflow per WCAG 1.4.10, single-pointer/keyboard drag & zoom alternatives per WCAG 2.5.7) |
 | D18 | i18n scope | Out of scope (single-locale English) |
-| D19 | Test tooling & browsers | Vitest `5.1.2` (L1 contract + L2 view tests) + Playwright `1.65.1` (L3 E2E smoke against `scoped --driver mock`); evergreen Chromium + Firefox (current + previous major) |
+| D19 | Test tooling, browsers & viewport matrix | Vitest `5.1.2` (L1 contract + L2 view/container-extreme/Tier-2-clamping tests) + Playwright `1.65.1` (L3 E2E smoke + D22 Viewport Min/Max & Transition Matrix against `scoped --driver mock`); evergreen Chromium + Firefox (current + previous major); visual comparison via structured L3 bounding-box/overflow assertions + `docs/ui-blueprints/<screen-slug>/` Gate-4 visual audit |
 | D20 | Serving model | Embedded `TransportSystem` serves `ui/dist/` directly on `:20700` (HTTP in `local`, HTTPS or behind opt-in TLS proxy in `lan`) |
 | D21 | Source maps | Public source maps (private operator tool) |
-| — | Assumed defaults | **None** — all D1–D21 explicitly decided |
+| D22 | Supported display classes & input posture | **Class 2** (`1280–1599px` landscape) `Primary`; **Class 1** (`>=1600px`, cap `2560px`), **Class 3a** (`900–1279px` landscape), **Class 3b** (`640–899px` any or `900–1440px` portrait incl. `1080×1920`), **Class 4** (`360–639px` mobile portrait — observe/triage & capture-inspection parity, `320px` WCAG 1.4.10 reflow), and **Class 5** (`<=500px` short-height landscape) `Supported`. `shell/` owns viewport-class macro layout and continuous cross-class transitions (side rail ↔ overlay drawer ↔ `85dvh` bottom sheet); `views/` & `ui-kit/` adapt via `@container` + design tokens; Tier-2 layout/density prefs clamp safely per class (`>=44×44px` tap targets, `>=16px` inputs). Visual reference blueprints locked under `docs/ui-blueprints/<screen-slug>/` via `/ui-design-blueprint` ahead of Phase 3 & Phase 5 UI screens. |
+| — | Assumed defaults | **None** — all D1–D22 explicitly decided |
 
 ### 9.3 Contract Binding, Wire Framing & `config/ui.json` Home
 - **API projection:** Owned in `schemas/*.schema.json` + `docs/api_projection.md` (created in Phase 0, updated under the same-change rule).

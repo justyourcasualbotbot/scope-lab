@@ -4,7 +4,6 @@
 #include <ws/config/config_loader.h>
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -21,6 +20,9 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/config_helpers.h"
+#include "details/common/json_helpers.h"
+#include "details/common/string_helpers.h"
 #include "details/systems/analysis/float_scratch.h"
 #include "details/systems/analysis/plugin_registry.h"
 
@@ -52,18 +54,6 @@ constexpr std::chrono::milliseconds kCaptureViewTimeout{5000};
   };
 }
 
-[[nodiscard]] std::string_view trim_ascii(std::string_view sv) noexcept {
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
-    sv.remove_prefix(1);
-  }
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
-    sv.remove_suffix(1);
-  }
-  return sv;
-}
-
 [[nodiscard]] double effective_sample_interval_ns(
     double interval_ns, double sample_rate_hz) noexcept {
   if (std::isfinite(interval_ns) && interval_ns > 0.0) {
@@ -73,83 +63,6 @@ constexpr std::chrono::milliseconds kCaptureViewTimeout{5000};
     return 1.0e9 / sample_rate_hz;
   }
   return 0.0;
-}
-
-[[nodiscard]] ws::ConfigResult<nlohmann::json> parse_json_object_string(
-    std::string_view text, std::string_view source) {
-  const std::string_view trimmed = trim_ascii(text);
-  if (trimmed.empty()) {
-    return nlohmann::json::object();
-  }
-  try {
-    nlohmann::json parsed = nlohmann::json::parse(trimmed);
-    if (!parsed.is_object()) {
-      return ws::unexpected_error(
-          ws::ConfigErrorCode::TypeMismatch,
-          "Analysis override payload must be a JSON object",
-          std::string(source));
-    }
-    return parsed;
-  } catch (const nlohmann::json::exception& ex) {
-    return ws::unexpected_error(
-        ws::ConfigErrorCode::ParseError,
-        std::string("Failed to parse analysis overrides JSON: ") + ex.what(),
-        std::string(source));
-  }
-}
-
-[[nodiscard]] ws::ConfigResult<nlohmann::json> extract_tier1_values(
-    const nlohmann::json& doc, std::string_view source) {
-  if (!doc.is_object()) {
-    return ws::unexpected_error(ws::ConfigErrorCode::TypeMismatch,
-                                "Analysis config root must be a JSON object",
-                                std::string(source));
-  }
-  if (const auto it = doc.find("values"); it != doc.end()) {
-    if (!it->is_object()) {
-      return ws::unexpected_error(
-          ws::ConfigErrorCode::TypeMismatch,
-          "Analysis config 'values' section must be a JSON object",
-          std::string(source));
-    }
-    return *it;
-  }
-  return doc;
-}
-
-[[nodiscard]] ws::ConfigResult<ws::Config> load_merged_analysis_config(
-    const ws::ConfigSchema& schema, const std::filesystem::path& config_path,
-    std::string_view tier1_overrides_json,
-    std::string_view user_overrides_json) {
-  auto doc_res = ws::load_json(config_path);
-  if (!doc_res.has_value()) {
-    return std::unexpected(std::move(doc_res.error()));
-  }
-  auto values_res = extract_tier1_values(*doc_res, config_path.string());
-  if (!values_res.has_value()) {
-    return std::unexpected(std::move(values_res.error()));
-  }
-  auto tier1_obj_res = parse_json_object_string(tier1_overrides_json,
-                                                "tier1:overrides:analysis");
-  if (!tier1_obj_res.has_value()) {
-    return std::unexpected(std::move(tier1_obj_res.error()));
-  }
-  const nlohmann::json merged_tier1 =
-      tier1_obj_res->empty() ? *values_res
-                             : ws::deep_merge(*values_res, *tier1_obj_res);
-
-  auto user_obj_res =
-      parse_json_object_string(user_overrides_json, "tier3:user:analysis");
-  if (!user_obj_res.has_value()) {
-    return std::unexpected(std::move(user_obj_res.error()));
-  }
-  std::optional<nlohmann::json> user_opt = std::nullopt;
-  if (!user_obj_res->empty()) {
-    user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
-  }
-  return ws::load_from_json(
-      schema, std::optional<nlohmann::json>{std::in_place, merged_tier1},
-      user_opt);
 }
 
 [[nodiscard]] std::optional<std::string> validate_enabled_plugins_array(
@@ -217,25 +130,6 @@ constexpr std::chrono::milliseconds kCaptureViewTimeout{5000};
   return out;
 }
 
-[[nodiscard]] std::string extract_error_field_path(
-    std::string_view system_name, const ws::ConfigError& error) {
-  if (error.message.has_value()) {
-    constexpr std::string_view kKeyPrefix = "key '";
-    const auto pos = error.message->find(kKeyPrefix);
-    if (pos != std::string::npos) {
-      const auto start = pos + kKeyPrefix.size();
-      const auto end = error.message->find('\'', start);
-      if (end != std::string::npos && end > start) {
-        std::string path(system_name);
-        path.push_back('.');
-        path.append(error.message->substr(start, end - start));
-        return path;
-      }
-    }
-  }
-  return std::string(system_name);
-}
-
 void discard_stop_drain(const std::shared_ptr<ws::Endpoint>& endpoint) {
   if (!endpoint) {
     return;
@@ -250,44 +144,6 @@ struct HotConfigRejection {
   std::string field_path;
   std::string reason;
 };
-
-[[nodiscard]] std::optional<std::int64_t> parse_json_int(
-    std::string_view raw_json) {
-  try {
-    const nlohmann::json parsed = nlohmann::json::parse(raw_json);
-    if (parsed.is_number_integer()) {
-      return parsed.get<std::int64_t>();
-    }
-  } catch (const nlohmann::json::exception&) {
-    return std::nullopt;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<std::vector<std::string>>
-parse_json_non_empty_string_array(std::string_view raw_json) {
-  try {
-    const nlohmann::json parsed = nlohmann::json::parse(raw_json);
-    if (!parsed.is_array()) {
-      return std::nullopt;
-    }
-    std::vector<std::string> out;
-    out.reserve(parsed.size());
-    for (const auto& item : parsed) {
-      if (!item.is_string()) {
-        return std::nullopt;
-      }
-      const auto& str = item.get_ref<const std::string&>();
-      if (str.empty()) {
-        return std::nullopt;
-      }
-      out.push_back(str);
-    }
-    return out;
-  } catch (const nlohmann::json::exception&) {
-    return std::nullopt;
-  }
-}
 
 [[nodiscard]] std::optional<HotConfigRejection> apply_hot_config_diff_item(
     const ws::systems::config::ConfigFieldDiff& diff,
@@ -304,7 +160,8 @@ parse_json_non_empty_string_array(std::string_view raw_json) {
   };
 
   if (diff.field_path == "enabled_plugins") {
-    auto parsed = parse_json_non_empty_string_array(diff.new_value_json);
+    auto parsed = ws::details::common::parse_json_non_empty_string_array(
+        diff.new_value_json);
     if (!parsed.has_value()) {
       return make_reject(
           "enabled_plugins must be an array of non-empty strings");
@@ -315,7 +172,8 @@ parse_json_non_empty_string_array(std::string_view raw_json) {
   }
 
   if (diff.field_path == "max_decoded_frames_per_call") {
-    const auto parsed = parse_json_int(diff.new_value_json);
+    const auto parsed =
+        ws::details::common::parse_json_int(diff.new_value_json);
     if (!parsed.has_value()) {
       return make_reject("max_decoded_frames_per_call must be an integer");
     }
@@ -334,7 +192,7 @@ parse_json_non_empty_string_array(std::string_view raw_json) {
 
 [[nodiscard]] AnalysisResult<std::string> normalize_params_json(
     std::string_view raw_params) {
-  const std::string_view trimmed = trim_ascii(raw_params);
+  const std::string_view trimmed = ws::details::common::trim_ascii(raw_params);
   if (trimmed.empty()) {
     return std::string("{}");
   }
@@ -935,11 +793,12 @@ auto AnalysisSystem::initialize(std::filesystem::path const& config_path,
         return;
       }
 
-      auto loaded = load_merged_analysis_config(
-          impl_->schema, config_path, impl_->options.tier1_overrides_json,
-          user_overrides_json);
+      auto loaded = ws::details::common::load_merged_system_config(
+          impl_->schema, config_path, kSystemName,
+          impl_->options.tier1_overrides_json, user_overrides_json);
       if (!loaded.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, loaded.error()),
+        fail_init(ws::details::common::extract_error_field_path(kSystemName,
+                                                                loaded.error()),
                   ws::format_config_error(loaded.error()), true);
         return;
       }

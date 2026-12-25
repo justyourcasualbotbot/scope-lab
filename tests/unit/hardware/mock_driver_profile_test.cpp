@@ -596,6 +596,12 @@ TEST_CASE(
 
   REQUIRE(first_res.has_value());
   const CapturedBlockMetadata& meta = *first_res;
+  // Captures are dated by the system clock unless a test fixes the base.
+  const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::system_clock::now().time_since_epoch());
+  REQUIRE(std::chrono::nanoseconds(meta.captured_at_ns) <= now_ns);
+  REQUIRE(std::chrono::nanoseconds(meta.captured_at_ns) >
+          now_ns - std::chrono::minutes(1));
   REQUIRE(meta.num_samples == 1024ULL);
   REQUIRE(meta.sample_rate_hz == Catch::Approx(1'000'000.0));
   REQUIRE(meta.sample_interval_ns == Catch::Approx(1000.0));

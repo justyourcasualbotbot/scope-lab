@@ -66,7 +66,10 @@ export type ControlMode = "observe" | "manual";
 export type ApiErrorCode =
   | "ConfigNotFound"
   | "ConfigInvalid"
+  | "InvalidArgument"
   | "SystemInitFailed"
+  | "SystemStartFailed"
+  | "SystemStopFailed"
   | "AlreadyRunning"
   | "NotRunning"
   | "InitFailed"
@@ -298,7 +301,13 @@ export interface LeaseStatus {
   mode: ControlMode;
   holder_id?: string;
   ws_client_id?: string;
+  /**
+   * Unix time in nanoseconds when the lease was acquired.
+   */
   acquired_at_ns?: number;
+  /**
+   * Unix time in nanoseconds when the lease expires unless renewed.
+   */
   expires_at_ns?: number;
   remaining_s?: number;
 }
@@ -407,7 +416,7 @@ export interface ApiError {
   message: string;
   source: string;
   correlation_id: string;
-  recoverable: boolean;
+  severity: "recoverable" | "degraded" | "fatal";
 }
 /**
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema
@@ -544,9 +553,10 @@ export interface WsErrorPayload {
  */
 export interface WsClientSubscribeMessage {
   type: "subscribe";
+  /**
+   * true starts live preview frames for this client, false stops them. Off after connecting.
+   */
   preview_enabled?: boolean;
-  preview_bins?: number;
-  channels?: string[];
 }
 /**
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema

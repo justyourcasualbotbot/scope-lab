@@ -1,15 +1,15 @@
 #include "details/systems/acquisition/slab_pool.h"
 
+#include <sys/mman.h>
+
 #include <atomic>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <expected>
 #include <limits>
 #include <memory>
 #include <mutex>
-#include <new>
 #include <utility>
 
 namespace ws::systems::acquisition::detail {
@@ -82,7 +82,8 @@ AcquisitionResult<std::unique_ptr<SlabPool>> SlabPool::create(
       !checked_add(config.preview_slab_count, config.capture_ring_slabs,
                    total_slabs) ||
       !checked_mul(slab_stride_samples, total_slabs, total_samples) ||
-      !checked_mul(total_samples, sizeof(std::int16_t), total_bytes)) {
+      !checked_mul(total_samples, sizeof(std::int16_t), total_bytes) ||
+      total_bytes == 0U) {
     return std::unexpected(
         make_pool_error(AcquisitionErrorCode::SampleLimitExceeded,
                         "slab pool allocation size overflow"));
@@ -95,22 +96,24 @@ AcquisitionResult<std::unique_ptr<SlabPool>> SlabPool::create(
                         "slab count exceeds uint32_t index limit"));
   }
 
-  void* raw_mem = ::operator new(
-      total_bytes, std::align_val_t{kSlabAlignmentBytes}, std::nothrow);
-  if (raw_mem == nullptr) {
+  // Anonymous pages read as zero and take up memory only once written, so an
+  // idle pool costs address space, not RAM.
+  void* raw_mem = ::mmap(nullptr, total_bytes, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (raw_mem == MAP_FAILED) {
     return std::unexpected(
         make_pool_error(AcquisitionErrorCode::SampleLimitExceeded,
                         "failed to allocate aligned slab backing storage"));
   }
-  struct AlignedGuard {
+  struct MappingGuard {
     void* ptr = nullptr;
-    ~AlignedGuard() {
+    std::size_t length = 0;
+    ~MappingGuard() {
       if (ptr != nullptr) {
-        ::operator delete(ptr, std::align_val_t{kSlabAlignmentBytes});
+        ::munmap(ptr, length);
       }
     }
-  } raw_guard{raw_mem};
-  std::memset(raw_mem, 0, total_bytes);
+  } raw_guard{.ptr = raw_mem, .length = total_bytes};
 
   std::unique_ptr<SlabPool> pool(
       new SlabPool(config.preview_slab_count, config.capture_ring_slabs));
@@ -169,7 +172,7 @@ SlabPool::~SlabPool() {
   assert(pinned_capture_slabs() == 0U &&
          "SlabPool destroyed while capture SlabHandles are still pinned");
   if (backing_storage_ != nullptr) {
-    ::operator delete(backing_storage_, std::align_val_t{kSlabAlignmentBytes});
+    ::munmap(backing_storage_, total_backing_bytes_);
     backing_storage_ = nullptr;
   }
 }

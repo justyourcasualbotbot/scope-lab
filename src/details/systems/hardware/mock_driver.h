@@ -40,8 +40,8 @@ struct MockDriverConfig {
   std::string variant{"5444DMSO"};
   std::filesystem::path profiles_dir;
   std::uint64_t seed = 0x5444'D001ULL;
-  // Deterministic base timestamp (ns) when non-zero; 0 uses system clock.
-  std::uint64_t base_timestamp_ns = 1'700'000'000'000'000'000ULL;
+  // 0 uses the system clock; tests may set a fixed base (ns) for determinism.
+  std::uint64_t base_timestamp_ns = 0ULL;
   std::array<MockChannelSignal, kAnalogChannelCount> channel_signals{
       MockChannelSignal{
           .kind = MockSignalKind::Sine,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run CTest for a CMake preset (building first if not yet configured).
+# Bring a CMake preset up to date with an incremental build, then run CTest.
 # Offline presets run inside cpp23-web; pico-release runs host-native.
 set -euo pipefail
 
@@ -32,10 +32,8 @@ esac
 
 cd "$PROJECT_ROOT"
 
-if [ ! -f "build/$PRESET/CTestTestfile.cmake" ]; then
-  cmake --preset "$PRESET"
-  cmake --build --preset "$PRESET"
-fi
+# Always build, so tests never run against stale binaries.
+"$SCRIPT_DIR/build.sh" "$PRESET"
 
 case "$PRESET" in
   dev-asan)

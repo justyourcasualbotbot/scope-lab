@@ -1,0 +1,176 @@
+{
+  "analog_channels": [
+    "A",
+    "B",
+    "C",
+    "D"
+  ],
+  "awg_present": true,
+  "bandwidth_mhz": 200.0,
+  "couplings": [
+    "DC",
+    "AC"
+  ],
+  "digital_logic_threshold_max_v": 5.0,
+  "digital_logic_threshold_min_v": -5.0,
+  "digital_mso_supported": true,
+  "digital_ports": [
+    {
+      "bit_offset": 0,
+      "id": "PORT0",
+      "pins": [
+        "D0",
+        "D1",
+        "D2",
+        "D3",
+        "D4",
+        "D5",
+        "D6",
+        "D7"
+      ]
+    },
+    {
+      "bit_offset": 8,
+      "id": "PORT1",
+      "pins": [
+        "D8",
+        "D9",
+        "D10",
+        "D11",
+        "D12",
+        "D13",
+        "D14",
+        "D15"
+      ]
+    }
+  ],
+  "flexres_resolutions_bits": [
+    8,
+    12,
+    14,
+    15,
+    16
+  ],
+  "max_sample_rate_hz": 1000000000.0,
+  "max_samples_per_capture": 4000000,
+  "node_id": "lab-bench-01",
+  "plugins": [
+    {
+      "compiled": true,
+      "description": "Basic analog voltage statistics (Vmin, Vmax, Vpp, Vmean, Vrms, clipping)",
+      "enabled": true,
+      "id": "basic_voltage",
+      "kind": "measurement",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "compiled": true,
+      "description": "Edge-based frequency, period, duty cycle, pulse width, and rise/fall time measurements",
+      "enabled": true,
+      "id": "timing_edges",
+      "kind": "measurement",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel"
+        ],
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "compiled": true,
+      "description": "16-channel MSO digital pin transition counts, activity masks, and duty cycles",
+      "enabled": true,
+      "id": "gpio_events",
+      "kind": "measurement",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "ports": {
+            "items": {
+              "enum": [
+                "PORT0",
+                "PORT1"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    }
+  ],
+  "probe_attenuations": [
+    1,
+    10,
+    100
+  ],
+  "profile_id": "picoscope_5444d_mso",
+  "profile_matched": true,
+  "trigger_directions": [
+    "rising",
+    "falling",
+    "either"
+  ],
+  "trigger_modes": [
+    "auto",
+    "normal",
+    "single",
+    "none"
+  ],
+  "trigger_sources": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "EXT",
+    "PORT0",
+    "PORT1"
+  ],
+  "variant": "5444D MSO",
+  "voltage_ranges_mv": [
+    10,
+    20,
+    50,
+    100,
+    200,
+    500,
+    1000,
+    2000,
+    5000,
+    10000,
+    20000
+  ]
+}

@@ -1,0 +1,52 @@
+name: Setup ccache
+description: >-
+  Restore/save a job-scoped ccache directory under GITHUB_WORKSPACE/.ccache,
+  install ccache inside root CI containers when absent, and export CMake
+  compiler launcher environment variables.
+
+inputs:
+  cache_key:
+    description: Job/compiler/preset identifier for partitioning ccache entries
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Restore ccache (${{ inputs.cache_key }})
+      uses: actions/cache@v4
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ${{ runner.os }}-ccache-${{ inputs.cache_key }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'deps.json') }}-${{ github.sha }}
+        restore-keys: |
+          ${{ runner.os }}-ccache-${{ inputs.cache_key }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'deps.json') }}-
+          ${{ runner.os }}-ccache-${{ inputs.cache_key }}-
+
+    - name: Ensure ccache and export compiler launcher
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v ccache >/dev/null 2>&1; then
+          if [ "$(id -u)" -eq 0 ]; then
+            export DEBIAN_FRONTEND=noninteractive
+            if ! (apt-get update -qq && apt-get install -y --no-install-recommends ccache >/dev/null && rm -rf /var/lib/apt/lists/*); then
+              echo "[setup-ccache] warning: failed to install ccache; continuing without compiler cache."
+            fi
+          else
+            echo "[setup-ccache] ccache not installed and not running as root; continuing without compiler cache."
+          fi
+        fi
+
+        if command -v ccache >/dev/null 2>&1; then
+          ccache_dir="${GITHUB_WORKSPACE}/.ccache"
+          mkdir -p "$ccache_dir"
+          {
+            echo "CCACHE_DIR=${ccache_dir}"
+            echo "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
+            echo "CCACHE_COMPRESS=1"
+            echo "CCACHE_MAXSIZE=500M"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+          CCACHE_DIR="$ccache_dir" ccache --zero-stats
+        else
+          echo "[setup-ccache] ccache unavailable; skipping CMAKE_CXX_COMPILER_LAUNCHER."
+        fi

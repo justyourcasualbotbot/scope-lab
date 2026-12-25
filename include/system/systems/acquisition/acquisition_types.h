@@ -355,7 +355,11 @@ struct EnvelopePayload {
   double sample_rate_hz = 0.0;
   std::vector<AnalogEnvelopeSeries> analog;
   std::optional<DigitalEnvelopeSeries> digital_envelope = std::nullopt;
+  // Every digital level change in the window, in time order, when requested
+  // with include_transitions. digital_rle_truncated: later changes were cut
+  // off.
   std::vector<DigitalTransition> digital_rle;
+  bool digital_rle_truncated = false;
 
   [[nodiscard]] bool operator==(const EnvelopePayload&) const = default;
 };
@@ -368,6 +372,7 @@ struct SliceRequest {
   std::vector<std::string> channels;
   std::string source_tool;
   bool is_agent_inspection = false;
+  bool include_transitions = false;
 
   [[nodiscard]] bool operator==(const SliceRequest&) const = default;
 };
@@ -792,6 +797,9 @@ using CaptureResult = std::expected<CaptureSummary, CaptureError>;
 struct CaptureSubmission {
   std::shared_future<CaptureResult> future;
   bool deduplicated = false;
+  // Identifies the queued capture for CancelQueuedCapture. Zero when this
+  // caller does not own it (deduplicated request_id retries).
+  std::uint64_t submission_id = 0;
 
   [[nodiscard]] bool valid() const noexcept { return future.valid(); }
 
@@ -914,6 +922,37 @@ struct RequestCapture {
   [[nodiscard]] bool operator==(const RequestCapture&) const = default;
 };
 
+// Withdraws a capture that has not started yet, failing its submission (and any
+// attached request_id retries) with QueueFull. Returns false when the capture
+// already started, finished, or is unknown; it never interrupts hardware.
+struct CancelQueuedCapture {
+  using Response = bool;
+
+  std::uint64_t submission_id = 0;
+
+  [[nodiscard]] bool operator==(const CancelQueuedCapture&) const = default;
+};
+
+enum class CancelCaptureOutcome : std::uint8_t {
+  NotFound,   // No queued or running capture has this request_id.
+  NotOwner,   // The capture belongs to a different holder_id.
+  Withdrawn,  // Still queued; it will not run.
+  Aborting,   // Running; an abort was sent to the hardware.
+};
+
+// Cancels the capture submitted with request_id on behalf of its caller. Its
+// submission (and any attached retries) fails with CaptureAborted. An abort can
+// miss a capture that is just being armed, so callers repeat the request until
+// it stops returning Aborting.
+struct CancelCapture {
+  using Response = CancelCaptureOutcome;
+
+  std::string request_id;
+  std::optional<std::string> holder_id = std::nullopt;
+
+  [[nodiscard]] bool operator==(const CancelCapture&) const = default;
+};
+
 struct GetCaptureEnvelope {
   using Response = AcquisitionResult<EnvelopePayload>;
 
@@ -922,6 +961,7 @@ struct GetCaptureEnvelope {
   std::optional<std::int64_t> t_end_ns = std::nullopt;
   std::optional<std::uint32_t> bins = std::nullopt;
   std::vector<std::string> channels;
+  bool include_transitions = false;
 
   [[nodiscard]] bool operator==(const GetCaptureEnvelope&) const = default;
 };
@@ -977,6 +1017,7 @@ struct CapturePreviewFrame {
 struct StartPreviewStream {
   using Response = AcquisitionResult<void>;
 
+  // Defaults to the configured preview_target_fps, including later changes.
   std::optional<std::uint32_t> target_fps = std::nullopt;
   std::optional<std::uint32_t> bins = std::nullopt;
   std::optional<std::uint64_t> num_samples = std::nullopt;

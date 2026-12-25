@@ -1,9 +1,10 @@
 # Generates build/<preset>/generated/include/user/user_types.h from the
 # SCOPED_USER_TYPE_HEADERS list variable (entries relative to include/system/,
-# e.g., systems/config/config_types.h), enforcing cpp23_tech_spec.md §8.5:
+# e.g., systems/hardware/hardware_types.h), enforcing cpp23_tech_spec.md §8.5:
 #   1. Plain .h extension (no .hpp/.hh/.hxx)
 #   2. Named include guards (#ifndef <GUARD> / #define <GUARD> / #endif), no #pragma once
-#   3. Self-containment (no includes of other systems/ or system-only headers)
+#   3. Self-containment (no includes of other systems/, system-only headers, or
+#      non-ws/error/* base-library headers such as ws/config/* or ws/bus/*)
 #   4. Verbatim concatenation preserving each header's named include guards so
 #      app/main.cpp sees system types without include/system/ on its path and
 #      src/app/app_api.cpp coexists with <systems/<name>/<name>_types.h> with
@@ -71,6 +72,21 @@ function(_scope_lab_verify_user_type_includes abs_path rel_display)
       "scope-lab user_types policy violation: '${rel_display}' must not use "
       "parent-relative includes ('../').")
   endif()
+
+  # Enforce 3-root isolation: only ws/error/* base-lib headers may be included
+  # in SCOPED_USER_TYPE_HEADERS (forbid ws/config/*, ws/bus/*, or other ws/*).
+  file(STRINGS "${abs_path}" _ws_include_lines
+    REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"]ws/[^>\"]+[>\"]"
+  )
+  foreach(_inc_line IN LISTS _ws_include_lines)
+    string(REGEX MATCH "[<\"]ws/[^>\"]+[>\"]" _inc_token "${_inc_line}")
+    if(NOT _inc_token MATCHES "^[<\"]ws/error/" OR _inc_token MATCHES "\\.\\.")
+      message(FATAL_ERROR
+        "scope-lab user_types policy violation: '${rel_display}' includes '${_inc_token}'; "
+        "only 'ws/error/*' base-library headers are permitted in SCOPED_USER_TYPE_HEADERS "
+        "(non-ws-error base libraries such as ws/config/* or ws/bus/* must not leak into user_types.h).")
+    endif()
+  endforeach()
 endfunction()
 
 function(scope_lab_generate_user_types)
@@ -88,7 +104,7 @@ function(scope_lab_generate_user_types)
     if(NOT EXISTS "${_abs_hdr}")
       message(FATAL_ERROR
         "SCOPED_USER_TYPE_HEADERS entry '${_rel_hdr}' not found at '${_abs_hdr}'. "
-        "Entries must be relative to 'include/system/' (e.g., 'systems/config/config_types.h').")
+        "Entries must be relative to 'include/system/' (e.g., 'systems/hardware/hardware_types.h').")
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_abs_hdr}")
 

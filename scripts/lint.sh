@@ -29,9 +29,46 @@ for key in schema.get("required", []):
         print(f"error: deps.json missing required top-level key '{key}'", file=sys.stderr)
         sys.exit(1)
 
-for lib in ("ws-error-cpp23", "ws-config-cpp23", "ws-bus-cpp23", "ws-error-typescript"):
+allowed_top = set(schema.get("properties", {}).keys())
+extra_top = set(deps.keys()) - allowed_top
+if extra_top:
+    print(f"error: deps.json contains unknown top-level keys: {sorted(extra_top)}", file=sys.stderr)
+    sys.exit(1)
+
+for lib in ("ws-error-cpp23", "ws-config-cpp23", "ws-bus-cpp23"):
     if lib not in deps["ws_libs"]:
         print(f"error: deps.json missing ws_libs entry '{lib}'", file=sys.stderr)
+        sys.exit(1)
+
+for lib_name, entry in deps["ws_libs"].items():
+    if lib_name == "ws-error-typescript" or entry.get("language") == "typescript":
+        print(
+            f"error: deps.json must not duplicate TypeScript dependency '{lib_name}'; "
+            "ui/package.json is the sole authoritative manifest (indexed via native_manifests)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+native_manifests = deps.get("native_manifests")
+if not isinstance(native_manifests, dict) or not native_manifests:
+    print("error: deps.json native_manifests must be a non-empty object", file=sys.stderr)
+    sys.exit(1)
+if native_manifests.get("ui") != "ui/package.json":
+    print(
+        f"error: deps.json native_manifests.ui must be 'ui/package.json' (got {native_manifests.get('ui')!r})",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+for key, rel_path in native_manifests.items():
+    if not isinstance(rel_path, str) or not rel_path or rel_path.startswith("/"):
+        print(f"error: deps.json native_manifests.{key} must be a non-empty relative path", file=sys.stderr)
+        sys.exit(1)
+    p = pathlib.Path(rel_path)
+    if p.is_absolute() or ".." in p.parts:
+        print(f"error: deps.json native_manifests.{key} must not traverse outside repo root ('{rel_path}')", file=sys.stderr)
+        sys.exit(1)
+    if not (root / p).is_file():
+        print(f"error: deps.json native_manifests.{key} points to missing file '{rel_path}'", file=sys.stderr)
         sys.exit(1)
 
 for pkg in ("Boost", "OpenSSL", "nlohmann_json", "Catch2"):
@@ -48,7 +85,7 @@ scan_targets = [
     root / "AGENTS.md",
     root / "CODEOWNERS",
 ]
-for directory in ("cmake", "include", "src", "tests", "scripts", "schemas"):
+for directory in ("app", "cli", "cmake", "include", "src", "tests", "scripts", "schemas"):
     d = root / directory
     if d.is_dir():
         scan_targets.extend(p for p in d.rglob("*") if p.is_file())
@@ -64,9 +101,18 @@ for path in scan_targets:
 PY
 
 echo "[lint] Checking clang-format..."
-mapfile -t CPP_FILES < <(
-  find include src tests -type f \( -name '*.h' -o -name '*.cpp' \) 2>/dev/null | sort
-)
+CPP_SCAN_DIRS=()
+for d in app cli include src tests; do
+  if [ -d "$d" ]; then
+    CPP_SCAN_DIRS+=("$d")
+  fi
+done
+CPP_FILES=()
+if [ "${#CPP_SCAN_DIRS[@]}" -gt 0 ]; then
+  mapfile -t CPP_FILES < <(
+    find "${CPP_SCAN_DIRS[@]}" -type f \( -name '*.h' -o -name '*.cpp' \) | sort
+  )
+fi
 if [ "${#CPP_FILES[@]}" -gt 0 ]; then
   clang-format --style=file --fallback-style=Google --dry-run --Werror "${CPP_FILES[@]}"
 fi

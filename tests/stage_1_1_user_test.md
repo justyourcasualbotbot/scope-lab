@@ -194,7 +194,7 @@ int main() {
     std::ifstream in(hw_entry.config_path);
     auto doc = nlohmann::json::parse(in);
     doc["values"]["capture_timeout_default_ms"] = 2500;
-    doc["values"]["preview_target_fps"] = 15;
+    doc["values"]["ws_disconnect_grace_s"] = 20;
     std::ofstream out(hw_entry.config_path, std::ios::trunc);
     out << doc.dump(2) << '\n';
     out.flush();
@@ -209,7 +209,7 @@ int main() {
       GetHardwareStatus{}, {}, std::chrono::milliseconds{2000});
   if (!st.has_value() || !st->profile_matched ||
       hw.settings().capture_timeout_default_ms != 2500U ||
-      hw.settings().preview_target_fps != 15U) {
+      hw.settings().ws_disconnect_grace_s != 20U) {
     cleanup();
     return fail("HardwareSystem hot-reload did not apply updated settings");
   }

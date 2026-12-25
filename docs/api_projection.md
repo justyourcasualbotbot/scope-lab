@@ -1,6 +1,6 @@
 # scope-lab — API Projection (`scoped` Wire Contract)
 
-**Contract Version:** `0.1.0` (Phase 1 complete — `TransportSystem` HTTP/WS/UDS routes not yet live on `dev`; updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
+**Contract Version:** `0.1.0` (all routes below are implemented by `TransportSystem` and served by the `scoped` daemon. Updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
 **Machine-Readable Schemas:**
 - `schemas/common.schema.json` — shared enums, error payload, hardware config, sample metadata, plugin & diff types
 - `schemas/api.schema.json` — REST `/api/v1/*` request and response DTOs
@@ -19,6 +19,8 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | `local` *(default)* | Loopback HTTP/WS (`127.0.0.1:20700`) + `0660` UDS (`/run/scoped/scoped.sock`, fallback `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`). `Host`/`Origin` validated against `allowed_origins`. | Off on UDS (`0660` POSIX permissions); **optional** on HTTP/WS if `SCOPED_API_TOKEN` is set in daemon environment. |
 | `lan` | Configurable LAN/VPN bind (`bind_host:http_port`). **Fail-closed startup:** `scoped` refuses to start with `TransportErrorCode::InvalidTransportConfig` unless `SCOPED_API_TOKEN` is set **AND** either native OpenSSL TLS (`tls_enabled: true` + `tls_cert_path` + `tls_key_path`) or `behind_tls_proxy: true` is configured. Optional `allowed_cidrs` peer filtering + `Host`/`Origin` allowlist. | **Mandatory** on all HTTP/WS endpoints (`Authorization: Bearer <token>` via constant-time `CRYPTO_memcmp`). UDS remains local-only `0660`. |
 | `relay_client` | Post-MVP outbound `wss://` relay seam. Returns `TransportErrorCode::UnsupportedTransportMode` during MVP Phases 0–5. | Outbound mTLS/Bearer (post-MVP). |
+
+The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser UI, and it skips the `Host`, `Origin`, and `allowed_cidrs` checks.
 
 ### WebSocket Auth (`ws-ticket`) Rule
 - Long-lived Bearer tokens **must never** appear in URL query strings or browser `localStorage`.
@@ -46,9 +48,10 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | `GET /api/v1/config` | Per mode | Yes | — | `HardwareConfigResponse` | `GetHardwareStatus` / active config | — |
 | `PUT /api/v1/config` (`?dry_run=true`) | Per mode | With `expected_config_revision` | `UpdateHardwareConfigRequest` | `UpdateHardwareConfigResponse` | `ValidateHardwareConfig` / `ApplyHardwareConfig` | `hardware.config_applied` (when `!dry_run`) |
 | `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` |
+| `POST /api/v1/capture/cancel` | Per mode | Yes | `CancelCaptureRequest` | `CancelCaptureResponse` | `CancelCapture` | `capture.failed` (`CaptureAborted`) |
 | `GET /api/v1/captures` | Per mode | Yes | — | `CaptureListResponse` | `ListCaptures` | — |
 | `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
-| `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `source=ui\|agent` | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
+| `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `transitions=true`, `source=ui\|agent`, `source_tool` (name shown in `agent.inspection_recorded`) | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
 | `GET /api/v1/captures/{id}/raw` | Per mode | Yes | Query: `part=bin\|json` (`RawDownloadQuery`) | `application/octet-stream` (`part=bin`) or `CaptureRawSidecar` (`part=json`) | `OpenCaptureRawStream` | — |
 | `POST /api/v1/analyze` | Per mode | Yes (pure stateless) | `AnalyzeRequest` | `AnalyzeResponse` *(adds `math_output` in Phase 5 with `diff_channel`)* | `RunAnalysis` | `analysis.completed` |
 | `GET /api/v1/lock` | Per mode | Yes | — | `LeaseStatus` | Query active `LeaseLock` | — |
@@ -61,8 +64,31 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 
 ### Timeout Guidance
 - Fast metadata/status/lock/config routes: client timeout `5 s`.
-- `POST /api/v1/capture`: set client HTTP timeout to `timeout_ms + 5000 ms` (server enforces `0 < timeout_ms <= capture_timeout_max_ms`, defaulting to `capture_timeout_default_ms = 5000 ms`).
+- `POST /api/v1/capture`: set client HTTP timeout to `timeout_ms + 10000 ms` (server enforces `0 < timeout_ms <= capture_timeout_max_ms`, defaulting to `capture_timeout_default_ms = 5000 ms`). Captures run one at a time: a capture that cannot start within `5 s` is withdrawn and returns `503 QueueFull`, so it never runs after its client was told it failed. The `5 s` begins when the request arrives. At most 4 captures may be running or waiting across TCP and UDS; further requests get `503 QueueFull` at once, so other routes stay responsive.
+- `POST /api/v1/capture/cancel`: stops the queued or running capture that was submitted with `request_id` (a capture submitted without one cannot be cancelled). `200` means the cancel was accepted; the capture request itself then returns `499 CaptureAborted`, or its normal result if it finished first. Returns `404 CaptureNotFound` when no such capture is queued or running, and `403 LeaseNotOwned` when the capture was submitted with a different `holder_id`.
+- Daemon shutdown: clients waiting on a capture receive `499 CaptureAborted` before the connection closes.
+- `PUT /api/v1/config` waits up to `5 s` behind a running capture, then returns `504 RequestTimeout` and drops the change. Re-read `GET /api/v1/config` before retrying.
+- `GET /api/v1/captures/{id}/envelope` returns min/max envelopes only. Add `transitions=true` for `digital_rle`, the list of digital level changes. It holds at most 16,384 entries; `digital_rle_truncated: true` means it covers only the start of the window, so request a shorter window for the rest.
 - `POST /api/v1/analyze` and `GET /api/v1/captures/{id}/envelope`: client timeout `15 s` (cancellable via `AbortController` on browser zoom/pan).
+
+### Raw Capture File (`.bin`)
+`GET /api/v1/captures/{id}/raw?part=bin` returns the file that `scoped` saves as `<capture_id>.bin` (`bin_format: "soa_int16_le_v1"`). All fields are little-endian.
+
+| Offset | Type | Field | Description |
+|---|---|---|---|
+| `0` | `char[8]` | `magic` | `SCOPBIN1` |
+| `8` | `uint32` | `version` | `1` |
+| `12` | `uint32` | `header_size` | `64` |
+| `16` | `uint64` | `num_samples` | Samples per channel |
+| `24` | `uint64` | `plane_stride_bytes` | Distance between channel blocks (`2 * num_samples`, rounded up to a multiple of 64) |
+| `32` | `uint32` | `analog_channel_mask` | Bit 0 = `A` … bit 3 = `D` |
+| `36` | `uint32` | `digital_port_mask` | Bit 0 = `PORT0`, bit 1 = `PORT1` |
+| `40` | `uint8` | `resolution_bits` | ADC resolution |
+| `48` | `uint64` | `trigger_index` | Sample index of the trigger (`t = 0`) |
+
+- After the header comes one block of `num_samples` `int16` values per enabled channel: analog `A`–`D`, then `PORT0` and `PORT1`. Each block starts at `64 + n * plane_stride_bytes`.
+- Analog volts: `raw * volts_per_count + offset_volts`, with the `ChannelScale` from the JSON sidecar.
+- Digital samples hold the port's 8 pins in bits 0–7, lowest pin first.
 
 ---
 
@@ -76,16 +102,21 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
   - **Completed within TTL:** immediately returns the cached `CaptureResponse` with `deduplicated: true`.
   - **Failed capture:** not cached as a success; caller may retry with a fresh `request_id`.
 
-### 3.2 Optimistic Concurrency (`expected_config_revision`)
+### 3.2 Capture Retention
+- Persisted captures may use `acquisition.capture_storage_limit_mb` (default `10240` MiB, `0` = unlimited). Beyond that, the oldest are deleted automatically and their routes return `404 CaptureNotFound`. Downloads already in progress finish. Copy captures you want to keep.
+
+### 3.3 Optimistic Concurrency (`expected_config_revision`)
 - Every successful `PUT /api/v1/config` (non-dry-run) monotonically increments `config_revision`.
 - `PUT /api/v1/config` and `POST /api/v1/capture` accept optional `expected_config_revision`.
+- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` for a lasting change.
 - If supplied and unequal to the active `config_revision`, hardware is not touched and the daemon returns `409 Conflict` (`HardwareErrorCode::ConfigRevisionMismatch`).
 
-### 3.3 `Observe` / `Manual` Lease Arbitration
+### 3.4 `Observe` / `Manual` Lease Arbitration
 - Default mode is `observe`: browser control rail is read-only; agent captures pause preview cleanly, capture a block, and resume preview.
 - Acquiring `manual` via `POST /api/v1/lock` (`action: "acquire"`) grants exclusive write control to `holder_id` (optionally tied to `ws_client_id`).
 - While `manual` is active, foreign mutating `PUT /api/v1/config` or `POST /api/v1/capture` requests fail fast with `409 Conflict` (`HardwareErrorCode::ManualLockActive`).
 - Automatic expiry reverts `manual` → `observe` after `manual_lock_idle_timeout_s` (`300 s`, CI `5 s`) of inactivity, or `ws_disconnect_grace_s` (`15 s`, CI `2 s`) after the lock-holding WS client disconnects.
+- `LeaseStatus.acquired_at_ns` and `expires_at_ns` are Unix time in nanoseconds; use `remaining_s` when the client clock may differ from the daemon's.
 - `POST /api/v1/lock/force-release` allows admin recovery over UDS or with a valid `SCOPED_API_TOKEN`.
 
 ---
@@ -95,6 +126,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 ### 4.1 Connection Lifecycle & Backpressure
 - **Snapshot-then-stream:** Clients fetch `/api/v1/ui-config`, `/api/v1/status`, `/api/v1/capabilities`, and `/api/v1/config` on initial load and after every reconnect, then apply `/ws/stream` updates.
 - **Heartbeats:** Server sends RFC 6455 Ping frames every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
+- **Preview subscription:** Preview is off after connecting. Send `{"type":"subscribe","preview_enabled":true}` to receive binary preview frames and `false` to stop them. The oscilloscope previews only while at least one client is subscribed, at `acquisition.preview_target_fps` (default `30`).
 - **Preview mailbox:** Each WS client owns a strict **1-slot drop-oldest** binary preview mailbox so slow SSH/LAN clients never back-pressure `HardwareSystem` or `AcquisitionSystem`.
 
 ### 4.2 JSON Text Event Envelope (`schemas/ws_events.schema.json`)
@@ -190,7 +222,7 @@ expected_bytes = 40 + (16 * N_a) + (4 * N_a * B) + (digital_mask != 0 ? 6 * B : 
 
 ## 5. Error Payload & Catalog
 
-All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/common.schema.json#/definitions/ApiError`):
+All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/common.schema.json#/definitions/ApiError`), with `severity` set to `"recoverable" | "degraded" | "fatal"` matching the `Recoverable` / `Degraded` / `Fatal` Severity column in §5.1–§5.5:
 
 ```json
 {
@@ -198,7 +230,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
   "message": "Browser holds exclusive Manual write lease (holder: browser-1)",
   "source": "hardware",
   "correlation_id": "corr-0192...",
-  "recoverable": true
+  "severity": "recoverable"
 }
 ```
 
@@ -208,11 +240,13 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `ConfigNotFound` | — | Fatal | `config/app.config.json` missing | Fix `--config` path or restore default config |
 | `ConfigInvalid` (`app`) | — | Fatal | Top-level app config malformed | Fix JSON syntax/schema and restart `scoped` |
 | `SystemInitFailed` | — | Fatal | One or more systems failed `initialize()` | Inspect startup log `message`/`source`; fix offending system config |
+| `InvalidArgument` | — | Fatal | Unknown, repeated, or incomplete command-line flag | See `scoped --help` |
+| `SystemStartFailed` / `SystemStopFailed` | — | Fatal | A system failed `start()` or `stop()` (for example, port or socket in use) | Inspect the named system in `message` |
 | `AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Caller lifecycle check |
 | `InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and daemon log |
-| `FileNotFound` / `ParseError` / `InvalidSchema` / `UnknownKey` / `NotWhitelisted` / `TypeMismatch` / `ValidationFailed` / `IoError` / `MissingRequired` / `EnumViolation` | `400` / `422` | Recoverable / Fatal | `ws-config-cpp23` validation or Tier-2 whitelist failure | Fix offending field named in `message`/`source` |
+| `FileNotFound` / `ParseError` / `InvalidSchema` / `UnknownKey` / `NotWhitelisted` / `TypeMismatch` / `ValidationFailed` / `IoError` / `MissingRequired` / `EnumViolation` | — | Recoverable / Fatal | `ws-config-cpp23` validation or Tier-2 whitelist failure, at startup (fatal) or on hot reload (`config.rejected` event) | Fix offending field named in `message`/`source` |
 
-### 5.2 `HardwareErrorCode` (`source: "hardware"`)
+### 5.2 `HardwareErrorCode` (`source: "hardware"`, lock errors `"hardware.lease_lock"`)
 | Code | HTTP | Severity | Meaning | Typical Recovery |
 |---|---|---|---|---|
 | `DeviceNotFound` | `503` | Degraded | No matching USB oscilloscope detected | Connect PicoScope 5444D MSO or start with `--driver mock` |
@@ -239,7 +273,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `InvalidViewport` | `400` | Recoverable | `t_start_ns >= t_end_ns` or invalid `bins` count | Fix viewport bounds and retry |
 | `InvalidChannel` | `400` | Recoverable | Referenced analog/digital channel is disabled or out of range | Check capture metadata for enabled channels |
 | `PersistenceFailed` | `500` | Degraded | Disk write to `data_dir` failed (RAM copy remains valid) | Check disk space/permissions on `data_dir` |
-| `QueueFull` | `503` | Recoverable | Acquisition command queue saturated | Back off and retry |
+| `QueueFull` | `503` | Recoverable | Acquisition command queue saturated, or the capture could not start within `5 s` because another was running (it was withdrawn) | Back off and retry |
 
 ### 5.4 `AnalysisErrorCode` (`source: "analysis"`)
 | Code | HTTP | Severity | Meaning | Typical Recovery |
@@ -262,7 +296,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` ticket | Request fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
 | `ForbiddenCidr` | `403` | Recoverable | Peer IP outside configured `allowed_cidrs` | Connect from allowed subnet or update `allowed_cidrs` |
 | `ForbiddenOrigin` | `403` | Recoverable | Disallowed `Host` or `Origin` header | Access via configured loopback/LAN origin |
-| `BadRequest` | `400` | Recoverable | Malformed JSON body, missing query param, or body too large | Fix request payload per `schemas/api.schema.json` |
+| `BadRequest` | `400` / `405` | Recoverable | Malformed JSON body, missing query param, or body too large (`400`); HTTP method not allowed for the route (`405`) | Fix request payload per `schemas/api.schema.json` |
 | `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation ID (or same `request_id` for capture) |
 | `NotFound` | `404` | Recoverable | Unknown API route | Check REST table in Section 2 |
 

@@ -11,7 +11,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/_in_workspace.sh"
 ensure_in_workspace "$0" "$@"
 
-export pnpm_config_store_dir="${pnpm_config_store_dir:-/tmp/.pnpm-store}"
+export pnpm_config_store_dir="$(resolve_pnpm_store_dir)"
 
 cd "$PROJECT_ROOT"
 

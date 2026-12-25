@@ -1,7 +1,7 @@
 name: CI
 
 # Tiered CI pipeline for scope-lab (see docs/testing_spec.md §7).
-# All jobs run inside the canonical cpp23-web workspace image and invoke ONLY
+# All jobs run inside the canonical pinned cpp23-web workspace image and invoke ONLY
 # canonical scripts/* wrappers (never raw cmake, ctest, vite, or biome flags).
 #
 # - Fast Gate (every push & PR): Gates 1 & 2 (C++ lint, debug/minimal build & test,
@@ -62,9 +62,10 @@ jobs:
   fast-cpp-lint:
     name: Fast / C++ Lint (deps.json, clang-format, clang-tidy)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # clang-tidy over the whole tree takes 12-20 min on hosted runners.
+    timeout-minutes: 40
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -73,29 +74,15 @@ jobs:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
 
-      - name: Checkout ws-error-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Checkout pinned C++ ws-libs from deps.json
+        uses: ./.github/actions/checkout-ws-libs
         with:
-          repository: ws-base-libs/ws-error-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-error-cpp23
           token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
 
-      - name: Checkout ws-config-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache
         with:
-          repository: ws-base-libs/ws-config-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-config-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
-
-      - name: Checkout ws-bus-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
-        with:
-          repository: ws-base-libs/ws-bus-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-bus-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          cache_key: clang-tidy
 
       - name: Run C++ static lint
         run: ./scripts/lint.sh
@@ -105,7 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -114,29 +101,15 @@ jobs:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
 
-      - name: Checkout ws-error-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Checkout pinned C++ ws-libs from deps.json
+        uses: ./.github/actions/checkout-ws-libs
         with:
-          repository: ws-base-libs/ws-error-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-error-cpp23
           token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
 
-      - name: Checkout ws-config-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache
         with:
-          repository: ws-base-libs/ws-config-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-config-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
-
-      - name: Checkout ws-bus-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
-        with:
-          repository: ws-base-libs/ws-bus-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-bus-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          cache_key: gcc-debug-minimal
 
       - name: Build debug preset
         run: ./scripts/build.sh debug
@@ -155,7 +128,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -164,29 +137,15 @@ jobs:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
 
-      - name: Checkout ws-error-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Checkout pinned C++ ws-libs from deps.json
+        uses: ./.github/actions/checkout-ws-libs
         with:
-          repository: ws-base-libs/ws-error-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-error-cpp23
           token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
 
-      - name: Checkout ws-config-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache
         with:
-          repository: ws-base-libs/ws-config-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-config-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
-
-      - name: Checkout ws-bus-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
-        with:
-          repository: ws-base-libs/ws-bus-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-bus-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          cache_key: gcc-asan
 
       - name: Test dev-asan preset (ASan + UBSan + LSan)
         run: ./scripts/test.sh dev-asan
@@ -196,7 +155,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -205,29 +164,15 @@ jobs:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
 
-      - name: Checkout ws-error-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Checkout pinned C++ ws-libs from deps.json
+        uses: ./.github/actions/checkout-ws-libs
         with:
-          repository: ws-base-libs/ws-error-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-error-cpp23
           token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
 
-      - name: Checkout ws-config-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache
         with:
-          repository: ws-base-libs/ws-config-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-config-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
-
-      - name: Checkout ws-bus-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
-        with:
-          repository: ws-base-libs/ws-bus-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-bus-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          cache_key: gcc-tsan
 
       - name: Test dev-tsan preset (TSan)
         run: ./scripts/test.sh dev-tsan
@@ -237,7 +182,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -245,6 +190,14 @@ jobs:
     steps:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.pnpm_config_store_dir }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Generate UI wire types and verify deterministic clean diff
         run: |
@@ -279,9 +232,10 @@ jobs:
       (github.event_name == 'pull_request' && github.base_ref == 'main') ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/phase/'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Repeats the clang-tidy build, then runs the tests and benchmarks.
+    timeout-minutes: 60
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -290,29 +244,15 @@ jobs:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
 
-      - name: Checkout ws-error-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Checkout pinned C++ ws-libs from deps.json
+        uses: ./.github/actions/checkout-ws-libs
         with:
-          repository: ws-base-libs/ws-error-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-error-cpp23
           token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
 
-      - name: Checkout ws-config-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache
         with:
-          repository: ws-base-libs/ws-config-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-config-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
-
-      - name: Checkout ws-bus-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
-        with:
-          repository: ws-base-libs/ws-bus-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-bus-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          cache_key: deep-clang-bench
 
       - name: Run Clang 21 cross-compile and test pass
         run: ./scripts/test.sh clang-tidy
@@ -331,7 +271,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -340,29 +280,15 @@ jobs:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
 
-      - name: Checkout ws-error-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Checkout pinned C++ ws-libs from deps.json
+        uses: ./.github/actions/checkout-ws-libs
         with:
-          repository: ws-base-libs/ws-error-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-error-cpp23
           token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
 
-      - name: Checkout ws-config-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache
         with:
-          repository: ws-base-libs/ws-config-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-config-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
-
-      - name: Checkout ws-bus-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
-        with:
-          repository: ws-base-libs/ws-bus-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-bus-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          cache_key: deep-integration
 
       - name: Run C++ integration tests (when present)
         run: |
@@ -371,6 +297,9 @@ jobs:
           else
             echo "[ci] No tests/integration/*.cpp targets registered yet; skipping."
           fi
+
+      - name: Build the release package
+        run: ./scripts/package_release.sh
 
       - name: Verify isolated PORTMAP_HOME wrapper contract
         run: |
@@ -397,7 +326,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      image: ghcr.io/ws-workspaces/cpp23-web:latest
+      image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
@@ -406,29 +335,23 @@ jobs:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
 
-      - name: Checkout ws-error-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Checkout pinned C++ ws-libs from deps.json
+        uses: ./.github/actions/checkout-ws-libs
         with:
-          repository: ws-base-libs/ws-error-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-error-cpp23
           token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
 
-      - name: Checkout ws-config-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Setup ccache
+        uses: ./.github/actions/setup-ccache
         with:
-          repository: ws-base-libs/ws-config-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-config-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          cache_key: deep-e2e-debug
 
-      - name: Checkout ws-bus-cpp23 (v0.2.0)
-        uses: actions/checkout@v4
+      - name: Cache pnpm store
+        uses: actions/cache@v4
         with:
-          repository: ws-base-libs/ws-bus-cpp23
-          ref: v0.2.0
-          path: .ci-ws/ws-libs/ws-bus-cpp23
-          token: ${{ secrets.WS_LIBS_TOKEN || github.token }}
+          path: ${{ env.pnpm_config_store_dir }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
 
       - name: Build debug daemon and UI bundle for E2E (when specs exist)
         run: |

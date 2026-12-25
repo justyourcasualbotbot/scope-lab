@@ -12,6 +12,8 @@
     "update_hardware_config_request": { "$ref": "#/definitions/UpdateHardwareConfigRequest" },
     "update_hardware_config_response": { "$ref": "#/definitions/UpdateHardwareConfigResponse" },
     "capture_request": { "$ref": "#/definitions/CaptureRequest" },
+    "cancel_capture_request": { "$ref": "#/definitions/CancelCaptureRequest" },
+    "cancel_capture_response": { "$ref": "#/definitions/CancelCaptureResponse" },
     "capture_response": { "$ref": "#/definitions/CaptureResponse" },
     "capture_list_response": { "$ref": "#/definitions/CaptureListResponse" },
     "capture_metadata_response": { "$ref": "#/definitions/CaptureMetadataResponse" },
@@ -200,7 +202,7 @@
       "properties": {
         "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
         "expected_config_revision": { "type": "integer", "minimum": 0 },
-        "holder_id": { "type": "string", "minLength": 1 }
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
       }
     },
     "UpdateHardwareConfigResponse": {
@@ -222,7 +224,7 @@
     },
     "CaptureRequest": {
       "title": "CaptureRequest",
-      "description": "Request payload for POST /api/v1/capture.",
+      "description": "Request payload for POST /api/v1/capture. num_samples and config apply to this capture only.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -230,9 +232,31 @@
         "num_samples": { "type": "integer", "minimum": 1 },
         "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
         "expected_config_revision": { "type": "integer", "minimum": 0 },
-        "holder_id": { "type": "string", "minLength": 1 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "persist": { "type": "boolean" }
+      }
+    },
+    "CancelCaptureRequest": {
+      "title": "CancelCaptureRequest",
+      "description": "Request payload for POST /api/v1/capture/cancel. holder_id must match the capture's holder_id when it has one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id"],
+      "properties": {
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    },
+    "CancelCaptureResponse": {
+      "title": "CancelCaptureResponse",
+      "description": "Response payload for POST /api/v1/capture/cancel. The outcome is reported on the capture request itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "accepted"],
+      "properties": {
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accepted": { "type": "boolean", "enum": [true] }
       }
     },
     "CaptureResponse": {
@@ -410,8 +434,7 @@
         "t_end_ns",
         "bin_count",
         "sample_rate_hz",
-        "analog",
-        "digital_rle"
+        "analog"
       ],
       "properties": {
         "capture_id": {
@@ -428,8 +451,13 @@
         },
         "digital_envelope": { "$ref": "#/definitions/DigitalEnvelopeSeries" },
         "digital_rle": {
+          "description": "Present only with ?transitions=true and a selected digital port.",
           "type": "array",
           "items": { "$ref": "#/definitions/DigitalRleTransition" }
+        },
+        "digital_rle_truncated": {
+          "description": "Present with digital_rle. True when digital_rle covers only the start of the window; request a shorter window for the rest.",
+          "type": "boolean"
         }
       }
     },
@@ -539,10 +567,10 @@
       "description": "Request payload for POST /api/v1/lock.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["action"],
+      "required": ["action", "holder_id"],
       "properties": {
         "action": { "$ref": "#/definitions/LockAction" },
-        "holder_id": { "type": "string", "minLength": 1 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "ws_client_id": { "type": "string", "minLength": 1 }
       }
     },

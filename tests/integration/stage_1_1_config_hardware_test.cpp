@@ -237,7 +237,7 @@ TEST_CASE(
   nlohmann::json hw_doc = read_json_file(hw_entry.config_path);
   hw_doc["values"]["capture_timeout_default_ms"] = 1200;
   hw_doc["values"]["manual_lock_idle_timeout_s"] = 45;
-  hw_doc["values"]["preview_target_fps"] = 20;
+  hw_doc["values"]["ws_disconnect_grace_s"] = 20;
   write_json_file(hw_entry.config_path, hw_doc);
 
   REQUIRE(config_sys.poll_watched_files() >= 1U);
@@ -253,7 +253,7 @@ TEST_CASE(
   const auto updated_settings = hardware_sys.settings();
   REQUIRE(updated_settings.capture_timeout_default_ms == 1200U);
   REQUIRE(updated_settings.manual_lock_idle_timeout_s == 45U);
-  REQUIRE(updated_settings.preview_target_fps == 20U);
+  REQUIRE(updated_settings.ws_disconnect_grace_s == 20U);
 
   // 4. Execute zero-copy MockDriver block capture & verify deterministic data +
   //    BlockCaptureCompleted event.

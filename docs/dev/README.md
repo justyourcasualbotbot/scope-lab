@@ -7,16 +7,18 @@ For end-user documentation, see [User Documentation](../user/README.md). For AI 
 ## Current Architecture & C++23 Library Usage on `dev`
 
 - **What builds today:**
-  - C++23 system libraries: `ws::sys::config`, `ws::sys::hardware` (`MockDriver` only), `ws::sys::acquisition`, and `ws::sys::analysis` plus the 3 Tier-1 measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`).
-  - Benchmark binary: `acquisition_bench` (`build/<preset>/bench/acquisition_bench`).
+  - C++23 system libraries: `ws::sys::config`, `ws::sys::hardware` (`MockDriver` only), `ws::sys::acquisition`, `ws::sys::analysis`, and `ws::sys::transport` (HTTP/HTTPS/WebSocket + `0660` UDS) plus the 3 Tier-1 measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`).
+  - The `scoped` daemon at `build/<preset>/scoped`: `app/main.cpp` uses only `ws::App` from `include/user/user_api.h`, implemented in `src/app/`. After `scripts/build.sh debug`, run `build/debug/scoped --driver mock` from the project root (`--help` lists the flags).
+  - The command-line client `build/<preset>/scope-cli` (alias `scope`) from `cli/`. It uses only the wire API and shares no code with the systems. `tests/integration/daemon_cli_e2e_test.cpp` runs both real binaries and checks every reply against `schemas/`.
+  - Benchmark binaries: `acquisition_bench` and `ws_encode_bench` (`build/<preset>/bench/`).
   - Phase 0 `ui/` SolidJS/Vite placeholder scaffold at [`ui/src/shell/bootstrap.tsx`](../../ui/src/shell/bootstrap.tsx).
-- **Not yet implemented:** `include/user/user_api.h` (only generated `user_types.h` exists), `app/main.cpp`, `src/app/app_api.cpp`, `ws::sys::transport`, `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
-- **Minimal 4-system wiring pattern on `ws::Bus`:**
-  1. **Startup order:** Construct and initialize/start systems in order: `ConfigSystem` -> `HardwareSystem` -> `AcquisitionSystem` -> `AnalysisSystem`.
+- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+- **Minimal 5-system wiring pattern on `ws::Bus`** (what `src/app/app_api.cpp` does; use it directly only in tests and harnesses):
+  1. **Startup order:** Construct and initialize/start systems in order: `ConfigSystem` -> `HardwareSystem` -> `AcquisitionSystem` -> `AnalysisSystem` -> `TransportSystem`.
   2. **Tier-1 vs. Tier-2 overrides:** Load `config/app.config.json` (or `config/ci.config.json`) via `ConfigSystem::load_app_config(...)`. Pass Tier-1 system overrides via `*SystemOptions::tier1_overrides_json = config_sys.extract_tier1_overrides("<system>")` at construction, and pass Tier-2 user overrides via `sys.initialize(manifest->systems.at("<system>").config_path, config_sys.extract_system_overrides("<system>"))`.
   3. **In-process capture & analysis helpers:** Use `ws::systems::acquisition::request_capture_sync(bus, RequestCapture{...})` and `ws::systems::analysis::run_analysis_sync(bus, RunAnalysis{...})` (preserves structured upstream error domains/codes via `is_upstream_error()`, `wire_domain()`, `wire_code()`).
-  4. **Reverse-order teardown:** Stop in strict reverse order — `AnalysisSystem::stop()` -> `AcquisitionSystem::stop()` -> `HardwareSystem::stop()` -> `ConfigSystem::stop()` -> `bus.stop_and_drain()`.
-  - **Canonical runnable example:** See [`tests/integration/stage_1_3_phase1_pipeline_test.cpp`](../../tests/integration/stage_1_3_phase1_pipeline_test.cpp) for the complete 4-system startup, capture, analysis, hot-reload, and reverse-order teardown flow.
+  4. **Reverse-order teardown:** Stop in strict reverse order — `TransportSystem::stop()` (aborts captures its clients are waiting on) -> `AnalysisSystem::stop()` -> `AcquisitionSystem::stop()` -> `HardwareSystem::stop()` -> `ConfigSystem::stop()` -> `bus.stop_and_drain()`.
+  - **Canonical runnable examples:** See the harness in [`tests/stage_2_1_user_test.md`](../../tests/stage_2_1_user_test.md) for all 5 systems serving live sockets, and [`tests/integration/stage_1_3_phase1_pipeline_test.cpp`](../../tests/integration/stage_1_3_phase1_pipeline_test.cpp) for the in-process 4-system startup, capture, analysis, hot-reload, and reverse-order teardown flow.
 
 ## Prerequisites & Workspace Bootstrap
 
@@ -52,23 +54,21 @@ Every offline wrapper in `scripts/*.sh` automatically delegates into `$WS_ROOT/w
 
 #### Shared Base Libraries (`$WS_ROOT/ws-libs/`)
 
-Clone or sync the shared libraries from the `ws-base-libs` organization into `$WS_ROOT/ws-libs/` at the exact tags pinned in [`deps.json`](../../deps.json) (never vendored into this repository):
+Clone or sync the C++23 shared libraries from the `ws-base-libs` organization into `$WS_ROOT/ws-libs/` at the exact tags pinned in [`deps.json`](../../deps.json) (never vendored into this repository):
 
 | Library | Pinned Tag | Target Path | Purpose |
 |---|---|---|---|
 | `ws-error-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-error-cpp23` | C++23 `ws::error` structured error types |
 | `ws-config-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-config-cpp23` | C++23 `ws::config` three-tier config loader |
 | `ws-bus-cpp23` | `v0.2.0` | `$WS_ROOT/ws-libs/ws-bus-cpp23` | C++23 `ws::bus` internal message bus |
-| `ws-error-typescript` | `v0.1.0` | `$WS_ROOT/ws-libs/ws-error-typescript` | TypeScript error contract shared with `ui/` |
 
 ```bash
 git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-error-cpp23.git "$WS_ROOT/ws-libs/ws-error-cpp23"
 git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-config-cpp23.git "$WS_ROOT/ws-libs/ws-config-cpp23"
 git clone --branch v0.2.0 git@github.com:ws-base-libs/ws-bus-cpp23.git "$WS_ROOT/ws-libs/ws-bus-cpp23"
-git clone --branch v0.1.0 git@github.com:ws-base-libs/ws-error-typescript.git "$WS_ROOT/ws-libs/ws-error-typescript"
 ```
 
-> **`ws-error-typescript` & `ui/node_modules` note:** [`deps.json`](../../deps.json) tracks `$WS_ROOT/ws-libs/ws-error-typescript` (`v0.1.0`) for workspace hygiene, while [`ui/package.json`](../../ui/package.json) pins it directly via HTTPS git commit SHA (`git+https://github.com/ws-base-libs/ws-error-typescript.git#6125847da2e3b09c8d0ee5c4a945d7641cc53d9d`). Local edits under `$WS_ROOT/ws-libs/ws-error-typescript` therefore do **not** affect `ui/`. All five `scripts/*_ui.sh` wrappers automatically run `pnpm --dir ui install --frozen-lockfile` inside `cpp23-web` whenever `ui/node_modules` is missing (requiring network access once on a fresh checkout; subsequent runs are offline).
+> **`ws-error-typescript` & `ui/node_modules` note:** [`deps.json`](../../deps.json) indexes `native_manifests.ui -> ui/package.json` without duplicating TypeScript pins; [`ui/package.json`](../../ui/package.json) is the sole authoritative manifest and pins `ws-error-typescript` directly to tag `#v0.1.0` (`git+https://github.com/ws-base-libs/ws-error-typescript.git#v0.1.0`, locked to commit `6125847da2e3b09c8d0ee5c4a945d7641cc53d9d` in `ui/pnpm-lock.yaml`). All five `scripts/*_ui.sh` wrappers automatically run `pnpm --dir ui install --frozen-lockfile` inside `cpp23-web` whenever `ui/node_modules` is missing (requiring network access once on a fresh checkout; subsequent runs are offline).
 
 ### 3. Host `portmap` (`>= 1.2.0`)
 
@@ -115,6 +115,7 @@ All presets output to gitignored `build/<preset>/`:
 | `dev-tsan` | GCC 15.2.0, TSan (`-O1`, strictly separate from ASan) | All 7 MVP plugins `ON` (3 Tier-1 implemented) | `cpp23-web` |
 | `clang-tidy` | Clang 21.1.8 + `clang-tidy` warnings-as-errors | All 7 MVP plugins `ON` (3 Tier-1 implemented) | `cpp23-web` |
 | `bench-release` | GCC 15.2.0, `-O3 -flto=auto -DNDEBUG` | All 7 MVP plugins `ON` (3 Tier-1 implemented) + benchmarks | `cpp23-web` |
+| `release` | GCC 15.2.0, `-O3 -flto=auto -DNDEBUG`, static C++ runtime, stripped, no tests | All 7 MVP plugins `ON` (3 Tier-1 implemented); used by `scripts/package_release.sh` | `cpp23-web` |
 | `pico-release` | Host GCC/C++23, `-O3 -flto=auto -DNDEBUG` | `SCOPED_DRIVER_PICO=ON` (`/opt/picoscope`; **`PicoDriver` not yet implemented on `dev`** — `"driver": "pico"` fails `initialize()`) | Host-native Linux |
 
 ## Canonical Command Set
@@ -123,10 +124,11 @@ Invoke only these canonical wrappers (never raw `cmake`, `ctest`, `vite`, or `bi
 
 ```bash
 # C++23 daemon, CLI & benchmarks (offline presets auto-delegate into cpp23-web)
-scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
-scripts/test.sh <preset> [ctest-args...]            # CTest / Catch2 suites for <preset>
+scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | release | pico-release
+scripts/test.sh <preset> [ctest-args...]            # incremental build, then CTest / Catch2 suites for <preset>
 scripts/lint.sh                                     # deps.json & path hygiene + clang-format --dry-run --Werror + clang-tidy preset
 scripts/bench.sh                                    # builds bench-release and runs tests/bench/
+scripts/package_release.sh                          # end-user archive -> build/package/ (preset release)
 scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)
 scripts/portmap.sh <claim|release|list|get|check>   # host portmap 1.2+ wrapper
 

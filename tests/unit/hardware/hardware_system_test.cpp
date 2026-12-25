@@ -71,11 +71,8 @@ using ws::systems::hardware::HardwareSystemOptions;
 using ws::systems::hardware::LeaseChanged;
 using ws::systems::hardware::LeaseOperationResult;
 using ws::systems::hardware::NotifyWsClientDisconnected;
-using ws::systems::hardware::PreviewFrameReady;
 using ws::systems::hardware::ReleaseHardware;
 using ws::systems::hardware::ReleaseLease;
-using ws::systems::hardware::StartPreview;
-using ws::systems::hardware::StopPreview;
 using ws::systems::hardware::ValidateHardwareConfig;
 using ws::systems::hardware::detail::HardwareWorker;
 using ws::systems::hardware::detail::HardwareWorkerConfig;
@@ -191,7 +188,6 @@ struct HardwareBusObserver {
   EventCollector<HardwareAcquiredEvent> acquired;
   EventCollector<BlockCaptureCompleted> capture_completed;
   EventCollector<BlockCaptureFailed> capture_failed;
-  EventCollector<PreviewFrameReady> preview_frames;
   EventCollector<ws::systems::config::ConfigRejected> config_rejected;
   std::vector<ws::SubscriptionHandle> handles;
 
@@ -233,9 +229,6 @@ struct HardwareBusObserver {
     sub(bus.subscribe<BlockCaptureFailed>(
         endpoint,
         [this](const BlockCaptureFailed& ev) { capture_failed.push(ev); }));
-    sub(bus.subscribe<PreviewFrameReady>(
-        endpoint,
-        [this](const PreviewFrameReady& ev) { preview_frames.push(ev); }));
     sub(bus.subscribe<ws::systems::config::ConfigRejected>(
         endpoint, [this](const ws::systems::config::ConfigRejected& ev) {
           config_rejected.push(ev);
@@ -442,6 +435,28 @@ TEST_CASE("HardwareSystem lifecycle, config validation & unknown variant",
   REQUIRE(unknown_hw.health().state == Health::Degraded);
   REQUIRE_FALSE(unknown_hw.capabilities().profile_matched);
   REQUIRE(unknown_hw.stop().has_value());
+}
+
+TEST_CASE("LeaseLock reports lease times as Unix time", "[hardware][lease]") {
+  const auto unix_now_ns = []() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+  };
+  LeaseLock lock(60, 10);
+  const std::uint64_t before = unix_now_ns();
+  const auto acquired = lock.acquire("holder");
+  const std::uint64_t after = unix_now_ns();
+  REQUIRE(acquired.has_value());
+  constexpr std::uint64_t kSlackNs = 1'000'000'000ULL;
+  CHECK(acquired->status.acquired_at_ns + kSlackNs >= before);
+  CHECK(acquired->status.acquired_at_ns <= after + kSlackNs);
+  CHECK(acquired->status.expires_at_ns - acquired->status.acquired_at_ns ==
+        60'000'000'000ULL);
+  // Repeated reads must not jitter.
+  CHECK(lock.status().acquired_at_ns == acquired->status.acquired_at_ns);
+  CHECK(lock.force_release().status.expires_at_ns == 0U);
 }
 
 TEST_CASE("LeaseLock injectable clock: Observe, Manual, idle & WS grace expiry",
@@ -712,10 +727,6 @@ TEST_CASE("HardwareSystem covers all 12 HardwareErrorCode values explicitly",
     REQUIRE_FALSE(rel_cap.has_value());
     REQUIRE(rel_cap.error().code == HardwareErrorCode::HardwareReleased);
 
-    auto rel_prev = must_request<HardwareResult<void>>(bus, StartPreview{});
-    REQUIRE_FALSE(rel_prev.has_value());
-    REQUIRE(rel_prev.error().code == HardwareErrorCode::HardwareReleased);
-
     // AcquireHardware while busy fails with DeviceBusy.
     raw_driver->mock().set_inject_open_busy(true);
     auto busy_acq = must_request<HardwareResult<HardwareLifecycleResult>>(
@@ -798,18 +809,19 @@ TEST_CASE("HardwareSystem zero-copy capture & preview pause/resume",
   REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
   REQUIRE(hw.start().has_value());
 
-  // Start preview at 60 FPS and confirm frames arrive.
-  auto start_prev =
-      must_request<HardwareResult<void>>(bus, StartPreview{.target_fps = 60U});
-  REQUIRE(start_prev.has_value());
-  REQUIRE(observer.preview_frames.wait_for_count(
-      2, std::chrono::milliseconds{2000}));
-
-  // Execute zero-copy block capture into caller spans while preview is active.
   std::vector<std::int16_t> analog_a(4096, 0);
   const std::int16_t* original_ptr = analog_a.data();
   CaptureBufferTarget target;
   target.analog[0] = std::span<std::int16_t>(analog_a);
+
+  const auto preview_frames = [&](int count) {
+    for (int i = 0; i < count; ++i) {
+      REQUIRE(must_request<HardwareResult<CapturedBlockMetadata>>(
+                  bus, ExecutePreviewCapture{.target = target})
+                  .has_value());
+    }
+  };
+  preview_frames(5);
 
   auto cap = must_request<HardwareResult<CapturedBlockMetadata>>(
       bus, ExecuteBlockCapture{.target = target, .request_id = "zc-1"});
@@ -827,17 +839,33 @@ TEST_CASE("HardwareSystem zero-copy capture & preview pause/resume",
   }
   REQUIRE(has_nonzero);
 
-  // Preview automatically resumes after block capture completes.
-  const std::size_t frames_after_cap =
-      observer.preview_frames.snapshot().size();
-  REQUIRE(observer.preview_frames.wait_for_count(
-      frames_after_cap + 1, std::chrono::milliseconds{2000}));
-
-  auto stop_prev = must_request<HardwareResult<void>>(bus, StopPreview{});
-  REQUIRE(stop_prev.has_value());
-  REQUIRE(
-      must_request<HardwareStatusSnapshot>(bus, GetHardwareStatus{}).state ==
-      HardwareState::Idle);
+  // The state holds Previewing between frames and around the block capture,
+  // and returns to Idle by itself once the frames stop.
+  CHECK(hw.status_snapshot().state == HardwareState::Previewing);
+  preview_frames(5);
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds{4000};
+  // The state is set before its event is published, so wait for the event.
+  const auto last_event_is_idle = [&observer]() {
+    const auto events = observer.status_changed.snapshot();
+    return !events.empty() && events.back().state == HardwareState::Idle;
+  };
+  while (!last_event_is_idle() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{5});
+  }
+  REQUIRE(hw.status_snapshot().state == HardwareState::Idle);
+  std::vector<HardwareState> states;
+  for (const auto& ev : observer.status_changed.snapshot()) {
+    if (states.empty() || states.back() != ev.state) {
+      states.push_back(ev.state);
+    }
+  }
+  const std::vector<HardwareState> expected_tail{
+      HardwareState::Previewing, HardwareState::Capturing,
+      HardwareState::Previewing, HardwareState::Idle};
+  REQUIRE(states.size() >= expected_tail.size());
+  CHECK(std::equal(expected_tail.rbegin(), expected_tail.rend(),
+                   states.rbegin()));
   REQUIRE(hw.stop().has_value());
 }
 
@@ -1136,7 +1164,7 @@ TEST_CASE(
 
     const auto r2 = f2->get();
     REQUIRE(r2.has_value());
-    REQUIRE(r2->metadata.num_samples == 4096U);
+    REQUIRE(r2->num_samples == 4096U);
   }
 
   // 2. Concurrent release_hardware() with freshly queued / active capture must
@@ -1168,9 +1196,88 @@ TEST_CASE(
   REQUIRE_FALSE(raw->abort_while_closed());
 }
 
+TEST_CASE("HardwareWorker stamps captures with the revision they really used",
+          "[hardware][revision]") {
+  MockDriverConfig mcfg;
+  mcfg.variant = "5444DMSO";
+  mcfg.profiles_dir = kProfilesDir;
+  auto drv = std::make_unique<ControllableDriver>(std::move(mcfg));
+  // Everything below queues up behind the first capture.
+  drv->mock().set_simulated_delay_ms(100);
+  HardwareWorkerConfig wcfg;
+  wcfg.profiles_dir = kProfilesDir;
+  HardwareWorker worker(std::move(drv), std::move(wcfg));
+  REQUIRE(worker.start(default_acquisition_config()).has_value());
+
+  std::vector<std::int16_t> buf(4096, 0);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(buf);
+  auto before = worker.enqueue_block_capture(target, std::nullopt, 5000);
+  auto stale = worker.enqueue_block_capture(target, std::nullopt, 5000, 1U);
+  auto applied = worker.enqueue_apply_config(default_acquisition_config());
+  auto after = worker.enqueue_block_capture(target, std::nullopt, 5000);
+  auto outdated = worker.enqueue_block_capture(target, std::nullopt, 5000, 1U);
+  auto current = worker.enqueue_block_capture(target, std::nullopt, 5000, 2U);
+  auto preview = worker.enqueue_preview_capture(target, std::nullopt, 5000);
+  REQUIRE(
+      (before && stale && applied && after && outdated && current && preview));
+
+  const auto revision_of = [](auto& future) {
+    const auto res = future->get();
+    REQUIRE(res.has_value());
+    return res->config_revision;
+  };
+  // The change completes before "after" runs, and never touches "before".
+  CHECK(revision_of(before) == 1U);
+  CHECK(revision_of(stale) == 1U);
+  CHECK(applied->get().has_value());
+  CHECK(revision_of(after) == 2U);
+  const auto rejected = outdated->get();
+  REQUIRE_FALSE(rejected.has_value());
+  CHECK(rejected.error().code == HardwareErrorCode::ConfigRevisionMismatch);
+  CHECK(revision_of(current) == 2U);
+  CHECK(revision_of(preview) == 2U);
+  worker.stop();
+}
+
+TEST_CASE("HardwareWorker keeps Previewing only for a running preview",
+          "[hardware][preview]") {
+  MockDriverConfig mcfg;
+  mcfg.variant = "5444DMSO";
+  mcfg.profiles_dir = kProfilesDir;
+  auto drv = std::make_unique<ControllableDriver>(std::move(mcfg));
+  ControllableDriver* raw = drv.get();
+  HardwareWorkerConfig wcfg;
+  wcfg.profiles_dir = kProfilesDir;
+  HardwareWorker worker(std::move(drv), std::move(wcfg));
+  REQUIRE(worker.start(default_acquisition_config()).has_value());
+  std::vector<std::int16_t> buf(4096, 0);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(buf);
+
+  // Aborted before any frame arrived.
+  raw->set_hang_until_abort(true);
+  auto aborted = worker.enqueue_preview_capture(target, std::nullopt, 30000);
+  REQUIRE(aborted.has_value());
+  REQUIRE(raw->wait_until_in_capture(std::chrono::milliseconds{2000}));
+  CHECK(worker.state() == HardwareState::Previewing);
+  worker.request_abort_active_capture();
+  const auto abort_res = aborted->get();
+  REQUIRE_FALSE(abort_res.has_value());
+  CHECK(abort_res.error().code == HardwareErrorCode::CaptureAborted);
+  CHECK(worker.state() == HardwareState::Idle);
+
+  // Still waiting for its trigger.
+  const auto timeout = worker.execute_preview_capture(target, std::nullopt, 20);
+  REQUIRE_FALSE(timeout.has_value());
+  CHECK(timeout.error().code == HardwareErrorCode::CaptureTimeout);
+  CHECK(worker.state() == HardwareState::Previewing);
+  worker.stop();
+}
+
 TEST_CASE(
     "HardwareSystem preview state never sticks in Previewing across concurrent "
-    "StartPreview, StopPreview, and ExecuteBlockCapture",
+    "ExecutePreviewCapture and ExecuteBlockCapture",
     "[hardware][preview][concurrency][gate3_5]") {
   ws::Bus bus;
   ControllableDriver* raw_driver = nullptr;
@@ -1192,14 +1299,17 @@ TEST_CASE(
 
   std::atomic<bool> failed{false};
   std::thread t_preview([&]() {
+    std::vector<std::int16_t> buf(4096, 0);
+    CaptureBufferTarget target;
+    target.analog[0] = std::span<std::int16_t>(buf);
     for (int i = 0; i < 20; ++i) {
-      auto s = bus.send_request<HardwareResult<void>>(
-          StartPreview{.target_fps = 60U}, {}, std::chrono::milliseconds{2000});
-      std::this_thread::sleep_for(std::chrono::milliseconds{2});
-      auto p = bus.send_request<HardwareResult<void>>(
-          StopPreview{}, {}, std::chrono::milliseconds{2000});
-      if (!s.has_value() || !s->has_value() || !p.has_value() ||
-          !p->has_value()) {
+      auto r = bus.send_request<HardwareResult<CapturedBlockMetadata>>(
+          ExecutePreviewCapture{.target = target}, {},
+          std::chrono::milliseconds{2000});
+      // A block capture may preempt a frame.
+      if (!r.has_value() ||
+          (!r->has_value() &&
+           r->error().code != HardwareErrorCode::CaptureAborted)) {
         failed.store(true, std::memory_order_release);
       }
     }
@@ -1223,11 +1333,9 @@ TEST_CASE(
   t_cap.join();
   REQUIRE_FALSE(failed.load(std::memory_order_acquire));
 
-  // Final StopPreview must reliably restore HardwareState::Idle.
-  REQUIRE(must_request<HardwareResult<void>>(bus, StopPreview{}).has_value());
-  // Synchronize with worker thread via a zero-copy capture or apply/status.
+  // Without further frames the state must return to Idle.
   const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds{1000};
+      std::chrono::steady_clock::now() + std::chrono::milliseconds{4000};
   while (hw.status_snapshot().state != HardwareState::Idle &&
          std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(std::chrono::milliseconds{5});
@@ -1236,10 +1344,8 @@ TEST_CASE(
   REQUIRE(hw.stop().has_value());
 }
 
-TEST_CASE(
-    "Failed ExecuteBlockCapture with config_override commits applied config "
-    "and config_revision consistently",
-    "[hardware][capture][gate3_5]") {
+TEST_CASE("ExecuteBlockCapture config_override applies to that capture only",
+          "[hardware][capture][gate3_5]") {
   FakeClock clock;
   ws::Bus bus;
   HardwareBusObserver observer(bus);
@@ -1291,39 +1397,43 @@ TEST_CASE(
   REQUIRE(cap_res.error().code == HardwareErrorCode::CaptureTimeout);
   raw_driver->set_hang_until_abort(false);
 
-  // Active config & config_revision must match the applied override even though
-  // capture failed.
-  const auto status =
-      must_request<HardwareStatusSnapshot>(bus, GetHardwareStatus{});
-  REQUIRE(status.config_revision == 2U);
-  REQUIRE(status.active_config.num_samples == 8192U);
-  REQUIRE(status.active_config.channels[0].range_mv == 5000U);
-
-  REQUIRE(observer.config_applied.wait_for_count(
-      2, std::chrono::milliseconds{1000}));
-  const auto applied_events = observer.config_applied.snapshot();
-  REQUIRE(applied_events.back().config_revision == 2U);
-  REQUIRE(applied_events.back().config.num_samples == 8192U);
-
   REQUIRE(observer.capture_failed.wait_for_count(
       1, std::chrono::milliseconds{1000}));
   REQUIRE(observer.capture_failed.snapshot().back().error.code ==
           HardwareErrorCode::CaptureTimeout);
 
-  // Stale revision 1 is now rejected; revision 2 succeeds.
-  const auto stale_cap = must_request<HardwareResult<CapturedBlockMetadata>>(
-      bus, ExecuteBlockCapture{.target = target,
-                               .expected_config_revision = 1U,
-                               .request_id = "stale-after-override"});
-  REQUIRE_FALSE(stale_cap.has_value());
-  REQUIRE(stale_cap.error().code == HardwareErrorCode::ConfigRevisionMismatch);
+  const auto capture = [&](std::optional<AcquisitionConfig> own_config) {
+    const auto res = must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus, ExecuteBlockCapture{.target = target,
+                                 .config_override = std::move(own_config),
+                                 .expected_config_revision = 1U,
+                                 .request_id = {}});
+    REQUIRE(res.has_value());
+    CHECK(res->config_revision == 1U);
+    return res->num_samples;
+  };
+  const auto preview = [&](std::optional<std::uint64_t> num_samples) {
+    const auto res = must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus,
+        ExecutePreviewCapture{.target = target, .num_samples = num_samples});
+    REQUIRE(res.has_value());
+    CHECK(res->config_revision == 1U);
+    return res->num_samples;
+  };
 
-  const auto fresh_cap = must_request<HardwareResult<CapturedBlockMetadata>>(
-      bus, ExecuteBlockCapture{.target = target,
-                               .expected_config_revision = 2U,
-                               .request_id = "fresh-after-override"});
-  REQUIRE(fresh_cap.has_value());
-  REQUIRE(fresh_cap->num_samples == 8192U);
+  // Neither a failed nor a successful override may leak into what follows.
+  CHECK(capture(std::nullopt) == 4096U);
+  CHECK(capture(override_cfg) == 8192U);
+  CHECK(preview(std::nullopt) == 4096U);
+  CHECK(capture(override_cfg) == 8192U);
+  CHECK(preview(1024U) == 1024U);
+  CHECK(capture(std::nullopt) == 4096U);
+
+  const auto status =
+      must_request<HardwareStatusSnapshot>(bus, GetHardwareStatus{});
+  CHECK(status.config_revision == 1U);
+  CHECK(status.active_config == default_acquisition_config());
+  CHECK(observer.config_applied.snapshot().size() == 1U);
 
   REQUIRE(hw.stop().has_value());
 }
@@ -1352,23 +1462,23 @@ TEST_CASE(
           "hardware.profiles_dir");
 
   // 2. Startup out-of-range override emits ConfigRejected + InitFailed.
-  const auto bad_range =
-      hw.initialize(kHardwareConfigPath, R"({"preview_target_fps": 999})");
+  const auto bad_range = hw.initialize(kHardwareConfigPath,
+                                       R"({"manual_lock_idle_timeout_s": 0})");
   REQUIRE_FALSE(bad_range.has_value());
   REQUIRE(bad_range.error().code == SystemErrorCode::InitFailed);
   REQUIRE(observer.config_rejected.wait_for_count(
       2, std::chrono::milliseconds{1000}));
   REQUIRE(observer.config_rejected.snapshot().back().field_path ==
-          "hardware.preview_target_fps");
+          "hardware.manual_lock_idle_timeout_s");
 
   REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
   REQUIRE(hw.start().has_value());
-  REQUIRE(hw.settings().preview_target_fps == 30U);
+  REQUIRE(hw.settings().manual_lock_idle_timeout_s == 300U);
   REQUIRE(hw.settings().capture_timeout_default_ms == 5000U);
   REQUIRE(hw.settings().capture_timeout_max_ms == 60000U);
 
   // 3. Mixed valid + out-of-range hot-reload batch must be rejected atomically
-  // without mutating preview_target_fps.
+  // without mutating manual_lock_idle_timeout_s.
   REQUIRE(
       bus.publish(ConfigChanged{
                       .target = ConfigTarget::System,
@@ -1377,8 +1487,8 @@ TEST_CASE(
                           {
                               ConfigFieldDiff{
                                   .system = "hardware",
-                                  .field_path = "preview_target_fps",
-                                  .old_value_json = "30",
+                                  .field_path = "manual_lock_idle_timeout_s",
+                                  .old_value_json = "300",
                                   .new_value_json = "20",
                                   .requires_restart = false,
                               },
@@ -1398,7 +1508,7 @@ TEST_CASE(
   REQUIRE(observer.config_rejected.snapshot().back().field_path ==
           "hardware.capture_timeout_default_ms");
   (void)must_request<HardwareStatusSnapshot>(bus, GetHardwareStatus{});
-  REQUIRE(hw.settings().preview_target_fps == 30U);
+  REQUIRE(hw.settings().manual_lock_idle_timeout_s == 300U);
   REQUIRE(hw.settings().capture_timeout_default_ms == 5000U);
 
   // 4. Cross-field inversion (default_ms > max_ms) rejected atomically +
@@ -1494,7 +1604,7 @@ TEST_CASE(
 
 TEST_CASE(
     "HardwareSystem degrades startup health on corrupt profiles_dir, enforces "
-    "max_queue_depth on hardware.work, and bounds StartPreview num_samples",
+    "max_queue_depth on hardware.work, and bounds preview num_samples",
     "[hardware][errors][gate3_5]") {
   // 1. Corrupt profiles_dir startup through HardwareSystem -> Degraded +
   // ProfileLoadFailed.
@@ -1511,8 +1621,7 @@ TEST_CASE(
         "capture_timeout_default_ms": 5000,
         "capture_timeout_max_ms": 60000,
         "manual_lock_idle_timeout_s": 300,
-        "ws_disconnect_grace_s": 15,
-        "preview_target_fps": 30
+        "ws_disconnect_grace_s": 15
       }
     })");
 
@@ -1529,7 +1638,7 @@ TEST_CASE(
   }
 
   // 2. HardwareSystemOptions::max_queue_depth enforces bounded admission on
-  // hardware.work over ws::Bus + StartPreview::num_samples bounds validation.
+  // hardware.work over ws::Bus + ExecutePreviewCapture::num_samples bounds.
   {
     ws::Bus bus;
     ControllableDriver* raw_driver = nullptr;
@@ -1549,27 +1658,17 @@ TEST_CASE(
     REQUIRE(hw.start().has_value());
     REQUIRE(raw_driver != nullptr);
 
-    // StartPreview::num_samples == 0 and > 4'000'000 must fail with
-    // ConfigInvalid.
-    const auto zero_prev = must_request<HardwareResult<void>>(
-        bus, StartPreview{.num_samples = 0ULL});
-    REQUIRE_FALSE(zero_prev.has_value());
-    REQUIRE(zero_prev.error().code == HardwareErrorCode::ConfigInvalid);
-
-    const auto huge_prev = must_request<HardwareResult<void>>(
-        bus, StartPreview{.num_samples = 4'000'001ULL});
-    REQUIRE_FALSE(huge_prev.has_value());
-    REQUIRE(huge_prev.error().code == HardwareErrorCode::ConfigInvalid);
-
-    const auto ok_prev = must_request<HardwareResult<void>>(
-        bus, StartPreview{.target_fps = 60U, .num_samples = 4096ULL});
-    REQUIRE(ok_prev.has_value());
-    REQUIRE(must_request<HardwareResult<void>>(bus, StopPreview{}).has_value());
-
     // Saturate hardware.work (1 in-flight + 2 queued = capacity 2).
     std::vector<std::int16_t> buf(4096, 0);
     CaptureBufferTarget target;
     target.analog[0] = std::span<std::int16_t>(buf);
+
+    for (const std::uint64_t bad : {0ULL, 4'000'001ULL}) {
+      const auto res = must_request<HardwareResult<CapturedBlockMetadata>>(
+          bus, ExecutePreviewCapture{.target = target, .num_samples = bad});
+      REQUIRE_FALSE(res.has_value());
+      REQUIRE(res.error().code == HardwareErrorCode::ConfigInvalid);
+    }
 
     raw_driver->set_hang_until_abort(true);
     auto f1 = std::async(std::launch::async, [&]() {
@@ -1777,12 +1876,12 @@ TEST_CASE("HardwareSystem tier1_overrides_json merges before Tier-2 whitelist",
   opts.tier1_overrides_json =
       R"({"capture_timeout_default_ms":2000,"capture_timeout_max_ms":10000,"manual_lock_idle_timeout_s":5,"ws_disconnect_grace_s":2})";
   HardwareSystem hw(bus, std::move(opts));
-  REQUIRE(hw.initialize(kHardwareConfigPath, R"({"preview_target_fps":15})")
-              .has_value());
+  REQUIRE(
+      hw.initialize(kHardwareConfigPath, R"({"manual_lock_idle_timeout_s":15})")
+          .has_value());
   const auto s = hw.settings();
   REQUIRE(s.capture_timeout_default_ms == 2000U);
   REQUIRE(s.capture_timeout_max_ms == 10000U);
-  REQUIRE(s.manual_lock_idle_timeout_s == 5U);
+  REQUIRE(s.manual_lock_idle_timeout_s == 15U);  // Tier 2 wins.
   REQUIRE(s.ws_disconnect_grace_s == 2U);
-  REQUIRE(s.preview_target_fps == 15U);
 }

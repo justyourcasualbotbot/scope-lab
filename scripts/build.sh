@@ -12,7 +12,7 @@ if [ "$#" -gt 0 ]; then
 fi
 
 case "$PRESET" in
-  debug|minimal|dev-asan|dev-tsan|clang-tidy|bench-release)
+  debug|minimal|dev-asan|dev-tsan|clang-tidy|bench-release|release)
     # shellcheck source=scripts/_in_workspace.sh
     source "$SCRIPT_DIR/_in_workspace.sh"
     ensure_in_workspace "$0" "$PRESET" "$@"
@@ -25,7 +25,7 @@ case "$PRESET" in
     ;;
   *)
     echo "error: unknown preset '$PRESET'" >&2
-    echo "usage: scripts/build.sh [debug|minimal|dev-asan|dev-tsan|clang-tidy|bench-release|pico-release]" >&2
+    echo "usage: scripts/build.sh [debug|minimal|dev-asan|dev-tsan|clang-tidy|bench-release|release|pico-release]" >&2
     exit 2
     ;;
 esac

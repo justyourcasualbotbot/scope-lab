@@ -62,13 +62,21 @@ std::uint64_t LeaseLock::now_ns() const {
   return ns > 0 ? static_cast<std::uint64_t>(ns) : 0ULL;
 }
 
+std::uint64_t LeaseLock::to_wall_ns_locked(std::uint64_t mono_ns) const {
+  const std::int64_t wall =
+      static_cast<std::int64_t>(mono_ns) + wall_offset_ns_;
+  return wall > 0 ? static_cast<std::uint64_t>(wall) : 0ULL;
+}
+
 LeaseStatus LeaseLock::build_status_locked(std::uint64_t current_ns) const {
   LeaseStatus st;
   st.mode = mode_;
   st.holder_id = holder_id_;
   st.ws_client_id = ws_client_id_;
-  st.acquired_at_ns = acquired_at_ns_;
-  st.expires_at_ns = expires_at_ns_;
+  if (mode_ == ControlMode::Manual) {
+    st.acquired_at_ns = to_wall_ns_locked(acquired_at_ns_);
+    st.expires_at_ns = to_wall_ns_locked(expires_at_ns_);
+  }
   if (mode_ == ControlMode::Manual && expires_at_ns_ > current_ns) {
     st.remaining_s = static_cast<double>(expires_at_ns_ - current_ns) / 1.0e9;
   } else {
@@ -126,6 +134,11 @@ HardwareResult<LeaseMutationResult> LeaseLock::acquire(
       ws_client_id_.reset();
     }
     acquired_at_ns_ = current_ns;
+    // Fixed per lease so reported timestamps never jitter between reads.
+    wall_offset_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count() -
+                      static_cast<std::int64_t>(current_ns);
     expires_at_ns_ =
         add_ns_saturated(current_ns, seconds_to_ns(idle_timeout_s_));
     ws_grace_active_ = false;

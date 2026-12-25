@@ -36,3 +36,18 @@ ensure_in_workspace() {
   cd "$project_root"
   exec "$runner" "$cmd"
 }
+
+resolve_pnpm_store_dir() {
+  if [ -n "${pnpm_config_store_dir:-}" ]; then
+    printf '%s\n' "$pnpm_config_store_dir"
+    return 0
+  fi
+
+  local ws_root="${WS_ROOT:-$HOME/ws}"
+  if [ -n "$ws_root" ] && [ -d "$ws_root" ] && mkdir -p "$ws_root/ws-cache/pnpm" 2>/dev/null && [ -w "$ws_root/ws-cache/pnpm" ]; then
+    printf '%s\n' "$ws_root/ws-cache/pnpm"
+    return 0
+  fi
+
+  printf '%s\n' "/tmp/.pnpm-store"
+}

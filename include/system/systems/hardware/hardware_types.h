@@ -4,6 +4,7 @@
 #include <ws/error/error.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -546,6 +547,7 @@ struct LeaseStatus {
   ControlMode mode = ControlMode::Observe;
   std::optional<std::string> holder_id = std::nullopt;
   std::optional<std::string> ws_client_id = std::nullopt;
+  // Unix time in nanoseconds (0 in Observe mode).
   std::uint64_t acquired_at_ns = 0;
   std::uint64_t expires_at_ns = 0;
   double remaining_s = 0.0;
@@ -594,6 +596,9 @@ struct CaptureBufferTarget {
 // Metadata returned from IOscilloscope::arm_and_capture_into(). Uses fixed
 // inline arrays so populating and returning it performs zero heap allocations.
 struct CapturedBlockMetadata {
+  // Active revision at capture time. A capture with its own config_override
+  // does not change it.
+  std::uint64_t config_revision = 0;
   std::uint64_t captured_at_ns = 0;
   double sample_rate_hz = 0.0;
   double sample_interval_ns = 0.0;
@@ -647,6 +652,9 @@ struct ApplyHardwareConfig {
   AcquisitionConfig config;
   std::optional<std::uint64_t> expected_config_revision = std::nullopt;
   std::optional<std::string> holder_id = std::nullopt;
+  // When set, a command still waiting behind a running capture at this time is
+  // rejected with QueueFull instead of being applied after its caller gave up.
+  std::optional<std::chrono::steady_clock::time_point> not_after = std::nullopt;
 
   [[nodiscard]] bool operator==(const ApplyHardwareConfig&) const = default;
 };
@@ -664,6 +672,7 @@ struct HardwareConfigOperationResult {
 
 struct ExecuteBlockCapture {
   CaptureBufferTarget target;
+  // Applies to this capture only; the active config stays as it is.
   std::optional<AcquisitionConfig> config_override = std::nullopt;
   std::optional<std::uint64_t> expected_config_revision = std::nullopt;
   std::optional<std::uint32_t> timeout_ms = std::nullopt;
@@ -681,19 +690,10 @@ struct ExecutePreviewCapture {
 
 struct AbortCapture {
   std::optional<std::string> reason = std::nullopt;
+  // When set, only the block capture with this request_id is aborted.
+  std::optional<std::string> request_id = std::nullopt;
 
   [[nodiscard]] bool operator==(const AbortCapture&) const = default;
-};
-
-struct StartPreview {
-  std::optional<std::uint32_t> target_fps = std::nullopt;
-  std::optional<std::uint64_t> num_samples = std::nullopt;
-
-  [[nodiscard]] bool operator==(const StartPreview&) const = default;
-};
-
-struct StopPreview {
-  [[nodiscard]] bool operator==(const StopPreview&) const = default;
 };
 
 struct AcquireLease {
@@ -813,14 +813,6 @@ struct BlockCaptureFailed {
   HardwareError error;
 
   [[nodiscard]] bool operator==(const BlockCaptureFailed&) const = default;
-};
-
-struct PreviewFrameReady {
-  std::uint64_t sequence = 0;
-  std::uint64_t config_revision = 0;
-  CapturedBlockMetadata metadata;
-
-  [[nodiscard]] bool operator==(const PreviewFrameReady&) const = default;
 };
 
 }  // namespace ws::systems::hardware

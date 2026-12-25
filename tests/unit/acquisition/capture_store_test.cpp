@@ -912,10 +912,13 @@ TEST_CASE(
     for (int i = 0; i < kWaiters; ++i) {
       threads.emplace_back([&, i]() {
         auto r = cache.begin_or_attach("req_concurrent");
-        REQUIRE(std::holds_alternative<RequestIdCache::AttachInFlight>(r));
-        auto fut = std::get<RequestIdCache::AttachInFlight>(r).future;
+        // Catch2 assertions are not thread-safe; a missed attach leaves this
+        // result default-constructed, which the checks after join() reject.
+        const auto* attach = std::get_if<RequestIdCache::AttachInFlight>(&r);
         attached.fetch_add(1, std::memory_order_release);
-        results[static_cast<std::size_t>(i)] = fut.get();
+        if (attach != nullptr) {
+          results[static_cast<std::size_t>(i)] = attach->future.get();
+        }
       });
     }
 
@@ -1392,4 +1395,218 @@ TEST_CASE(
 
   store.stop();
   store.release_ram_slabs();
+}
+
+TEST_CASE("CaptureStore deletes the oldest captures beyond the disk limit",
+          "[acquisition][capture_store][retention]") {
+  constexpr std::size_t kSamples = 4096;
+  const ScopedTempDir tmp;
+  auto pool = SlabPool::create({.max_samples_per_capture = kSamples,
+                                .preview_slab_count = 2,
+                                .capture_ring_slabs = 4});
+  REQUIRE(pool.has_value());
+  {
+    std::ofstream(tmp.path() / "notes.json") << "{}";
+    std::ofstream(tmp.path() / "keep.txt") << "mine";
+  }
+
+  std::atomic<std::uint64_t> capture_bytes{0};
+  const auto on_persisted = [&](const CaptureId&, bool ok, std::uint64_t bytes,
+                                const std::optional<AcquisitionError>&) {
+    capture_bytes.store(ok ? bytes : 0U);
+  };
+  const auto store_one = [&](CaptureStore& store, int n) {
+    auto slab = (*pool)->acquire_capture();
+    REQUIRE(slab.has_value());
+    fill_deterministic_slab(*slab, kSamples, static_cast<std::int16_t>(n));
+    REQUIRE(store
+                .store_capture(std::move(*slab),
+                               make_test_summary("cap-" + std::to_string(n),
+                                                 1000U + n, kSamples))
+                .has_value());
+    REQUIRE(store.flush_persistence());
+  };
+  const auto files_of = [&](int n) {
+    const std::string base = "cap-" + std::to_string(n);
+    return static_cast<int>(
+               std::filesystem::exists(tmp.path() / (base + ".bin"))) +
+           static_cast<int>(
+               std::filesystem::exists(tmp.path() / (base + ".json")));
+  };
+  const auto wait_until_gone = [&](int n) {
+    for (int i = 0; i < 400 && files_of(n) != 0; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    return files_of(n) == 0;
+  };
+
+  {
+    CaptureStore store({.data_dir = tmp.path(), .max_ram_entries = 2},
+                       on_persisted);
+    store_one(store, 1);
+    store_one(store, 2);
+    store_one(store, 3);  // Evicts cap-1 from RAM.
+    REQUIRE(capture_bytes.load() > 0U);
+    CHECK(files_of(1) == 2);
+
+    // Readers that opened cap-1 before its deletion keep working.
+    auto stream = store.open_raw_stream("cap-1", RawCapturePart::Bin);
+    auto view = store.get_capture_view("cap-1");
+    REQUIRE(stream.has_value());
+    REQUIRE(view.has_value());
+
+    // Room for two and a half: cap-1 and cap-2 go once cap-4 arrives.
+    store.set_max_disk_bytes(capture_bytes.load() * 5U / 2U);
+    CHECK(wait_until_gone(1));
+    CHECK(files_of(2) == 2);
+    store_one(store, 4);
+    CHECK(files_of(2) == 0);
+    CHECK(files_of(3) == 2);
+    CHECK(files_of(4) == 2);
+
+    CHECK(read_all_from_stream(*stream, 1000).size() == stream->total_bytes);
+    CHECK(view->analog_span(kChannelA).size() == kSamples);
+    const auto gone = store.get_metadata("cap-1");
+    REQUIRE_FALSE(gone.has_value());
+    CHECK(gone.error().code == AcquisitionErrorCode::CaptureNotFound);
+    CHECK(store.list_captures().captures.size() == 2U);
+
+    // Below one capture: the newest stays, and cap-3 is still served from RAM.
+    store.set_max_disk_bytes(1U);
+    CHECK(wait_until_gone(3));
+    CHECK(files_of(4) == 2);
+    const auto in_ram = store.get_metadata("cap-3");
+    REQUIRE(in_ram.has_value());
+    CHECK_FALSE(in_ram->persisted);
+    CHECK(store.get_capture_view("cap-3").has_value());
+
+    store.set_max_disk_bytes(0U);
+    store_one(store, 5);
+    CHECK(files_of(4) + files_of(5) == 4);
+  }
+
+  // Captures found at startup count too; other files are never touched.
+  const CaptureStore restarted({.data_dir = tmp.path(), .max_disk_bytes = 1U});
+  CHECK(wait_until_gone(4));
+  CHECK(files_of(5) == 2);
+  CHECK(std::filesystem::exists(tmp.path() / "notes.json"));
+  CHECK(std::filesystem::exists(tmp.path() / "keep.txt"));
+}
+
+TEST_CASE("CaptureStore lookups never bring a deleted capture back",
+          "[acquisition][capture_store][retention][concurrency]") {
+  constexpr std::size_t kSamples = 256;
+  constexpr int kCaptures = 60;
+  const ScopedTempDir tmp;
+  auto pool = SlabPool::create({.max_samples_per_capture = kSamples,
+                                .preview_slab_count = 2,
+                                .capture_ring_slabs = 6});
+  REQUIRE(pool.has_value());
+  CaptureStore store(
+      {.data_dir = tmp.path(), .max_ram_entries = 1, .max_disk_bytes = 1U});
+
+  std::atomic<bool> done{false};
+  std::atomic<int> newest{0};
+  std::vector<std::thread> readers;
+  readers.reserve(3U);
+  for (int t = 0; t < 3; ++t) {
+    readers.emplace_back([&, t]() {
+      while (!done.load()) {
+        for (int back = 0; back < 4; ++back) {
+          const std::string id =
+              "cap-" + std::to_string(std::max(0, newest.load() - back));
+          if (t == 0) {
+            (void)store.get_metadata(id).has_value();
+          } else {
+            (void)store.get_capture_view(id).has_value();
+          }
+        }
+      }
+    });
+  }
+  bool stored_all = true;
+  for (int n = 0; n < kCaptures; ++n) {
+    auto slab = (*pool)->acquire_capture();
+    for (int i = 0; i < 1000 && !slab.has_value(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds{1});
+      slab = (*pool)->acquire_capture();
+    }
+    if (!slab.has_value()) {
+      stored_all = false;
+      break;
+    }
+    fill_deterministic_slab(*slab, kSamples, static_cast<std::int16_t>(n));
+    stored_all =
+        store
+            .store_capture(std::move(*slab),
+                           make_test_summary("cap-" + std::to_string(n),
+                                             1000U + n, kSamples))
+            .has_value() &&
+        stored_all;
+    newest.store(n);
+  }
+  const bool flushed = store.flush_persistence();
+  done.store(true);
+  for (auto& reader : readers) {
+    reader.join();
+  }
+  REQUIRE(stored_all);
+  REQUIRE(flushed);
+  const auto listed = store.list_captures().captures;
+  REQUIRE(listed.size() == 1U);
+  CHECK(listed.front().capture_id == "cap-" + std::to_string(kCaptures - 1));
+}
+
+TEST_CASE("CaptureStore hides captures as soon as their deletion starts",
+          "[acquisition][capture_store][retention][concurrency]") {
+  constexpr std::size_t kSamples = 256;
+  constexpr int kCaptures = 200;
+  const ScopedTempDir tmp;
+  auto pool = SlabPool::create({.max_samples_per_capture = kSamples,
+                                .preview_slab_count = 2,
+                                .capture_ring_slabs = 6});
+  REQUIRE(pool.has_value());
+  CaptureStore store({.data_dir = tmp.path(), .max_ram_entries = 1});
+  for (int n = 0; n < kCaptures; ++n) {
+    auto slab = (*pool)->acquire_capture();
+    REQUIRE(slab.has_value());
+    fill_deterministic_slab(*slab, kSamples, static_cast<std::int16_t>(n));
+    REQUIRE(store
+                .store_capture(std::move(*slab),
+                               make_test_summary("cap-" + std::to_string(n),
+                                                 1000U + n, kSamples))
+                .has_value());
+    REQUIRE(store.flush_persistence());
+  }
+
+  // Only the newest survives. The files of the others are deleted one by one
+  // while the store keeps answering.
+  store.set_max_disk_bytes(1U);
+  const std::string last_victim = "cap-" + std::to_string(kCaptures - 2);
+  int ghosts_listed = 0;
+  int ghosts_found = 0;
+  int ghosts_opened = 0;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds{10};
+  std::size_t left = kCaptures;
+  while (left > 1U && std::chrono::steady_clock::now() < deadline) {
+    const auto listed = store.list_captures().captures;
+    ghosts_listed +=
+        static_cast<int>(std::ranges::count_if(listed, [](const auto& item) {
+          return !item.in_ram && !item.persisted;
+        }));
+    // Once the deletion has started, no lookup may still find the capture.
+    left = store.total_entry_count();
+    if (left < static_cast<std::size_t>(kCaptures) || ghosts_listed > 0) {
+      ghosts_found += store.get_metadata(last_victim).has_value() ? 1 : 0;
+      ghosts_opened +=
+          store.open_raw_stream(last_victim, RawCapturePart::Json).has_value()
+              ? 1
+              : 0;
+    }
+  }
+  CHECK(left == 1U);
+  CHECK(ghosts_listed == 0);
+  CHECK(ghosts_found == 0);
+  CHECK(ghosts_opened == 0);
 }

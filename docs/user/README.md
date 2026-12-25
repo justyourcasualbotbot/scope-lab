@@ -6,7 +6,7 @@ Task-oriented guides for embedded firmware engineers installing, configuring, an
 - Looking for compact, token-efficient references for AI coding agents? See [Agent Documentation](../agent/README.md).
 - For the project overview and quick start, return to the [Project README](../../README.md).
 
-> **Status:** `scoped`, `scope-cli`, and the live browser UI are coming soon. Evaluators with the developer workspace configured can try the core C++23 engine, simulated hardware driver, and available plugins today via `scripts/test.sh debug -L integration`, `scripts/bench.sh`, or the interactive walkthrough in [`tests/stage_1_3_user_test.md`](../../tests/stage_1_3_user_test.md) — see the [Project README](../../README.md) for the full overview.
+> **Status:** `scoped` and `scope-cli` work with simulated hardware. The browser UI and support for the physical oscilloscope are coming soon. Start with the [Overview](getting-started/overview.md).
 >
 > **Note:** Guides marked **Planned — coming soon** below will be published as their corresponding features arrive. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 
@@ -14,17 +14,17 @@ Task-oriented guides for embedded firmware engineers installing, configuring, an
 
 | Guide | Status | Scope |
 |---|---|---|
-| `getting-started/overview.md` | Planned — coming soon | What `scope-lab` does, architecture at a glance, and typical mixed-signal workflows |
-| `getting-started/installation.md` | Planned — coming soon | Installing `scoped` & `scope-cli`, systemd service setup, and `~/.config/scoped/cli.json` profiles |
+| [`getting-started/overview.md`](getting-started/overview.md) | **Available** | What `scope-lab` does, architecture at a glance, and typical mixed-signal workflows |
+| [`getting-started/installation.md`](getting-started/installation.md) | **Available** | Installing `scoped` & `scope-cli`, systemd service setup, and `~/.config/scoped/cli.json` profiles |
 | `getting-started/hardware-picoscope.md` | Planned — coming soon | Host-native `/opt/picoscope` (`libps5000a`), `99-picoscope.rules` udev setup, `pico-release`, and PicoScope 7 USB handoff |
-| `getting-started/remote-access.md` | Planned — coming soon | SSH reverse tunnels (TCP `20700` & UDS), `~/.ssh/config` snippets, LAN HTTPS/TLS, and `allowed_cidrs` |
+| [`getting-started/remote-access.md`](getting-started/remote-access.md) | **Available** | SSH reverse tunnels (TCP `20700` & UDS), `~/.ssh/config` snippets, LAN HTTPS/TLS, and `allowed_cidrs` |
 
 ## Operation (`docs/user/operation/`)
 
 | Guide | Status | Scope |
 |---|---|---|
 | `operation/web-ui-guide.md` | Planned — coming soon | Analog & D0–D15 traces, rulers, `Full Detail / Agent View` ghost overlays, `Observe / Manual` lock, and LAN token sign-in |
-| `operation/cli-guide.md` | Planned — coming soon | Every `scope-cli` subcommand, examples, viewport slicing, and remote `/raw` export |
+| [`operation/cli-guide.md`](operation/cli-guide.md) | **Available** | Every `scope-cli` subcommand, examples, viewport slicing, and remote `/raw` export |
 | `operation/troubleshooting.md` | Planned — coming soon | Common wire error codes, USB busy recovery, lock timeouts, probe attenuation, and clipping diagnostics |
 
 ## Analysis & Protocol Plugins (`docs/user/plugins/`)

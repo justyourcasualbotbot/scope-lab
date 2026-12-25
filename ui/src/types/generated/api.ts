@@ -60,6 +60,8 @@ export interface ApiWireCatalog {
   update_hardware_config_request?: UpdateHardwareConfigRequest;
   update_hardware_config_response?: UpdateHardwareConfigResponse;
   capture_request?: CaptureRequest;
+  cancel_capture_request?: CancelCaptureRequest;
+  cancel_capture_response?: CancelCaptureResponse;
   capture_response?: CaptureResponse;
   capture_list_response?: CaptureListResponse;
   capture_metadata_response?: CaptureMetadataResponse;
@@ -119,7 +121,13 @@ export interface LeaseStatus {
   mode: ControlMode;
   holder_id?: string;
   ws_client_id?: string;
+  /**
+   * Unix time in nanoseconds when the lease was acquired.
+   */
   acquired_at_ns?: number;
+  /**
+   * Unix time in nanoseconds when the lease expires unless renewed.
+   */
   expires_at_ns?: number;
   remaining_s?: number;
 }
@@ -238,7 +246,7 @@ export interface UpdateHardwareConfigResponse {
   warnings: string[];
 }
 /**
- * Request payload for POST /api/v1/capture.
+ * Request payload for POST /api/v1/capture. num_samples and config apply to this capture only.
  *
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
  * via the `definition` "CaptureRequest".
@@ -251,6 +259,26 @@ export interface CaptureRequest {
   holder_id?: string;
   request_id?: string;
   persist?: boolean;
+}
+/**
+ * Request payload for POST /api/v1/capture/cancel. holder_id must match the capture's holder_id when it has one.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "CancelCaptureRequest".
+ */
+export interface CancelCaptureRequest {
+  request_id: string;
+  holder_id?: string;
+}
+/**
+ * Response payload for POST /api/v1/capture/cancel. The outcome is reported on the capture request itself.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "CancelCaptureResponse".
+ */
+export interface CancelCaptureResponse {
+  request_id: string;
+  accepted: true;
 }
 /**
  * Response payload for POST /api/v1/capture.
@@ -357,7 +385,14 @@ export interface EnvelopeResponse {
   sample_rate_hz: number;
   analog: AnalogEnvelopeSeries[];
   digital_envelope?: DigitalEnvelopeSeries;
-  digital_rle: DigitalRleTransition[];
+  /**
+   * Present only with ?transitions=true and a selected digital port.
+   */
+  digital_rle?: DigitalRleTransition[];
+  /**
+   * Present with digital_rle. True when digital_rle covers only the start of the window; request a shorter window for the rest.
+   */
+  digital_rle_truncated?: boolean;
 }
 /**
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
@@ -460,7 +495,7 @@ export interface DecodedPacket {
  */
 export interface LockRequest {
   action: LockAction;
-  holder_id?: string;
+  holder_id: string;
   ws_client_id?: string;
 }
 /**

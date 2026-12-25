@@ -6,7 +6,7 @@ Concise, token-efficient operational and plugin references for AI coding agents 
 - For workspace bootstrap, CMake presets, and contributor specs, see the [Developer & Contributor Guide](../dev/README.md).
 - For project overview and canonical commands, see the [Project README](../../README.md).
 
-> **Using `scope-lab` Today on `dev`:** `scope-cli` and `scoped` are not yet built. Agents currently interact with the engine in-process via C++23 `ws::Bus` (`ws::sys::{config,hardware,acquisition,analysis}`) and canonical repository wrappers under `scripts/` (see [`docs/dev/README.md`](../dev/README.md) and [`tests/integration/stage_1_3_phase1_pipeline_test.cpp`](../../tests/integration/stage_1_3_phase1_pipeline_test.cpp)).
+> **Start here:** the [`scope-ops` skill](../../.agents/skills/scope-ops/SKILL.md) to capture and measure signals, the [`scope-plugin-author` skill](../../.agents/skills/scope-plugin-author/SKILL.md) to write a plugin. `scoped` works with simulated hardware today.
 >
 > **Note:** References marked **Planned — coming soon** below will be published alongside their corresponding features. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 
@@ -14,8 +14,8 @@ Concise, token-efficient operational and plugin references for AI coding agents 
 
 | Reference | Status | Scope |
 |---|---|---|
-| `operation/workflow.md` | Planned — coming soon | Low-token capture/measure/slice loop, `expected_config_revision` checks, `request_id` idempotent retries, and `Manual` lock etiquette |
-| `operation/remote-connections.md` | Planned — coming soon | Connection precedence (`--unix`/`--url`/`--token` > `SCOPED_*` > `~/.config/scoped/cli.json`), SSH reverse tunnels (`20700` & UDS), and LAN Bearer usage |
+| [`operation/workflow.md`](operation/workflow.md) | **Available** | Low-token capture/measure/slice loop, `expected_config_revision` checks, `request_id` idempotent retries, and `Manual` lock etiquette |
+| [`operation/remote-connections.md`](operation/remote-connections.md) | **Available** | Connection precedence (`--unix`/`--url`/`--token` > `SCOPED_*` > `~/.config/scoped/cli.json`), SSH reverse tunnels (`20700` & UDS), and LAN Bearer usage |
 
 ## Plugin Authoring & Schemas (`docs/agent/plugins/`)
 

@@ -837,6 +837,11 @@ TEST_CASE(
     REQUIRE_FALSE(missing.has_value());
     REQUIRE(missing.error().code == ConfigErrorCode::FileNotFound);
 
+    const auto directory = sys.load_app_config(tmp.path() / "config");
+    REQUIRE_FALSE(directory.has_value());
+    REQUIRE(directory.error().code == ConfigErrorCode::IoError);
+    REQUIRE(ws::to_string(directory.error().code) == "IoError");
+
     const auto bad_json =
         tmp.write_file("config/bad_app.json", "{ malformed json");
     const auto parse_err = sys.load_app_config(bad_json);
@@ -976,6 +981,13 @@ TEST_CASE(
     const auto enum_res = ws::validate_json_schema(enum_doc, enum_schema);
     REQUIRE_FALSE(enum_res.has_value());
     REQUIRE(enum_res.error().code == ConfigErrorCode::EnumViolation);
+
+    nlohmann::json incomplete = nlohmann::json::object();
+    const auto required_res = ws::validate_json_schema(
+        incomplete, {{"type", "object"}, {"required", {"driver"}}});
+    REQUIRE_FALSE(required_res.has_value());
+    REQUIRE(required_res.error().code == ConfigErrorCode::MissingRequired);
+    REQUIRE(ws::to_string(required_res.error().code) == "MissingRequired");
   }
 
   REQUIRE(sys.initialize(valid_cfg, "{}").has_value());

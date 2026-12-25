@@ -3,7 +3,6 @@
 #include <ws/config/config_loader.h>
 
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/config_helpers.h"
+#include "details/common/json_helpers.h"
 #include "details/systems/hardware/device_profile.h"
 #include "details/systems/hardware/hardware_worker.h"
 #include "details/systems/hardware/ioscilloscope.h"
@@ -40,101 +41,10 @@ constexpr std::int64_t kMinIdleTimeoutS = 1;
 constexpr std::int64_t kMaxIdleTimeoutS = 86400;
 constexpr std::int64_t kMinWsGraceS = 1;
 constexpr std::int64_t kMaxWsGraceS = 300;
-constexpr std::int64_t kMinPreviewFps = 1;
-constexpr std::int64_t kMaxPreviewFps = 60;
 
 [[nodiscard]] HardwareError make_hw_error(HardwareErrorCode code,
                                           std::string message) {
   return ws::make_error(code, std::move(message), std::string(kSystemName));
-}
-
-[[nodiscard]] std::string_view trim_ascii(std::string_view sv) noexcept {
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.front())) != 0) {
-    sv.remove_prefix(1);
-  }
-  while (!sv.empty() &&
-         std::isspace(static_cast<unsigned char>(sv.back())) != 0) {
-    sv.remove_suffix(1);
-  }
-  return sv;
-}
-
-[[nodiscard]] ws::ConfigResult<nlohmann::json> parse_json_object_string(
-    std::string_view text, std::string_view source) {
-  const std::string_view trimmed = trim_ascii(text);
-  if (trimmed.empty()) {
-    return nlohmann::json::object();
-  }
-  try {
-    nlohmann::json parsed = nlohmann::json::parse(trimmed);
-    if (!parsed.is_object()) {
-      return ws::unexpected_error(
-          ws::ConfigErrorCode::TypeMismatch,
-          "Hardware override payload must be a JSON object",
-          std::string(source));
-    }
-    return parsed;
-  } catch (const nlohmann::json::exception& ex) {
-    return ws::unexpected_error(
-        ws::ConfigErrorCode::ParseError,
-        std::string("Failed to parse hardware overrides JSON: ") + ex.what(),
-        std::string(source));
-  }
-}
-
-[[nodiscard]] ws::ConfigResult<nlohmann::json> extract_tier1_values(
-    const nlohmann::json& doc, std::string_view source) {
-  if (!doc.is_object()) {
-    return ws::unexpected_error(ws::ConfigErrorCode::TypeMismatch,
-                                "Hardware config root must be a JSON object",
-                                std::string(source));
-  }
-  if (const auto it = doc.find("values"); it != doc.end()) {
-    if (!it->is_object()) {
-      return ws::unexpected_error(
-          ws::ConfigErrorCode::TypeMismatch,
-          "Hardware config 'values' section must be a JSON object",
-          std::string(source));
-    }
-    return *it;
-  }
-  return doc;
-}
-
-[[nodiscard]] ws::ConfigResult<ws::Config> load_merged_hardware_config(
-    const ws::ConfigSchema& schema, const std::filesystem::path& config_path,
-    std::string_view tier1_overrides_json,
-    std::string_view user_overrides_json) {
-  auto doc_res = ws::load_json(config_path);
-  if (!doc_res.has_value()) {
-    return std::unexpected(std::move(doc_res.error()));
-  }
-  auto values_res = extract_tier1_values(*doc_res, config_path.string());
-  if (!values_res.has_value()) {
-    return std::unexpected(std::move(values_res.error()));
-  }
-  auto tier1_obj_res = parse_json_object_string(tier1_overrides_json,
-                                                "tier1:overrides:hardware");
-  if (!tier1_obj_res.has_value()) {
-    return std::unexpected(std::move(tier1_obj_res.error()));
-  }
-  const nlohmann::json merged_tier1 =
-      tier1_obj_res->empty() ? *values_res
-                             : ws::deep_merge(*values_res, *tier1_obj_res);
-
-  auto user_obj_res =
-      parse_json_object_string(user_overrides_json, "tier3:user:hardware");
-  if (!user_obj_res.has_value()) {
-    return std::unexpected(std::move(user_obj_res.error()));
-  }
-  std::optional<nlohmann::json> user_opt = std::nullopt;
-  if (!user_obj_res->empty()) {
-    user_opt = std::optional<nlohmann::json>{std::in_place, *user_obj_res};
-  }
-  return ws::load_from_json(
-      schema, std::optional<nlohmann::json>{std::in_place, merged_tier1},
-      user_opt);
 }
 
 [[nodiscard]] std::optional<std::string> validate_driver(
@@ -240,18 +150,6 @@ constexpr std::int64_t kMaxPreviewFps = 60;
                                       "ws_disconnect_grace_s");
           },
   });
-  schema.add_field(ws::FieldSpec{
-      .key = "preview_target_fps",
-      .type = ws::ValueType::Int,
-      .default_value = 30,
-      .user_whitelisted = true,
-      .requires_restart = false,
-      .validator =
-          [](const nlohmann::json& val) {
-            return validate_int_range(val, kMinPreviewFps, kMaxPreviewFps,
-                                      "preview_target_fps");
-          },
-  });
   return schema;
 }
 
@@ -278,22 +176,7 @@ constexpr std::int64_t kMaxPreviewFps = 60;
   if (const auto v = cfg.get_int("ws_disconnect_grace_s"); v.has_value()) {
     out.ws_disconnect_grace_s = static_cast<std::uint32_t>(*v);
   }
-  if (const auto v = cfg.get_int("preview_target_fps"); v.has_value()) {
-    out.preview_target_fps = static_cast<std::uint32_t>(*v);
-  }
   return out;
-}
-
-[[nodiscard]] std::filesystem::path infer_project_root_from_system_config(
-    const std::filesystem::path& config_path) {
-  const auto systems_dir = config_path.parent_path();
-  if (systems_dir.filename() == "systems") {
-    const auto config_dir = systems_dir.parent_path();
-    if (config_dir.filename() == "config") {
-      return config_dir.parent_path();
-    }
-  }
-  return {};
 }
 
 [[nodiscard]] std::filesystem::path resolve_profiles_dir(
@@ -305,7 +188,7 @@ constexpr std::int64_t kMaxPreviewFps = 60;
   }
 
   std::error_code ec;
-  const auto project_root = infer_project_root_from_system_config(config_path);
+  const auto project_root = ws::details::common::project_root_of(config_path);
   if (!project_root.empty()) {
     const auto candidate = (project_root / target).lexically_normal();
     if (std::filesystem::exists(candidate, ec)) {
@@ -337,38 +220,6 @@ void discard_stop_drain(const std::shared_ptr<ws::Endpoint>& endpoint) {
   }
 }
 
-[[nodiscard]] std::string extract_error_field_path(
-    std::string_view system_name, const ws::ConfigError& error) {
-  if (error.message.has_value()) {
-    constexpr std::string_view kKeyPrefix = "key '";
-    const auto pos = error.message->find(kKeyPrefix);
-    if (pos != std::string::npos) {
-      const auto start = pos + kKeyPrefix.size();
-      const auto end = error.message->find('\'', start);
-      if (end != std::string::npos && end > start) {
-        std::string path(system_name);
-        path.push_back('.');
-        path.append(error.message->substr(start, end - start));
-        return path;
-      }
-    }
-  }
-  return std::string(system_name);
-}
-
-[[nodiscard]] std::optional<std::int64_t> parse_json_int(
-    std::string_view raw_json) {
-  try {
-    const nlohmann::json parsed = nlohmann::json::parse(raw_json);
-    if (parsed.is_number_integer()) {
-      return parsed.get<std::int64_t>();
-    }
-  } catch (const nlohmann::json::exception&) {
-    return std::nullopt;
-  }
-  return std::nullopt;
-}
-
 struct HotConfigRejection {
   std::string field_path;
   std::string reason;
@@ -391,7 +242,8 @@ struct HotConfigRejection {
   auto apply_bounded =
       [&](std::uint32_t& dst, std::int64_t min_val,
           std::int64_t max_val) -> std::optional<HotConfigRejection> {
-    const auto parsed = parse_json_int(diff.new_value_json);
+    const auto parsed =
+        ws::details::common::parse_json_int(diff.new_value_json);
     if (!parsed.has_value()) {
       return make_reject(diff.field_path + " must be an integer");
     }
@@ -420,10 +272,6 @@ struct HotConfigRejection {
   if (diff.field_path == "ws_disconnect_grace_s") {
     return apply_bounded(next.ws_disconnect_grace_s, kMinWsGraceS,
                          kMaxWsGraceS);
-  }
-  if (diff.field_path == "preview_target_fps") {
-    return apply_bounded(next.preview_target_fps, kMinPreviewFps,
-                         kMaxPreviewFps);
   }
   return make_reject("Unsupported hot-reload field '" + diff.field_path + "'");
 }
@@ -536,23 +384,6 @@ struct HardwareSystem::Impl {
     }
   }
 
-  void handle_preview_frame(std::uint64_t sequence,
-                            const CapturedBlockMetadata& metadata) {
-    std::uint64_t rev = 0;
-    {
-      std::scoped_lock lk(state_mutex);
-      if (!started || stopping) {
-        return;
-      }
-      rev = config_revision;
-    }
-    publish_event(PreviewFrameReady{
-        .sequence = sequence,
-        .config_revision = rev,
-        .metadata = metadata,
-    });
-  }
-
   [[nodiscard]] HardwareStatusSnapshot build_status_snapshot(
       ws::CorrelationId correlation_id = ws::kNoCorrelationId) const {
     std::shared_ptr<detail::LeaseLock> lock_ref;
@@ -618,6 +449,14 @@ struct HardwareSystem::Impl {
   [[nodiscard]] HardwareResult<HardwareConfigOperationResult>
   handle_apply_config(const ApplyHardwareConfig& req,
                       ws::CorrelationId correlation_id) {
+    // Checked before the lease so an abandoned command cannot renew it.
+    if (req.not_after.has_value() &&
+        std::chrono::steady_clock::now() >= *req.not_after) {
+      return std::unexpected(make_hw_error(
+          HardwareErrorCode::QueueFull,
+          "Configuration change expired while hardware was busy"));
+    }
+
     std::shared_ptr<detail::LeaseLock> lock_ref;
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     std::uint64_t current_rev = 0;
@@ -654,7 +493,7 @@ struct HardwareSystem::Impl {
                             " but active is " + std::to_string(current_rev)));
     }
 
-    auto apply_res = worker_ref->apply_config(req.config);
+    auto apply_res = worker_ref->apply_config(req.config, req.not_after);
     if (!apply_res.has_value()) {
       record_recoverable_error(apply_res.error());
       return std::unexpected(std::move(apply_res.error()));
@@ -751,35 +590,20 @@ struct HardwareSystem::Impl {
               std::to_string(cur_settings.capture_timeout_max_ms) + "]"));
     }
 
-    auto on_override_applied = [this,
-                                correlation_id](const AcquisitionConfig& cfg) {
-      std::uint64_t new_rev = 0;
-      {
-        std::scoped_lock lk(state_mutex);
-        active_config = cfg;
-        ++config_revision;
-        new_rev = config_revision;
-      }
-      publish_event(
-          HardwareConfigApplied{
-              .config_revision = new_rev,
-              .config = cfg,
-          },
-          correlation_id);
-    };
-
+    set_active_request_id(req.request_id);
     auto cap_res = worker_ref->execute_block_capture(
         req.target, req.config_override, effective_timeout,
-        std::move(on_override_applied));
+        req.expected_config_revision);
+    set_active_request_id({});
     if (!cap_res.has_value()) {
-      record_recoverable_error(cap_res.error());
+      if (cap_res.error().code != HardwareErrorCode::CaptureAborted) {
+        record_recoverable_error(cap_res.error());
+      }
       return fail(std::move(cap_res.error()));
     }
 
-    std::uint64_t final_rev = 0;
     {
       std::scoped_lock lk(state_mutex);
-      final_rev = config_revision;
       last_error.reset();
       health = compute_running_health(capabilities, profile_load_error);
     }
@@ -787,11 +611,11 @@ struct HardwareSystem::Impl {
     publish_event(
         BlockCaptureCompleted{
             .request_id = req.request_id,
-            .config_revision = final_rev,
-            .metadata = cap_res->metadata,
+            .config_revision = cap_res->config_revision,
+            .metadata = *cap_res,
         },
         correlation_id);
-    return cap_res->metadata;
+    return cap_res;
   }
 
   [[nodiscard]] HardwareResult<CapturedBlockMetadata>
@@ -846,74 +670,30 @@ struct HardwareSystem::Impl {
       }
       return std::unexpected(std::move(cap_res.error()));
     }
-    return *cap_res;
+    return cap_res;
   }
 
-  void handle_abort_capture(const AbortCapture& /*cmd*/) const {
+  void set_active_request_id(std::string_view request_id) {
+    std::scoped_lock lk(active_request_mutex);
+    active_request_id = request_id;
+  }
+
+  void handle_abort_capture(const AbortCapture& cmd) const {
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     {
       std::scoped_lock lk(state_mutex);
       worker_ref = worker;
     }
-    if (worker_ref) {
-      worker_ref->request_abort_active_capture();
+    if (!worker_ref) {
+      return;
     }
-  }
-
-  [[nodiscard]] HardwareResult<void> handle_start_preview(
-      const StartPreview& req) {
-    std::shared_ptr<detail::HardwareWorker> worker_ref;
-    DeviceCapabilities caps;
-    FlexResBits active_res_bits = FlexResBits::Bits12;
-    {
-      std::scoped_lock lk(state_mutex);
-      worker_ref = worker;
-      caps = capabilities;
-      active_res_bits = active_config.resolution_bits;
+    // Held across the abort so a targeted abort cannot reach the next capture.
+    std::scoped_lock lk(active_request_mutex);
+    if (cmd.request_id.has_value() &&
+        (cmd.request_id->empty() || *cmd.request_id != active_request_id)) {
+      return;
     }
-
-    if (!worker_ref || worker_ref->is_released()) {
-      return std::unexpected(
-          make_hw_error(HardwareErrorCode::HardwareReleased,
-                        "Cannot start preview while hardware is released"));
-    }
-
-    if (req.target_fps.has_value() &&
-        (*req.target_fps < static_cast<std::uint32_t>(kMinPreviewFps) ||
-         *req.target_fps > static_cast<std::uint32_t>(kMaxPreviewFps))) {
-      return std::unexpected(
-          make_hw_error(HardwareErrorCode::ConfigInvalid,
-                        "Preview target_fps must be between 1 and 60"));
-    }
-
-    std::uint64_t max_preview_samples = detail::kMaxPreviewSamples;
-    if (const auto* mode = caps.find_resolution_mode(active_res_bits);
-        mode != nullptr) {
-      max_preview_samples = std::min<std::uint64_t>(mode->max_buffer_samples,
-                                                    detail::kMaxPreviewSamples);
-    }
-    if (req.num_samples.has_value() &&
-        (*req.num_samples == 0 || *req.num_samples > max_preview_samples)) {
-      return std::unexpected(
-          make_hw_error(HardwareErrorCode::ConfigInvalid,
-                        "Preview num_samples must be between 1 and " +
-                            std::to_string(max_preview_samples)));
-    }
-
-    return worker_ref->start_preview(req.target_fps, req.num_samples);
-  }
-
-  [[nodiscard]] HardwareResult<void> handle_stop_preview(
-      const StopPreview& /*req*/) {
-    std::shared_ptr<detail::HardwareWorker> worker_ref;
-    {
-      std::scoped_lock lk(state_mutex);
-      worker_ref = worker;
-    }
-    if (worker_ref) {
-      worker_ref->stop_preview();
-    }
-    return {};
+    worker_ref->request_abort_active_capture();
   }
 
   [[nodiscard]] HardwareResult<LeaseOperationResult> handle_acquire_lease(
@@ -1160,10 +940,6 @@ struct HardwareSystem::Impl {
       lock_ref->update_timeouts(next.manual_lock_idle_timeout_s,
                                 next.ws_disconnect_grace_s);
     }
-    if (worker_ref) {
-      worker_ref->update_runtime_settings(next.preview_target_fps,
-                                          next.capture_timeout_default_ms);
-    }
   }
 
   void record_recoverable_error(const HardwareError& err) {
@@ -1225,22 +1001,6 @@ struct HardwareSystem::Impl {
             [this](const ValidateHardwareConfig& req)
                 -> HardwareResult<HardwareConfigOperationResult> {
               return handle_validate_config(req);
-            }));
-        !r.has_value()) {
-      return r;
-    }
-    if (auto r = add(bus.register_request_handler<StartPreview>(
-            ctrl_ep,
-            [this](const StartPreview& req) -> HardwareResult<void> {
-              return handle_start_preview(req);
-            }));
-        !r.has_value()) {
-      return r;
-    }
-    if (auto r = add(bus.register_request_handler<StopPreview>(
-            ctrl_ep,
-            [this](const StopPreview& req) -> HardwareResult<void> {
-              return handle_stop_preview(req);
             }));
         !r.has_value()) {
       return r;
@@ -1424,6 +1184,9 @@ struct HardwareSystem::Impl {
   ws::ConfigSchema schema;
 
   mutable std::mutex state_mutex;
+  // request_id of the block capture currently inside the worker.
+  mutable std::mutex active_request_mutex;
+  std::string active_request_id;
   bool initialized = false;
   bool started = false;
   bool stopping = false;
@@ -1493,11 +1256,12 @@ auto HardwareSystem::initialize(std::filesystem::path const& config_path,
         return;
       }
 
-      auto loaded = load_merged_hardware_config(
-          impl_->schema, config_path, impl_->options.tier1_overrides_json,
-          user_overrides_json);
+      auto loaded = ws::details::common::load_merged_system_config(
+          impl_->schema, config_path, kSystemName,
+          impl_->options.tier1_overrides_json, user_overrides_json);
       if (!loaded.has_value()) {
-        fail_init(extract_error_field_path(kSystemName, loaded.error()),
+        fail_init(ws::details::common::extract_error_field_path(kSystemName,
+                                                                loaded.error()),
                   ws::format_config_error(loaded.error()));
         return;
       }
@@ -1542,19 +1306,11 @@ auto HardwareSystem::initialize(std::filesystem::path const& config_path,
       worker_cfg.max_queue_depth =
           std::max<std::size_t>(1U, impl_->options.max_queue_depth);
       worker_cfg.profiles_dir = profiles_dir;
-      worker_cfg.preview_target_fps = next_settings.preview_target_fps;
-      worker_cfg.default_capture_timeout_ms =
-          next_settings.capture_timeout_default_ms;
       worker_cfg.clock_now = impl_->options.clock_now;
       worker_cfg.on_state_change = [impl = impl_.get()](
                                        HardwareState new_state,
                                        std::optional<std::string> detail_msg) {
         impl->handle_worker_state_change(new_state, std::move(detail_msg));
-      };
-      worker_cfg.on_preview_frame = [impl = impl_.get()](
-                                        std::uint64_t seq,
-                                        const CapturedBlockMetadata& meta) {
-        impl->handle_preview_frame(seq, meta);
       };
       worker_cfg.on_tick = [impl = impl_.get()]() {
         impl->check_lease_expiry_and_publish();

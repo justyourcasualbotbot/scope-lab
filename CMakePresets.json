@@ -69,7 +69,7 @@
         "CMAKE_CXX_COMPILER": "g++",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "SCOPED_ENABLE_PLUGINS": "ON",
-        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer -O1",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer -O1 -DBOOST_ASIO_DISABLE_FENCED_BLOCK",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
         "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread"
       }
@@ -96,6 +96,15 @@
         "CMAKE_CXX_FLAGS_RELEASE": "-O3 -flto=auto -DNDEBUG",
         "CMAKE_EXE_LINKER_FLAGS_RELEASE": "-flto=auto",
         "CMAKE_SHARED_LINKER_FLAGS_RELEASE": "-flto=auto"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "End-user release (used by scripts/package_release.sh)",
+      "inherits": "bench-release",
+      "cacheVariables": {
+        "BUILD_TESTING": "OFF",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE": "-flto=auto -static-libstdc++ -static-libgcc -s"
       }
     },
     {
@@ -137,6 +146,10 @@
     {
       "name": "bench-release",
       "configurePreset": "bench-release"
+    },
+    {
+      "name": "release",
+      "configurePreset": "release"
     },
     {
       "name": "pico-release",
