@@ -55,6 +55,7 @@ using ws::details::transport::UdsServer;
 using ws::details::transport::UdsServerConfig;
 using ws::details::transport::validate_transport_security_config;
 
+constexpr std::chrono::milliseconds kPreviewStreamTimeout{2000};
 constexpr std::string_view kSystemName = "transport";
 constexpr std::string_view kSystemVersion = "0.1.0";
 constexpr std::string_view kPortmapAppName = "scope-lab-api";
@@ -272,6 +273,37 @@ struct TransportSystem::Impl {
     return {};
   }
 
+  // Runs the preview stream while at least one WS client wants it.
+  void sync_preview_stream() {
+    // Held across the count and the request, so the last change always wins.
+    std::scoped_lock stream_lk(preview_stream_mutex);
+    std::shared_ptr<BeastServer> srv;
+    {
+      std::scoped_lock lk(state_mutex);
+      srv = beast_server;
+    }
+    set_preview_stream_locked(srv != nullptr &&
+                              srv->preview_client_count() > 0U);
+  }
+
+  void set_preview_stream_locked(bool wanted) {
+    namespace acq = ws::systems::acquisition;
+    if (wanted == preview_streaming) {
+      return;
+    }
+    const ws::CommandOptions opts{.source = std::string(kSystemName)};
+    if (wanted) {
+      const auto res = bus.send_request<acq::StartPreviewStream::Response>(
+          acq::StartPreviewStream{}, opts, kPreviewStreamTimeout);
+      // On failure, the next subscription change tries again.
+      preview_streaming = res.has_value() && res->has_value();
+    } else {
+      const auto res = bus.send_request<acq::StopPreviewStream::Response>(
+          acq::StopPreviewStream{}, opts, kPreviewStreamTimeout);
+      preview_streaming = !res.has_value();
+    }
+  }
+
   [[nodiscard]] std::expected<void, ws::systems::SystemError>
   register_bus_handlers(const std::shared_ptr<ws::Endpoint>& ctrl_ep,
                         const std::shared_ptr<ws::Endpoint>& prev_ep,
@@ -306,7 +338,7 @@ struct TransportSystem::Impl {
                     std::scoped_lock lk(state_mutex);
                     srv = beast_server;
                   }
-                  if (srv == nullptr || srv->active_ws_client_count() == 0U) {
+                  if (srv == nullptr || srv->preview_client_count() == 0U) {
                     return;
                   }
                   auto frame = encode_preview_frame_shared(ev);
@@ -515,6 +547,11 @@ struct TransportSystem::Impl {
     if (uds != nullptr) {
       uds->stop();
     }
+    {
+      std::scoped_lock lk(preview_stream_mutex);
+      set_preview_stream_locked(false);
+      preview_streaming = false;
+    }
     release_portmap_if_claimed(had_portmap);
 
     {
@@ -553,6 +590,10 @@ struct TransportSystem::Impl {
 
   std::shared_ptr<ws::Endpoint> control_endpoint;
   std::shared_ptr<ws::Endpoint> preview_endpoint;
+
+  // Lock order: preview_stream_mutex -> state_mutex.
+  std::mutex preview_stream_mutex;
+  bool preview_streaming = false;
   std::vector<ws::RegistrationHandle> bus_handles;
 };
 
@@ -791,6 +832,8 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
                                      const std::string& reason) {
               impl_ptr->on_ws_client_disconnected(id, reason);
             },
+        .on_preview_clients_changed =
+            [impl_ptr = impl_.get()]() { impl_ptr->sync_preview_stream(); },
     };
     srv = std::make_shared<BeastServer>(*impl_->dispatcher, *impl_->auth,
                                         std::move(srv_cfg), std::move(srv_cbs));

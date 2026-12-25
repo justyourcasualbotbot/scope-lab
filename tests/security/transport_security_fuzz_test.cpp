@@ -663,16 +663,19 @@ TEST_CASE(
     REQUIRE(hello.at("payload").at("transport_mode") == "lan");
     buf.consume(buf.size());
 
-    REQUIRE(fx.bus.publish(make_sample_preview(1U)).has_value());
-    ws.read(buf);
-    REQUIRE(ws.got_binary());
+    ws.text(true);
+    ws.write(asio::buffer(
+        std::string(R"({"type":"subscribe","preview_enabled":true})")));
+    do {
+      buf.consume(buf.size());
+      ws.read(buf);  // Text events may arrive before the first frame.
+    } while (!ws.got_binary());
     std::vector<std::byte> raw(buf.size());
     asio::buffer_copy(asio::buffer(raw), buf.data());
     auto decoded = ws::details::transport::decode_binary_envelope_frame(raw);
     REQUIRE(decoded.has_value());
-    REQUIRE(decoded->bin_count == 4U);
+    REQUIRE(decoded->bin_count > 0U);
     REQUIRE(decoded->analog_mask == 0x01U);
-    REQUIRE(decoded->digital_mask == 0x00FFU);
 
     beast::error_code close_ec;
     ws.close(websocket::close_code::normal, close_ec);
@@ -949,6 +952,10 @@ TEST_CASE(
       hello.at("payload").at("ws_client_id").get<std::string>();
   buf.consume(buf.size());
 
+  ws.text(true);
+  ws.write(asio::buffer(
+      std::string(R"({"type":"subscribe","preview_enabled":true})")));
+
   // Bind Manual lease to this ws_client_id so heartbeat disconnect triggers
   // NotifyWsClientDisconnected -> LeaseLock grace expiry -> Observe.
   auto lease_res = fx.bus.send_request<HardwareResult<LeaseOperationResult>>(
@@ -1126,7 +1133,7 @@ TEST_CASE(
         "{}",
         R"({"type":123})",
         R"({"type":"unknown_cmd"})",
-        R"({"type":"subscribe","preview_bins":1})",
+        R"({"type":"subscribe","preview_bins":128})",
         R"({"type":"subscribe","extra":true})",
         R"({"type":"ping"})",
         R"({"type":"ping","client_ts_ms":-1})",

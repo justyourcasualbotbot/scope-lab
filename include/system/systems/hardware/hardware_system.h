@@ -32,7 +32,6 @@ struct HardwareSystemSettings {
   std::uint32_t capture_timeout_max_ms = 60000;
   std::uint32_t manual_lock_idle_timeout_s = 300;
   std::uint32_t ws_disconnect_grace_s = 15;
-  std::uint32_t preview_target_fps = 30;
 
   [[nodiscard]] bool operator==(const HardwareSystemSettings&) const = default;
 };

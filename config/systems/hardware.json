@@ -8,8 +8,7 @@
     "capture_timeout_default_ms": 5000,
     "capture_timeout_max_ms": 60000,
     "manual_lock_idle_timeout_s": 300,
-    "ws_disconnect_grace_s": 15,
-    "preview_target_fps": 30
+    "ws_disconnect_grace_s": 15
   },
   "fields": {
     "driver": {
@@ -69,15 +68,6 @@
       "user_override": false,
       "requires_restart": false,
       "description": "Grace window in seconds after the lock-holding browser WebSocket disconnects before reverting to Observe mode."
-    },
-    "preview_target_fps": {
-      "type": "integer",
-      "default": 30,
-      "minimum": 1,
-      "maximum": 60,
-      "user_override": true,
-      "requires_restart": false,
-      "description": "Target live preview acquisition cadence in frames per second."
     }
   }
 }

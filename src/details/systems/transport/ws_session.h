@@ -38,6 +38,8 @@ struct WsSessionCallbacks {
   std::function<void(const std::string& ws_client_id,
                      const std::string& reason)>
       on_disconnected;
+  // This client started or stopped wanting preview frames.
+  std::function<void(bool wanted)> on_preview_wanted;
 };
 
 // Abstract WebSocket session for /ws/stream (plain TCP or native OpenSSL TLS).

@@ -32,8 +32,6 @@ enum class WsClientMessageKind : std::uint8_t {
 struct ParsedWsClientMessage {
   WsClientMessageKind kind = WsClientMessageKind::Ping;
   std::optional<bool> preview_enabled = std::nullopt;
-  std::optional<std::uint32_t> preview_bins = std::nullopt;
-  std::vector<std::string> channels;
   std::uint64_t client_ts_ms = 0;
 };
 

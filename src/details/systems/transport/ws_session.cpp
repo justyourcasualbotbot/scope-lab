@@ -355,14 +355,26 @@ class WsSessionImpl final
 
     if (parsed->kind == WsClientMessageKind::Subscribe &&
         parsed->preview_enabled.has_value()) {
-      std::scoped_lock lk(queue_mutex_);
-      preview_enabled_ = *parsed->preview_enabled;
-      if (!preview_enabled_) {
-        pending_preview_.reset();
-      }
+      set_preview_enabled(*parsed->preview_enabled);
     }
 
     do_read();
+  }
+
+  void set_preview_enabled(bool enabled) {
+    {
+      std::scoped_lock lk(queue_mutex_);
+      if (preview_enabled_ == enabled || (enabled && stopped_)) {
+        return;
+      }
+      preview_enabled_ = enabled;
+      if (!enabled) {
+        pending_preview_.reset();
+      }
+    }
+    if (callbacks_.on_preview_wanted) {
+      callbacks_.on_preview_wanted(enabled);
+    }
   }
 
   void enqueue_ws_bad_request(std::string message) {
@@ -482,6 +494,7 @@ class WsSessionImpl final
 
   void notify_disconnected_once(const std::string& reason) {
     if (!disconnected_.exchange(true, std::memory_order_acq_rel)) {
+      set_preview_enabled(false);
       if (callbacks_.on_disconnected) {
         callbacks_.on_disconnected(config_.ws_client_id, reason);
       }
@@ -505,7 +518,7 @@ class WsSessionImpl final
   bool stopped_ = false;
   bool write_in_flight_ = false;
   bool ping_pending_ = false;
-  bool preview_enabled_ = true;
+  bool preview_enabled_ = false;
   bool prefer_text_next_ = true;
   std::int64_t connected_at_ns_ = 0;
   std::chrono::steady_clock::time_point last_pong_steady_;

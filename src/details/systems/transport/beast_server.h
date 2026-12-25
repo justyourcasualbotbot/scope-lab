@@ -39,6 +39,8 @@ struct BeastServerCallbacks {
   std::function<void(const std::string& ws_client_id,
                      const std::string& reason)>
       on_ws_client_disconnected;
+  // preview_client_count() changed. Runs on a dispatch worker, so it may block.
+  std::function<void()> on_preview_clients_changed;
 };
 
 // Boost.Asio + Boost.Beast + OpenSSL HTTP/HTTPS + WebSocket (/ws/stream) +
@@ -68,6 +70,9 @@ class BeastServer {
 
   void broadcast_text_event(
       const std::shared_ptr<const std::string>& json_text);
+  // Number of WS clients that asked for preview frames.
+  [[nodiscard]] std::size_t preview_client_count() const noexcept;
+
   void broadcast_preview_frame(
       const std::shared_ptr<const std::vector<std::byte>>& frame);
 

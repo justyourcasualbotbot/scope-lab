@@ -746,14 +746,9 @@ Line savings are estimates from reading the code.
 **Settle in Task `2.2.1`, before `scope-cli` depends on them**
 
 5. ~~**Envelope responses are dominated by digital transitions**~~ — **Resolved (`2026-12-25`):** `digital_rle` is returned only with `?transitions=true`, together with `digital_rle_truncated`. Live preview no longer computes the list.
-6. **Live preview has no owner**
-   - **Evidence:** Only tests and the Stage 2.1 harness send `StartPreviewStream`, so a daemon would never stream. The WS `subscribe` fields `preview_bins` and `channels` are accepted and ignored.
-   - **Starting-Point Ideas:** Start the stream with the first subscribed WS client and stop it with the last; implement the two fields or remove them from the schema.
+6. ~~**Live preview has no owner**~~ — **Resolved (`2026-12-25`):** `TransportSystem` runs the preview stream while at least one WS client has subscribed with `preview_enabled: true`. The ignored `preview_bins` and `channels` fields are gone from the schema.
 7. ~~**`num_samples` on a capture permanently changes the active config**~~ — **Resolved (`2026-12-25`):** `num_samples` and `config` on a capture apply to that capture only. `CapturedBlockMetadata` carries `config_revision`.
-8. **Superseded hardware preview loop** (~300 L)
-   - **Location:** `StartPreview`/`StopPreview`/`PreviewFrameReady`, `HardwareWorker::run_preview_frame`, and their tests.
-   - **Evidence:** Nothing outside tests uses it. `preview_target_fps` controls only this loop, while the real stream uses a constant 30 fps.
-   - **Starting-Point Ideas:** Remove it together with item 6 and point the setting at the real stream.
+8. ~~**Superseded hardware preview loop**~~ — **Resolved (`2026-12-25`):** Removed. `preview_target_fps` moved from the hardware to the acquisition config, where it sets the rate of the real stream.
 9. ~~**Slow captures occupy the shared API workers**~~ — **Resolved (`2026-12-25`):** At most 4 captures may run or wait across TCP and UDS; the excess gets `503 QueueFull` at once. The 5 s start limit counts from request arrival. `POST /api/v1/capture/cancel` stops a queued or running capture by `request_id`.
 10. **Captures accumulate without limit, and idle memory is high**
     - **Evidence:** A full capture is 48 MB, persisted by default, with no retention setting. The daemon holds 467 MB when idle because `SlabPool` zero-fills every slab at startup.

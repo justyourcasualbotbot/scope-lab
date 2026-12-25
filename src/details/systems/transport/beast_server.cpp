@@ -243,6 +243,23 @@ struct BeastServer::Impl {
     }
   }
 
+  void on_preview_wanted(bool wanted) {
+    if (wanted) {
+      preview_clients.fetch_add(1U, std::memory_order_acq_rel);
+    } else {
+      preview_clients.fetch_sub(1U, std::memory_order_acq_rel);
+    }
+    // Off the io threads: the callback waits for a bus reply. Rejected only
+    // while stopping, when the owner ends the stream itself.
+    (void)dispatch_pool.try_post(
+        [this]() {
+          if (callbacks.on_preview_clients_changed) {
+            callbacks.on_preview_clients_changed();
+          }
+        },
+        /*allow_over_capacity=*/true);
+  }
+
   [[nodiscard]] std::string next_ws_client_id() {
     const std::uint64_t seq =
         next_ws_seq.fetch_add(1U, std::memory_order_relaxed);
@@ -680,6 +697,10 @@ struct BeastServer::Impl {
                                 const std::string& reason) {
                 owner.on_ws_disconnected(id, reason);
               },
+          .on_preview_wanted =
+              [&owner = owner_](bool wanted) {
+                owner.on_preview_wanted(wanted);
+              },
       };
 
       // Mark stream transferred on strand before moving stream_ so any
@@ -812,6 +833,7 @@ struct BeastServer::Impl {
 
   std::atomic<bool> running{false};
   std::atomic<bool> stopping{false};
+  std::atomic<std::size_t> preview_clients{0};
   std::atomic<std::uint16_t> bound_port{0U};
   std::atomic<std::uint32_t> heartbeat_interval_s{15U};
   std::atomic<std::uint32_t> heartbeat_timeout_s{30U};
@@ -1015,6 +1037,10 @@ void BeastServer::broadcast_text_event(
   for (const auto& sess : snapshot) {
     sess->enqueue_text_event(json_text);
   }
+}
+
+std::size_t BeastServer::preview_client_count() const noexcept {
+  return impl_->preview_clients.load(std::memory_order_acquire);
 }
 
 void BeastServer::broadcast_preview_frame(

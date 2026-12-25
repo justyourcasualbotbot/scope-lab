@@ -696,17 +696,6 @@ struct AbortCapture {
   [[nodiscard]] bool operator==(const AbortCapture&) const = default;
 };
 
-struct StartPreview {
-  std::optional<std::uint32_t> target_fps = std::nullopt;
-  std::optional<std::uint64_t> num_samples = std::nullopt;
-
-  [[nodiscard]] bool operator==(const StartPreview&) const = default;
-};
-
-struct StopPreview {
-  [[nodiscard]] bool operator==(const StopPreview&) const = default;
-};
-
 struct AcquireLease {
   std::string holder_id;
   std::optional<std::string> ws_client_id = std::nullopt;
@@ -824,14 +813,6 @@ struct BlockCaptureFailed {
   HardwareError error;
 
   [[nodiscard]] bool operator==(const BlockCaptureFailed&) const = default;
-};
-
-struct PreviewFrameReady {
-  std::uint64_t sequence = 0;
-  std::uint64_t config_revision = 0;
-  CapturedBlockMetadata metadata;
-
-  [[nodiscard]] bool operator==(const PreviewFrameReady&) const = default;
 };
 
 }  // namespace ws::systems::hardware

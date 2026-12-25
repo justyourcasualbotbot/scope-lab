@@ -17,6 +17,8 @@
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/websocket.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdint>
@@ -446,4 +448,71 @@ TEST_CASE("Resilience 5: waiting captures are limited and cancellable",
   CHECK(api.dispatcher->dispatch(late).status == 503);
   CHECK(api.send("POST", "/api/v1/capture", R"({"request_id":"run"})").status ==
         200);
+}
+
+TEST_CASE("Resilience 6: live preview runs only while a client subscribes",
+          "[security][transport]") {
+  namespace websocket = boost::beast::websocket;
+  CoreFixture core;
+  auto transport = core.start_transport();
+  const std::uint16_t port = transport->endpoint_info().bound_http_port;
+  asio::io_context ioc;
+  using Client = websocket::stream<tcp::socket>;
+
+  const auto connect = [&]() {
+    auto client = std::make_unique<Client>(ioc);
+    client->next_layer().connect(
+        tcp::endpoint(asio::ip::address_v4::loopback(), port));
+    client->handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+    return client;
+  };
+  const auto subscribe = [](Client& client, bool enabled) {
+    client.text(true);
+    client.write(asio::buffer(nlohmann::json{
+        {"type", "subscribe"},
+        {"preview_enabled",
+         enabled}}.dump()));
+  };
+  const auto read_frames = [](Client& client, int count) {
+    while (count > 0) {
+      boost::beast::flat_buffer buf;
+      client.read(buf);
+      count -= client.got_binary() ? 1 : 0;
+    }
+  };
+  const auto wait_for_state = [&core](hw::HardwareState wanted) {
+    const auto t0 = Clock::now();
+    while (since(t0) < milliseconds(4000)) {
+      if (core.hardware->status_snapshot().state == wanted) {
+        return true;
+      }
+      std::this_thread::sleep_for(milliseconds(5));
+    }
+    return false;
+  };
+
+  // Connecting alone must not start the oscilloscope.
+  auto first = connect();
+  auto second = connect();
+  std::this_thread::sleep_for(milliseconds(150));
+  CHECK(core.hardware->status_snapshot().state == hw::HardwareState::Idle);
+
+  subscribe(*first, true);
+  subscribe(*first, true);  // Repeating it must not count twice.
+  read_frames(*first, 3);
+  subscribe(*second, true);
+  read_frames(*second, 1);
+
+  // The stream survives one of two clients leaving, in either way.
+  subscribe(*first, false);
+  read_frames(*second, 60);
+  CHECK(core.hardware->status_snapshot().state ==
+        hw::HardwareState::Previewing);
+  second.reset();  // Drops the connection without a close handshake.
+  CHECK(wait_for_state(hw::HardwareState::Idle));
+
+  subscribe(*first, true);
+  read_frames(*first, 2);
+  REQUIRE(transport->stop().has_value());
+  CHECK(wait_for_state(hw::HardwareState::Idle));
 }

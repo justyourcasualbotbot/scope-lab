@@ -7,6 +7,7 @@
     "capture_ring_slabs": 8,
     "data_dir": "var/captures",
     "persist_captures": true,
+    "preview_target_fps": 30,
     "default_envelope_bins": 1200,
     "request_id_cache_size": 64,
     "request_id_ttl_s": 300
@@ -52,6 +53,15 @@
       "user_override": true,
       "requires_restart": false,
       "description": "Enable asynchronous background persistence of completed block captures to data_dir."
+    },
+    "preview_target_fps": {
+      "type": "integer",
+      "default": 30,
+      "minimum": 1,
+      "maximum": 60,
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Target live preview acquisition cadence in frames per second."
     },
     "default_envelope_bins": {
       "type": "integer",

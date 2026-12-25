@@ -27,8 +27,8 @@ constexpr std::chrono::milliseconds kCustomClockPollStep{2};
 constexpr std::chrono::milliseconds kSteadyClockPollStep{10};
 constexpr std::chrono::milliseconds kCustomClockIdleTick{5};
 constexpr std::chrono::milliseconds kSteadyClockIdleTick{25};
-constexpr std::uint32_t kMinPreviewFps = 1;
-constexpr std::uint32_t kMaxPreviewFps = 60;
+// Longer than one frame at the lowest preview rate (1 fps).
+constexpr std::chrono::milliseconds kPreviewLinger{1500};
 
 [[nodiscard]] HardwareError make_worker_error(HardwareErrorCode code,
                                               std::string message) {
@@ -54,11 +54,6 @@ HardwareWorker::HardwareWorker(std::unique_ptr<IOscilloscope> driver,
                                HardwareWorkerConfig config)
     : driver_(std::move(driver)),
       config_(std::move(config)),
-      preview_fps_(std::clamp(config_.preview_target_fps, kMinPreviewFps,
-                              kMaxPreviewFps)),
-      default_capture_timeout_ms_(config_.default_capture_timeout_ms > 0
-                                      ? config_.default_capture_timeout_ms
-                                      : 5000U),
       custom_clock_provided_(static_cast<bool>(config_.clock_now)) {
   if (config_.max_queue_depth == 0) {
     config_.max_queue_depth = 1;
@@ -94,9 +89,6 @@ HardwareResult<WorkerStartResult> HardwareWorker::start(
     stopping_ = false;
     released_ = false;
     pending_release_requests_ = 0;
-    preview_enabled_ = false;
-    preview_fps_overridden_ = false;
-    preview_buffers_dirty_ = true;
     queue_.clear();
 
     InitTask task;
@@ -127,7 +119,6 @@ void HardwareWorker::stop() {
       return;
     }
     stopping_ = true;
-    preview_enabled_ = false;
   }
 
   // Stop watchdog first so it cannot invoke driver_->abort_capture() while
@@ -158,7 +149,6 @@ void HardwareWorker::stop() {
     stopping_ = false;
     released_ = false;
     pending_release_requests_ = 0;
-    preview_enabled_ = false;
     state_changed = set_state_locked(HardwareState::Disconnected);
   }
   if (state_changed) {
@@ -326,75 +316,6 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_preview_capture(
   return fut->get();
 }
 
-HardwareResult<void> HardwareWorker::start_preview(
-    std::optional<std::uint32_t> target_fps,
-    std::optional<std::uint64_t> num_samples) {
-  if (num_samples.has_value() &&
-      (*num_samples == 0 || *num_samples > kMaxPreviewSamples)) {
-    return std::unexpected(
-        make_worker_error(HardwareErrorCode::ConfigInvalid,
-                          "Preview num_samples must be between 1 and " +
-                              std::to_string(kMaxPreviewSamples)));
-  }
-
-  bool state_changed = false;
-  {
-    std::scoped_lock lock(queue_mutex_);
-    if (!running_ || stopping_) {
-      return std::unexpected(make_worker_error(
-          HardwareErrorCode::CaptureAborted, "HardwareWorker is not running"));
-    }
-    if (released_) {
-      return std::unexpected(
-          make_worker_error(HardwareErrorCode::HardwareReleased,
-                            "Cannot start preview while hardware is released"));
-    }
-    if (target_fps.has_value()) {
-      preview_fps_ = *target_fps;
-      preview_fps_overridden_ = true;
-    } else if (!preview_fps_overridden_) {
-      preview_fps_ = std::clamp(config_.preview_target_fps, kMinPreviewFps,
-                                kMaxPreviewFps);
-    }
-    preview_buffers_dirty_ = true;
-    preview_enabled_ = true;
-    if (state_.load(std::memory_order_relaxed) == HardwareState::Idle) {
-      state_changed = set_state_locked(HardwareState::Previewing);
-    }
-  }
-  if (state_changed) {
-    notify_state_change(HardwareState::Previewing);
-  }
-  queue_cv_.notify_one();
-  return {};
-}
-
-void HardwareWorker::stop_preview() {
-  bool state_changed = false;
-  {
-    std::scoped_lock lock(queue_mutex_);
-    preview_enabled_ = false;
-    preview_fps_overridden_ = false;
-    if (!released_ && !stopping_ &&
-        state_.load(std::memory_order_relaxed) == HardwareState::Previewing) {
-      state_changed = set_state_locked(HardwareState::Idle);
-    }
-  }
-  {
-    std::scoped_lock lock(watchdog_mutex_);
-    if (active_capture_is_preview_ && active_capture_stop_ != nullptr) {
-      active_capture_stop_->request_stop();
-      if (driver_) {
-        driver_->abort_capture();
-      }
-    }
-  }
-  if (state_changed) {
-    notify_state_change(HardwareState::Idle);
-  }
-  queue_cv_.notify_one();
-}
-
 HardwareResult<void> HardwareWorker::release_hardware() {
   std::future<HardwareResult<void>> future;
   {
@@ -403,7 +324,6 @@ HardwareResult<void> HardwareWorker::release_hardware() {
       return std::unexpected(make_worker_error(
           HardwareErrorCode::CaptureAborted, "HardwareWorker is not running"));
     }
-    preview_enabled_ = false;
     ++pending_release_requests_;
     ReleaseTask task;
     future = task.promise.get_future();
@@ -436,23 +356,6 @@ HardwareResult<WorkerAcquireResult> HardwareWorker::acquire_hardware(
   return future.get();
 }
 
-void HardwareWorker::update_runtime_settings(
-    std::uint32_t preview_target_fps,
-    std::uint32_t default_capture_timeout_ms) {
-  {
-    std::scoped_lock lock(queue_mutex_);
-    config_.preview_target_fps =
-        std::clamp(preview_target_fps, kMinPreviewFps, kMaxPreviewFps);
-    if (!preview_fps_overridden_) {
-      preview_fps_ = config_.preview_target_fps;
-    }
-    if (default_capture_timeout_ms > 0) {
-      default_capture_timeout_ms_ = default_capture_timeout_ms;
-    }
-  }
-  queue_cv_.notify_one();
-}
-
 HardwareState HardwareWorker::state() const noexcept {
   return state_.load(std::memory_order_acquire);
 }
@@ -479,6 +382,23 @@ bool HardwareWorker::set_state_locked(HardwareState next_state) noexcept {
   }
   state_.store(next_state, std::memory_order_release);
   return true;
+}
+
+void HardwareWorker::return_to_resting_state() {
+  HardwareState next_state = HardwareState::Idle;
+  bool state_changed = false;
+  {
+    std::scoped_lock lock(queue_mutex_);
+    if (!released_ && !stopping_) {
+      if (std::chrono::steady_clock::now() < previewing_until_) {
+        next_state = HardwareState::Previewing;
+      }
+      state_changed = set_state_locked(next_state);
+    }
+  }
+  if (state_changed) {
+    notify_state_change(next_state);
+  }
 }
 
 void HardwareWorker::notify_state_change(
@@ -563,10 +483,6 @@ HardwareResult<WorkerStartResult> HardwareWorker::open_and_configure_driver(
   worker_capabilities_ = caps;
   worker_active_config_ = *apply_res;
   driver_config_is_temporary_ = false;
-  {
-    std::scoped_lock lock(queue_mutex_);
-    preview_buffers_dirty_ = true;
-  }
 
   return WorkerStartResult{
       .capabilities = std::move(caps),
@@ -601,7 +517,7 @@ HardwareResult<void> HardwareWorker::configure_for_capture(
 
 HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
     const CaptureBufferTarget& target, std::uint32_t timeout_ms,
-    const std::stop_token& worker_stop_token, CaptureKind kind) {
+    const std::stop_token& worker_stop_token, bool is_preview) {
   std::stop_source capture_stop;
   std::stop_callback worker_stop_cb(worker_stop_token, [this, &capture_stop]() {
     std::scoped_lock lock(watchdog_mutex_);
@@ -613,10 +529,6 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
     }
   });
 
-  const bool is_preview = (kind != CaptureKind::Block);
-  const bool require_internal_preview_enabled =
-      (kind == CaptureKind::InternalPreview);
-
   const auto start_time = config_.clock_now();
   const auto deadline = start_time + std::chrono::milliseconds(timeout_ms);
   const HardwareState active_state =
@@ -625,8 +537,7 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
   {
     std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
     if (stopping_ || worker_stop_token.stop_requested() ||
-        pending_release_requests_ > 0 || released_ ||
-        (require_internal_preview_enabled && !preview_enabled_)) {
+        pending_release_requests_ > 0 || released_) {
       return std::unexpected(
           make_worker_error(HardwareErrorCode::CaptureAborted,
                             "Hardware capture aborted before arming"));
@@ -722,20 +633,7 @@ void HardwareWorker::handle_apply_config_task(ApplyConfigTask& task) {
 
   worker_active_config_ = *res;
   driver_config_is_temporary_ = false;
-  HardwareState next_state = HardwareState::Idle;
-  bool state_changed = false;
-  {
-    std::scoped_lock lock(queue_mutex_);
-    preview_buffers_dirty_ = true;
-    if (!released_ && !stopping_) {
-      next_state =
-          preview_enabled_ ? HardwareState::Previewing : HardwareState::Idle;
-      state_changed = set_state_locked(next_state);
-    }
-  }
-  if (state_changed) {
-    notify_state_change(next_state);
-  }
+  return_to_resting_state();
   task.promise.set_value(std::move(*res));
 }
 
@@ -767,22 +665,10 @@ void HardwareWorker::handle_block_capture_task(
     return;
   }
 
-  auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
-                                               stop_token, CaptureKind::Block);
+  auto capture_res = run_capture_with_watchdog(
+      task.target, task.timeout_ms, stop_token, /*is_preview=*/false);
 
-  HardwareState next_state = HardwareState::Idle;
-  bool state_changed = false;
-  {
-    std::scoped_lock lock(queue_mutex_);
-    if (!released_ && !stopping_) {
-      next_state =
-          preview_enabled_ ? HardwareState::Previewing : HardwareState::Idle;
-      state_changed = set_state_locked(next_state);
-    }
-  }
-  if (state_changed) {
-    notify_state_change(next_state);
-  }
+  return_to_resting_state();
 
   if (!capture_res.has_value()) {
     task.promise.set_value(std::unexpected(std::move(capture_res.error())));
@@ -827,22 +713,14 @@ void HardwareWorker::handle_preview_capture_task(
     return;
   }
 
-  auto capture_res = run_capture_with_watchdog(
-      task.target, task.timeout_ms, stop_token, CaptureKind::ExternalPreview);
-
-  HardwareState next_state = HardwareState::Idle;
-  bool state_changed = false;
+  auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
+                                               stop_token, /*is_preview=*/true);
   {
     std::scoped_lock lock(queue_mutex_);
-    if (!released_ && !stopping_) {
-      next_state =
-          preview_enabled_ ? HardwareState::Previewing : HardwareState::Idle;
-      state_changed = set_state_locked(next_state);
-    }
+    previewing_until_ = std::chrono::steady_clock::now() + kPreviewLinger;
   }
-  if (state_changed) {
-    notify_state_change(next_state);
-  }
+
+  return_to_resting_state();
 
   if (!capture_res.has_value()) {
     task.promise.set_value(std::unexpected(std::move(capture_res.error())));
@@ -878,8 +756,7 @@ void HardwareWorker::handle_release_task(ReleaseTask& task) {
       --pending_release_requests_;
     }
     released_ = true;
-    preview_enabled_ = false;
-    next_preview_initialized_ = false;
+    previewing_until_ = {};
     state_changed = set_state_locked(HardwareState::Released);
   }
   if (state_changed) {
@@ -913,8 +790,6 @@ void HardwareWorker::handle_acquire_task(AcquireTask& task) {
   {
     std::scoped_lock lock(queue_mutex_);
     released_ = false;
-    preview_enabled_ = false;
-    next_preview_initialized_ = false;
     state_changed = set_state_locked(HardwareState::Idle);
   }
   if (state_changed) {
@@ -949,158 +824,38 @@ void HardwareWorker::handle_task(WorkerTask& task,
       task);
 }
 
-bool HardwareWorker::prepare_preview_buffers() {
-  const std::uint64_t required_samples = worker_active_config_.num_samples;
+std::optional<HardwareWorker::WorkerTask> HardwareWorker::wait_for_next_task(
+    const std::stop_token& stop_token) {
+  bool preview_ended = false;
+  std::optional<WorkerTask> next;
   {
-    std::scoped_lock lock(queue_mutex_);
-    preview_buffers_dirty_ = false;
-  }
-
-  if (required_samples == 0 || required_samples > kMaxPreviewSamples) {
-    return false;
-  }
-
-  const auto count = static_cast<std::size_t>(required_samples);
-  try {
-    for (std::size_t idx = 0; idx < kAnalogChannelCount; ++idx) {
-      if (preview_analog_buffers_[idx].size() < count) {
-        preview_analog_buffers_[idx].resize(count);
+    std::unique_lock lock(queue_mutex_);
+    const auto has_work = [this]() { return !queue_.empty() || stopping_; };
+    if (state_.load(std::memory_order_relaxed) == HardwareState::Previewing) {
+      if (!queue_cv_.wait_until(lock, stop_token, previewing_until_,
+                                has_work) &&
+          !stop_token.stop_requested()) {
+        preview_ended = set_state_locked(HardwareState::Idle);
       }
+    } else {
+      queue_cv_.wait(lock, stop_token, has_work);
     }
-    for (std::size_t idx = 0; idx < kDigitalPortCount; ++idx) {
-      if (preview_digital_buffers_[idx].size() < count) {
-        preview_digital_buffers_[idx].resize(count);
-      }
-    }
-  } catch (const std::bad_alloc&) {
-    return false;
-  }
-  return true;
-}
-
-void HardwareWorker::run_preview_frame(const std::stop_token& stop_token) {
-  bool need_prepare = false;
-  std::uint32_t timeout_ms = 5000;
-  {
-    std::scoped_lock lock(queue_mutex_);
-    if (!preview_enabled_ || released_ || stopping_ ||
-        pending_release_requests_ > 0) {
-      return;
-    }
-    need_prepare = preview_buffers_dirty_;
-    timeout_ms = default_capture_timeout_ms_;
-  }
-  if (!configure_for_capture(nullptr).has_value()) {
-    return;
-  }
-  if (need_prepare && !prepare_preview_buffers()) {
-    return;
-  }
-  if (!driver_->is_open() || worker_active_config_.num_samples == 0 ||
-      worker_active_config_.num_samples > kMaxPreviewSamples) {
-    return;
-  }
-
-  const auto count =
-      static_cast<std::size_t>(worker_active_config_.num_samples);
-  CaptureBufferTarget target;
-  for (std::size_t idx = 0; idx < kAnalogChannelCount; ++idx) {
-    if (preview_analog_buffers_[idx].size() < count) {
-      return;
-    }
-    target.analog[idx] =
-        std::span<std::int16_t>(preview_analog_buffers_[idx].data(), count);
-  }
-  for (std::size_t idx = 0; idx < kDigitalPortCount; ++idx) {
-    if (preview_digital_buffers_[idx].size() < count) {
-      return;
-    }
-    target.digital[idx] =
-        std::span<std::int16_t>(preview_digital_buffers_[idx].data(), count);
-  }
-
-  auto res = run_capture_with_watchdog(target, timeout_ms, stop_token,
-                                       CaptureKind::InternalPreview);
-  if (res.has_value() && config_.on_preview_frame) {
-    ++preview_sequence_;
-    config_.on_preview_frame(preview_sequence_, *res);
-  }
-
-  bool restore_idle = false;
-  {
-    std::scoped_lock lock(queue_mutex_);
-    if (!preview_enabled_ && !released_ && !stopping_ &&
-        state_.load(std::memory_order_relaxed) == HardwareState::Previewing) {
-      restore_idle = set_state_locked(HardwareState::Idle);
-    }
-  }
-  if (restore_idle) {
-    notify_state_change(HardwareState::Idle);
-  }
-}
-
-bool HardwareWorker::wait_for_next_work(const std::stop_token& stop_token,
-                                        std::optional<WorkerTask>& next_task) {
-  std::unique_lock lock(queue_mutex_);
-  if (!queue_.empty()) {
-    next_task.emplace(std::move(queue_.front()));
-    queue_.pop_front();
-    return false;
-  }
-  if (stopping_) {
-    return false;
-  }
-
-  if (!preview_enabled_ || released_) {
-    next_preview_initialized_ = false;
-    queue_cv_.wait(lock, stop_token, [this]() {
-      return !queue_.empty() || stopping_ || (preview_enabled_ && !released_);
-    });
     if (!stop_token.stop_requested() && !stopping_ && !queue_.empty()) {
-      next_task.emplace(std::move(queue_.front()));
+      next.emplace(std::move(queue_.front()));
       queue_.pop_front();
     }
-    return false;
   }
-
-  const std::uint32_t fps =
-      std::clamp(preview_fps_, kMinPreviewFps, kMaxPreviewFps);
-  const auto period = std::chrono::microseconds(1'000'000ULL / fps);
-  const auto now = std::chrono::steady_clock::now();
-  if (!next_preview_initialized_ || now >= next_preview_at_) {
-    next_preview_at_ = now + period;
-    next_preview_initialized_ = true;
-    return true;
+  if (preview_ended) {
+    notify_state_change(HardwareState::Idle);
   }
-
-  const auto wait_target = next_preview_at_;
-  const bool woken =
-      queue_cv_.wait_until(lock, stop_token, wait_target, [this]() {
-        return !queue_.empty() || stopping_ || !preview_enabled_ || released_;
-      });
-  if (stop_token.stop_requested() || stopping_) {
-    return false;
-  }
-  if (!queue_.empty()) {
-    next_task.emplace(std::move(queue_.front()));
-    queue_.pop_front();
-    return false;
-  }
-  if (!woken && preview_enabled_ && !released_) {
-    next_preview_at_ = std::chrono::steady_clock::now() + period;
-    return true;
-  }
-  return false;
+  return next;
 }
 
 void HardwareWorker::worker_loop(const std::stop_token& stop_token) {
   while (!stop_token.stop_requested()) {
-    std::optional<WorkerTask> next_task;
-    const bool run_preview = wait_for_next_work(stop_token, next_task);
+    auto next_task = wait_for_next_task(stop_token);
     if (next_task.has_value()) {
       handle_task(*next_task, stop_token);
-    } else if (run_preview && !stop_token.stop_requested()) {
-      run_preview_frame(stop_token);
     } else {
       std::scoped_lock lock(queue_mutex_);
       if (stopping_) {

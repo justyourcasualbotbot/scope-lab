@@ -619,3 +619,11 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 
 - `GET /captures/{id}/envelope` returns `digital_rle` only with `?transitions=true` and adds `digital_rle_truncated`. By default the list is neither sent nor computed.
 - Live preview used to compute the list for every frame and discard it; it no longer does.
+
+### Step 5 — One Preview Stream, Owned by Its Subscribers (Items 6, 8)
+
+- **Owner:** `TransportSystem` starts the preview stream when the first WS client subscribes and stops it when the last one unsubscribes or disconnects. Preview is now off after connecting, so event-only clients never start the oscilloscope.
+- **Schema:** `preview_bins` and `channels` were accepted but ignored; they are removed until the UI needs them.
+- **Removed:** the hardware worker's own preview loop, `StartPreview`, `StopPreview`, and `PreviewFrameReady` (about 300 lines plus their tests).
+- **Config:** `preview_target_fps` moved from `hardware.json` to `acquisition.json` and now controls the real stream, including hot reload.
+- **State:** `HardwareState` stays `previewing` between frames and returns to `idle` 1.5 s after the last one. Otherwise a running stream would publish about 60 state changes per second.

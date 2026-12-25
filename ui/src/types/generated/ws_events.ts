@@ -550,9 +550,10 @@ export interface WsErrorPayload {
  */
 export interface WsClientSubscribeMessage {
   type: "subscribe";
+  /**
+   * true starts live preview frames for this client, false stops them. Off after connecting.
+   */
   preview_enabled?: boolean;
-  preview_bins?: number;
-  channels?: string[];
 }
 /**
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema

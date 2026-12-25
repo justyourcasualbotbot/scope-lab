@@ -41,8 +41,6 @@ constexpr std::int64_t kMinIdleTimeoutS = 1;
 constexpr std::int64_t kMaxIdleTimeoutS = 86400;
 constexpr std::int64_t kMinWsGraceS = 1;
 constexpr std::int64_t kMaxWsGraceS = 300;
-constexpr std::int64_t kMinPreviewFps = 1;
-constexpr std::int64_t kMaxPreviewFps = 60;
 
 [[nodiscard]] HardwareError make_hw_error(HardwareErrorCode code,
                                           std::string message) {
@@ -152,18 +150,6 @@ constexpr std::int64_t kMaxPreviewFps = 60;
                                       "ws_disconnect_grace_s");
           },
   });
-  schema.add_field(ws::FieldSpec{
-      .key = "preview_target_fps",
-      .type = ws::ValueType::Int,
-      .default_value = 30,
-      .user_whitelisted = true,
-      .requires_restart = false,
-      .validator =
-          [](const nlohmann::json& val) {
-            return validate_int_range(val, kMinPreviewFps, kMaxPreviewFps,
-                                      "preview_target_fps");
-          },
-  });
   return schema;
 }
 
@@ -189,9 +175,6 @@ constexpr std::int64_t kMaxPreviewFps = 60;
   }
   if (const auto v = cfg.get_int("ws_disconnect_grace_s"); v.has_value()) {
     out.ws_disconnect_grace_s = static_cast<std::uint32_t>(*v);
-  }
-  if (const auto v = cfg.get_int("preview_target_fps"); v.has_value()) {
-    out.preview_target_fps = static_cast<std::uint32_t>(*v);
   }
   return out;
 }
@@ -302,10 +285,6 @@ struct HotConfigRejection {
     return apply_bounded(next.ws_disconnect_grace_s, kMinWsGraceS,
                          kMaxWsGraceS);
   }
-  if (diff.field_path == "preview_target_fps") {
-    return apply_bounded(next.preview_target_fps, kMinPreviewFps,
-                         kMaxPreviewFps);
-  }
   return make_reject("Unsupported hot-reload field '" + diff.field_path + "'");
 }
 
@@ -415,23 +394,6 @@ struct HardwareSystem::Impl {
     if (ev.has_value()) {
       publish_event(std::move(*ev));
     }
-  }
-
-  void handle_preview_frame(std::uint64_t sequence,
-                            const CapturedBlockMetadata& metadata) {
-    std::uint64_t rev = 0;
-    {
-      std::scoped_lock lk(state_mutex);
-      if (!started || stopping) {
-        return;
-      }
-      rev = config_revision;
-    }
-    publish_event(PreviewFrameReady{
-        .sequence = sequence,
-        .config_revision = rev,
-        .metadata = metadata,
-    });
   }
 
   [[nodiscard]] HardwareStatusSnapshot build_status_snapshot(
@@ -748,62 +710,6 @@ struct HardwareSystem::Impl {
     worker_ref->request_abort_active_capture();
   }
 
-  [[nodiscard]] HardwareResult<void> handle_start_preview(
-      const StartPreview& req) {
-    std::shared_ptr<detail::HardwareWorker> worker_ref;
-    DeviceCapabilities caps;
-    FlexResBits active_res_bits = FlexResBits::Bits12;
-    {
-      std::scoped_lock lk(state_mutex);
-      worker_ref = worker;
-      caps = capabilities;
-      active_res_bits = active_config.resolution_bits;
-    }
-
-    if (!worker_ref || worker_ref->is_released()) {
-      return std::unexpected(
-          make_hw_error(HardwareErrorCode::HardwareReleased,
-                        "Cannot start preview while hardware is released"));
-    }
-
-    if (req.target_fps.has_value() &&
-        (*req.target_fps < static_cast<std::uint32_t>(kMinPreviewFps) ||
-         *req.target_fps > static_cast<std::uint32_t>(kMaxPreviewFps))) {
-      return std::unexpected(
-          make_hw_error(HardwareErrorCode::ConfigInvalid,
-                        "Preview target_fps must be between 1 and 60"));
-    }
-
-    std::uint64_t max_preview_samples = detail::kMaxPreviewSamples;
-    if (const auto* mode = caps.find_resolution_mode(active_res_bits);
-        mode != nullptr) {
-      max_preview_samples = std::min<std::uint64_t>(mode->max_buffer_samples,
-                                                    detail::kMaxPreviewSamples);
-    }
-    if (req.num_samples.has_value() &&
-        (*req.num_samples == 0 || *req.num_samples > max_preview_samples)) {
-      return std::unexpected(
-          make_hw_error(HardwareErrorCode::ConfigInvalid,
-                        "Preview num_samples must be between 1 and " +
-                            std::to_string(max_preview_samples)));
-    }
-
-    return worker_ref->start_preview(req.target_fps, req.num_samples);
-  }
-
-  [[nodiscard]] HardwareResult<void> handle_stop_preview(
-      const StopPreview& /*req*/) {
-    std::shared_ptr<detail::HardwareWorker> worker_ref;
-    {
-      std::scoped_lock lk(state_mutex);
-      worker_ref = worker;
-    }
-    if (worker_ref) {
-      worker_ref->stop_preview();
-    }
-    return {};
-  }
-
   [[nodiscard]] HardwareResult<LeaseOperationResult> handle_acquire_lease(
       const AcquireLease& req, ws::CorrelationId correlation_id) {
     std::shared_ptr<detail::LeaseLock> lock_ref;
@@ -1048,10 +954,6 @@ struct HardwareSystem::Impl {
       lock_ref->update_timeouts(next.manual_lock_idle_timeout_s,
                                 next.ws_disconnect_grace_s);
     }
-    if (worker_ref) {
-      worker_ref->update_runtime_settings(next.preview_target_fps,
-                                          next.capture_timeout_default_ms);
-    }
   }
 
   void record_recoverable_error(const HardwareError& err) {
@@ -1113,22 +1015,6 @@ struct HardwareSystem::Impl {
             [this](const ValidateHardwareConfig& req)
                 -> HardwareResult<HardwareConfigOperationResult> {
               return handle_validate_config(req);
-            }));
-        !r.has_value()) {
-      return r;
-    }
-    if (auto r = add(bus.register_request_handler<StartPreview>(
-            ctrl_ep,
-            [this](const StartPreview& req) -> HardwareResult<void> {
-              return handle_start_preview(req);
-            }));
-        !r.has_value()) {
-      return r;
-    }
-    if (auto r = add(bus.register_request_handler<StopPreview>(
-            ctrl_ep,
-            [this](const StopPreview& req) -> HardwareResult<void> {
-              return handle_stop_preview(req);
             }));
         !r.has_value()) {
       return r;
@@ -1434,19 +1320,11 @@ auto HardwareSystem::initialize(std::filesystem::path const& config_path,
       worker_cfg.max_queue_depth =
           std::max<std::size_t>(1U, impl_->options.max_queue_depth);
       worker_cfg.profiles_dir = profiles_dir;
-      worker_cfg.preview_target_fps = next_settings.preview_target_fps;
-      worker_cfg.default_capture_timeout_ms =
-          next_settings.capture_timeout_default_ms;
       worker_cfg.clock_now = impl_->options.clock_now;
       worker_cfg.on_state_change = [impl = impl_.get()](
                                        HardwareState new_state,
                                        std::optional<std::string> detail_msg) {
         impl->handle_worker_state_change(new_state, std::move(detail_msg));
-      };
-      worker_cfg.on_preview_frame = [impl = impl_.get()](
-                                        std::uint64_t seq,
-                                        const CapturedBlockMetadata& meta) {
-        impl->handle_preview_frame(seq, meta);
       };
       worker_cfg.on_tick = [impl = impl_.get()]() {
         impl->check_lease_expiry_and_publish();

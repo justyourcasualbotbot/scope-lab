@@ -66,7 +66,6 @@ constexpr std::uint32_t kDefaultHardwareWaitTimeoutMs = 60'000;
 constexpr std::uint32_t kHardwareBusTimeoutHeadroomMs = 5'000;
 constexpr std::uint32_t kMinPreviewFps = 1;
 constexpr std::uint32_t kMaxPreviewFps = 60;
-constexpr std::uint32_t kDefaultPreviewFps = 30;
 constexpr std::uint32_t kDefaultPreviewTimeoutMs = 5'000;
 constexpr std::chrono::milliseconds kHardwareStatusTimeout{2000};
 constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
@@ -163,6 +162,18 @@ constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
       .validator = {},
   });
   schema.add_field(ws::FieldSpec{
+      .key = "preview_target_fps",
+      .type = ws::ValueType::Int,
+      .default_value = 30,
+      .user_whitelisted = true,
+      .requires_restart = false,
+      .validator =
+          [](const nlohmann::json& val) {
+            return validate_int_range(val, kMinPreviewFps, kMaxPreviewFps,
+                                      "preview_target_fps");
+          },
+  });
+  schema.add_field(ws::FieldSpec{
       .key = "default_envelope_bins",
       .type = ws::ValueType::Int,
       .default_value = 1200,
@@ -220,6 +231,9 @@ constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
   }
   if (const auto v = cfg.get_bool("persist_captures"); v.has_value()) {
     out.persist_captures = *v;
+  }
+  if (const auto v = cfg.get_int("preview_target_fps"); v.has_value()) {
+    out.preview_target_fps = static_cast<std::uint32_t>(*v);
   }
   if (const auto v = cfg.get_int("default_envelope_bins"); v.has_value()) {
     out.default_envelope_bins = static_cast<std::uint32_t>(*v);
@@ -316,6 +330,10 @@ struct HotConfigRejection {
     return std::nullopt;
   };
 
+  if (diff.field_path == "preview_target_fps") {
+    return apply_bounded(next.preview_target_fps, kMinPreviewFps,
+                         kMaxPreviewFps);
+  }
   if (diff.field_path == "default_envelope_bins") {
     return apply_bounded(next.default_envelope_bins, kMinDefaultEnvelopeBins,
                          kMaxDefaultEnvelopeBins);
@@ -1727,7 +1745,11 @@ struct AcquisitionSystem::Impl {
     bool tick_initialized = false;
 
     for (;;) {
-      std::uint32_t fps = kDefaultPreviewFps;
+      std::uint32_t fps = 0;
+      {
+        std::scoped_lock lk(state_mutex);
+        fps = settings.preview_target_fps;
+      }
       std::uint32_t bins = 1200;
       std::optional<std::uint64_t> num_samples;
       {
@@ -1744,7 +1766,7 @@ struct AcquisitionSystem::Impl {
         if (!preview_stream_active) {
           continue;
         }
-        fps = std::clamp(preview_stream_fps, kMinPreviewFps, kMaxPreviewFps);
+        fps = preview_stream_fps.value_or(fps);
         bins = preview_stream_bins;
         num_samples = preview_stream_num_samples;
 
@@ -1866,8 +1888,8 @@ struct AcquisitionSystem::Impl {
       cur_settings = settings;
     }
 
-    const std::uint32_t fps = req.target_fps.value_or(kDefaultPreviewFps);
-    if (fps < kMinPreviewFps || fps > kMaxPreviewFps) {
+    if (req.target_fps.has_value() && (*req.target_fps < kMinPreviewFps ||
+                                       *req.target_fps > kMaxPreviewFps)) {
       return std::unexpected(
           make_acq_error(AcquisitionErrorCode::InvalidViewport,
                          "Preview target_fps must be between 1 and 60"));
@@ -1893,7 +1915,7 @@ struct AcquisitionSystem::Impl {
 
     {
       std::scoped_lock lk(preview_pump_mutex);
-      preview_stream_fps = fps;
+      preview_stream_fps = req.target_fps;
       preview_stream_bins = bins;
       preview_stream_num_samples = req.num_samples;
       preview_stream_active = true;
@@ -2533,7 +2555,7 @@ struct AcquisitionSystem::Impl {
   bool preview_pump_stopping = false;
   bool preview_pump_exited = true;
   bool preview_stream_active = false;
-  std::uint32_t preview_stream_fps = kDefaultPreviewFps;
+  std::optional<std::uint32_t> preview_stream_fps;
   std::uint32_t preview_stream_bins = 1200;
   std::optional<std::uint64_t> preview_stream_num_samples = std::nullopt;
   std::jthread preview_pump_thread;

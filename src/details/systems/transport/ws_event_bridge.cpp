@@ -26,9 +26,6 @@ using ws::systems::transport::TransportErrorCode;
 using ws::systems::transport::TransportMode;
 using ws::systems::transport::TransportResult;
 
-constexpr std::uint32_t kMinSubscribeBins = 64U;
-constexpr std::uint32_t kMaxSubscribeBins = 16384U;
-
 [[nodiscard]] TransportError make_ws_parse_error(std::string message) {
   return ws::make_error(TransportErrorCode::BadRequest, std::move(message),
                         std::string("transport"));
@@ -89,24 +86,6 @@ constexpr std::uint32_t kMaxSubscribeBins = 16384U;
   return arr;
 }
 
-[[nodiscard]] TransportResult<std::vector<std::string>>
-parse_subscribe_channels(const nlohmann::json& val) {
-  if (!val.is_array()) {
-    return std::unexpected(make_ws_parse_error(
-        "Field 'channels' must be an array of non-empty strings"));
-  }
-  std::vector<std::string> channels;
-  channels.reserve(val.size());
-  for (const auto& item : val) {
-    if (!item.is_string() || item.get_ref<const std::string&>().empty()) {
-      return std::unexpected(make_ws_parse_error(
-          "Each entry in 'channels' must be a non-empty string"));
-    }
-    channels.push_back(item.get<std::string>());
-  }
-  return channels;
-}
-
 [[nodiscard]] TransportResult<ParsedWsClientMessage> parse_subscribe_message(
     const nlohmann::json& obj) {
   ParsedWsClientMessage msg;
@@ -121,28 +100,6 @@ parse_subscribe_channels(const nlohmann::json& val) {
             make_ws_parse_error("Field 'preview_enabled' must be a boolean"));
       }
       msg.preview_enabled = val.get<bool>();
-      continue;
-    }
-    if (key == "preview_bins") {
-      if (!val.is_number_integer() || val.is_boolean()) {
-        return std::unexpected(
-            make_ws_parse_error("Field 'preview_bins' must be an integer"));
-      }
-      const auto bins = val.get<std::int64_t>();
-      if (std::cmp_less(bins, kMinSubscribeBins) ||
-          std::cmp_greater(bins, kMaxSubscribeBins)) {
-        return std::unexpected(make_ws_parse_error(
-            "Field 'preview_bins' must be in range [64, 16384]"));
-      }
-      msg.preview_bins = static_cast<std::uint32_t>(bins);
-      continue;
-    }
-    if (key == "channels") {
-      auto parsed = parse_subscribe_channels(val);
-      if (!parsed.has_value()) {
-        return std::unexpected(std::move(parsed.error()));
-      }
-      msg.channels = std::move(*parsed);
       continue;
     }
     return std::unexpected(make_ws_parse_error(

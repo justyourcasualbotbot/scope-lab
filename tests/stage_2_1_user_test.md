@@ -199,7 +199,6 @@ int main(int argc, char** argv) {
   hw_opts.tier1_overrides_json = nlohmann::json{
       {"driver", "mock"},
       {"profiles_dir", (cfg_dir / "profiles").string()},
-      {"preview_target_fps", 20},
   }.dump();
   ws::systems::hardware::HardwareSystem hardware_sys(bus, std::move(hw_opts));
 
@@ -208,6 +207,7 @@ int main(int argc, char** argv) {
       {"data_dir", data_dir.string()},
       {"capture_ring_slabs", 4},
       {"preview_slab_count", 2},
+      {"preview_target_fps", 15},
       {"max_samples_per_capture", 65536},
   }.dump();
   ws::systems::acquisition::AcquisitionSystem acquisition_sys(bus, std::move(acq_opts));
@@ -284,16 +284,6 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  // Start live preview streaming in local mode so WS clients receive real SCPF frames
-  if (mode == "local") {
-    ws::systems::acquisition::StartPreviewStream start_prev;
-    start_prev.target_fps = 15U;
-    start_prev.bins = 128U;
-    start_prev.num_samples = 1024U;
-    (void)bus.send_request<ws::systems::acquisition::StartPreviewStream::Response>(
-        start_prev, {}, std::chrono::milliseconds{2000});
-  }
-
   const auto ep = transport_sys.endpoint_info();
   {
     std::ofstream out(run_dir / "endpoints.json");
@@ -314,11 +304,6 @@ int main(int argc, char** argv) {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
 
-  if (mode == "local") {
-    (void)bus.send_request<ws::systems::acquisition::StopPreviewStream::Response>(
-        ws::systems::acquisition::StopPreviewStream{}, {},
-        std::chrono::milliseconds{2000});
-  }
   (void)transport_sys.stop();
   (void)analysis_sys.stop();
   (void)acquisition_sys.stop();
@@ -460,6 +445,7 @@ let sawHello = false, sawBinary = false, sawCapture = false, sawInspection = fal
 function popcount4(m) { return ((m&1)?1:0)+((m&2)?1:0)+((m&4)?1:0)+((m&8)?1:0); }
 
 ws.addEventListener(\"open\", async () => {
+  ws.send(JSON.stringify({ type: \"subscribe\", preview_enabled: true }));
   const capRes = await fetch(\"http://127.0.0.1:\" + port + \"/api/v1/capture\", {
     method: \"POST\",
     headers: { \"Content-Type\": \"application/json\" },

@@ -1017,6 +1017,7 @@ struct CapturePreviewFrame {
 struct StartPreviewStream {
   using Response = AcquisitionResult<void>;
 
+  // Defaults to the configured preview_target_fps, including later changes.
   std::optional<std::uint32_t> target_fps = std::nullopt;
   std::optional<std::uint32_t> bins = std::nullopt;
   std::optional<std::uint64_t> num_samples = std::nullopt;

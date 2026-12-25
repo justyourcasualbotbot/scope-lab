@@ -478,11 +478,9 @@
       "required": ["type"],
       "properties": {
         "type": { "type": "string", "enum": ["subscribe"] },
-        "preview_enabled": { "type": "boolean" },
-        "preview_bins": { "type": "integer", "minimum": 64, "maximum": 16384 },
-        "channels": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1 }
+        "preview_enabled": {
+          "description": "true starts live preview frames for this client, false stops them. Off after connecting.",
+          "type": "boolean"
         }
       }
     },
