@@ -135,6 +135,7 @@ struct ParsedEnvelopeQuery {
   std::optional<std::int64_t> t_end_ns = std::nullopt;
   std::optional<std::uint32_t> bins = std::nullopt;
   std::vector<std::string> channels;
+  bool include_transitions = false;
   bool is_agent_source = false;
   std::string source_tool;
 };
@@ -196,6 +197,16 @@ void append_comma_separated_tokens(std::string_view val,
   }
   if (key == "channels") {
     append_comma_separated_tokens(val, out.channels);
+    return {};
+  }
+  if (key == "transitions") {
+    if (val != "true" && val != "false") {
+      return std::unexpected(map_transport_error(ws::make_error(
+          tx::TransportErrorCode::BadRequest,
+          "Query parameter 'transitions' must be 'true' or 'false'",
+          "transport")));
+    }
+    out.include_transitions = (val == "true");
     return {};
   }
   if (key == "source") {
@@ -466,6 +477,7 @@ HttpResponse ApiDispatcher::handle_get_capture_envelope(
                                    ? std::string("http-api")
                                    : std::move(q_res->source_tool),
                 .is_agent_inspection = true,
+                .include_transitions = q_res->include_transitions,
             },
     };
     auto bus_res = bus_.send_request<acq::GetCaptureSlice::Response>(
@@ -486,6 +498,7 @@ HttpResponse ApiDispatcher::handle_get_capture_envelope(
       .t_end_ns = q_res->t_end_ns,
       .bins = q_res->bins,
       .channels = std::move(q_res->channels),
+      .include_transitions = q_res->include_transitions,
   };
   auto bus_res = bus_.send_request<acq::GetCaptureEnvelope::Response>(
       std::move(cmd), make_cmd_options(bus_corr), config_.analysis_timeout);

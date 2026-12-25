@@ -729,7 +729,7 @@ struct SampleSliceBounds {
 [[nodiscard]] AcquisitionResult<void> decimate_digital_channels(
     const CaptureViewRef& view, const SelectedChannels& channels,
     const SampleSliceBounds& bounds, std::size_t effective_bins,
-    SliceResult& slice) {
+    bool include_transitions, SliceResult& slice) {
   if (!channels.digital_port0 && !channels.digital_port1) {
     return {};
   }
@@ -776,18 +776,20 @@ struct SampleSliceBounds {
   }
   slice.envelope.digital_envelope = std::move(dig_series);
 
-  const double dt = effective_sample_interval_ns(meta.sample_interval_ns,
-                                                 meta.sample_rate_hz, 1.0);
-  const std::size_t rle_cap =
-      std::min<std::size_t>(slice_len, kMaxEnvelopeRleTransitions);
-  std::vector<DigitalTransition> rle_buf(rle_cap);
-  auto rle_res = detail::compress_digital_rle(p0_sub, p1_sub, bounds.t_start_ns,
-                                              dt, rle_buf);
-  if (!rle_res.has_value()) {
-    return std::unexpected(std::move(rle_res.error()));
+  if (include_transitions) {
+    const double dt = effective_sample_interval_ns(meta.sample_interval_ns,
+                                                   meta.sample_rate_hz, 1.0);
+    std::vector<DigitalTransition> transitions(
+        std::min<std::size_t>(slice_len, kMaxEnvelopeRleTransitions));
+    auto rle_res = detail::compress_digital_rle(
+        p0_sub, p1_sub, bounds.t_start_ns, dt, transitions);
+    if (!rle_res.has_value()) {
+      return std::unexpected(std::move(rle_res.error()));
+    }
+    transitions.resize(rle_res->transitions_written);
+    slice.envelope.digital_rle = std::move(transitions);
+    slice.envelope.digital_rle_truncated = rle_res->truncated;
   }
-  rle_buf.resize(rle_res->transitions_written);
-  slice.envelope.digital_rle = std::move(rle_buf);
 
   if (channels.digital_port0) {
     slice.digital_summary.push_back(dig_env_res->port_summaries[kDigitalPort0]);
@@ -808,7 +810,8 @@ decimate_viewport_from_view(const CaptureViewRef& view,
                             std::optional<std::int64_t> req_t_start_ns,
                             std::optional<std::int64_t> req_t_end_ns,
                             std::uint32_t requested_bins,
-                            const std::vector<std::string>& req_channels) {
+                            const std::vector<std::string>& req_channels,
+                            bool include_transitions) {
   const SampleMetadata& meta = view.metadata();
 
   auto channels_res = resolve_selected_channels(view, req_channels);
@@ -840,7 +843,8 @@ decimate_viewport_from_view(const CaptureViewRef& view,
     return std::unexpected(std::move(r.error()));
   }
   if (auto r = decimate_digital_channels(view, *channels_res, *bounds_res,
-                                         effective_bins, out.slice);
+                                         effective_bins, include_transitions,
+                                         out.slice);
       !r.has_value()) {
     return std::unexpected(std::move(r.error()));
   }
@@ -901,7 +905,7 @@ build_preview_envelope_from_slab(
   }
 
   auto dec_res = decimate_viewport_from_view(view, std::nullopt, std::nullopt,
-                                             requested_bins, {});
+                                             requested_bins, {}, false);
   if (!dec_res.has_value()) {
     return std::unexpected(std::move(dec_res.error()));
   }
@@ -1945,8 +1949,9 @@ struct AcquisitionSystem::Impl {
       return std::unexpected(std::move(view_res.error()));
     }
 
-    auto dec_res = decimate_viewport_from_view(
-        *view_res, req.t_start_ns, req.t_end_ns, bins, req.channels);
+    auto dec_res = decimate_viewport_from_view(*view_res, req.t_start_ns,
+                                               req.t_end_ns, bins, req.channels,
+                                               req.include_transitions);
     if (!dec_res.has_value()) {
       return std::unexpected(std::move(dec_res.error()));
     }
@@ -1991,9 +1996,9 @@ struct AcquisitionSystem::Impl {
       return std::unexpected(std::move(view_res.error()));
     }
 
-    auto dec_res = decimate_viewport_from_view(*view_res, slice_req.t_start_ns,
-                                               slice_req.t_end_ns, bins,
-                                               slice_req.channels);
+    auto dec_res = decimate_viewport_from_view(
+        *view_res, slice_req.t_start_ns, slice_req.t_end_ns, bins,
+        slice_req.channels, slice_req.include_transitions);
     if (!dec_res.has_value()) {
       return std::unexpected(std::move(dec_res.error()));
     }

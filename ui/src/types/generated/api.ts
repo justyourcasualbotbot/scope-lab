@@ -385,7 +385,14 @@ export interface EnvelopeResponse {
   sample_rate_hz: number;
   analog: AnalogEnvelopeSeries[];
   digital_envelope?: DigitalEnvelopeSeries;
-  digital_rle: DigitalRleTransition[];
+  /**
+   * Present only with ?transitions=true and a selected digital port.
+   */
+  digital_rle?: DigitalRleTransition[];
+  /**
+   * Present with digital_rle. True when digital_rle covers only the start of the window; request a shorter window for the rest.
+   */
+  digital_rle_truncated?: boolean;
 }
 /**
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema

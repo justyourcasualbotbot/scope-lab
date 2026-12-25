@@ -355,7 +355,11 @@ struct EnvelopePayload {
   double sample_rate_hz = 0.0;
   std::vector<AnalogEnvelopeSeries> analog;
   std::optional<DigitalEnvelopeSeries> digital_envelope = std::nullopt;
+  // Every digital level change in the window, in time order, when requested
+  // with include_transitions. digital_rle_truncated: later changes were cut
+  // off.
   std::vector<DigitalTransition> digital_rle;
+  bool digital_rle_truncated = false;
 
   [[nodiscard]] bool operator==(const EnvelopePayload&) const = default;
 };
@@ -368,6 +372,7 @@ struct SliceRequest {
   std::vector<std::string> channels;
   std::string source_tool;
   bool is_agent_inspection = false;
+  bool include_transitions = false;
 
   [[nodiscard]] bool operator==(const SliceRequest&) const = default;
 };
@@ -956,6 +961,7 @@ struct GetCaptureEnvelope {
   std::optional<std::int64_t> t_end_ns = std::nullopt;
   std::optional<std::uint32_t> bins = std::nullopt;
   std::vector<std::string> channels;
+  bool include_transitions = false;
 
   [[nodiscard]] bool operator==(const GetCaptureEnvelope&) const = default;
 };

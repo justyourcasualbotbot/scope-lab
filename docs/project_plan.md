@@ -745,9 +745,7 @@ Line savings are estimates from reading the code.
 
 **Settle in Task `2.2.1`, before `scope-cli` depends on them**
 
-5. **Envelope responses are dominated by digital transitions**
-   - **Evidence:** A 4 MS, 4A + 16D capture at 1,200 bins returned 839 KB of JSON, 701 KB of it `digital_rle`. The list is cut at `kMaxEnvelopeRleTransitions` (16,384) with no indication, so it can cover only the start of the window.
-   - **Starting-Point Ideas:** Make `digital_rle` opt-in on `/envelope` and add a truncation flag (`digital_compressor.h` already reports one).
+5. ~~**Envelope responses are dominated by digital transitions**~~ — **Resolved (`2026-12-25`):** `digital_rle` is returned only with `?transitions=true`, together with `digital_rle_truncated`. Live preview no longer computes the list.
 6. **Live preview has no owner**
    - **Evidence:** Only tests and the Stage 2.1 harness send `StartPreviewStream`, so a daemon would never stream. The WS `subscribe` fields `preview_bins` and `channels` are accepted and ignored.
    - **Starting-Point Ideas:** Start the stream with the first subscribed WS client and stop it with the last; implement the two fields or remove them from the schema.

@@ -614,3 +614,8 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **One parser:** `src/details/common/hardware_config_json.h` replaces the separate parsers in transport and acquisition and the enum parsers in `device_profile.cpp`. Unknown nested fields and out-of-range `range_mv` values in `config_override_json` are now rejected everywhere.
 - **Bug fixed on the way:** a capture `config` without `trigger.digital_pin` silently inherited the active config's pin.
 - **Fewer round trips:** `CapturedBlockMetadata` carries `config_revision`, so acquisition no longer queries hardware status for it on every preview frame.
+
+### Step 4 — Opt-In Digital Transitions (Item 5)
+
+- `GET /captures/{id}/envelope` returns `digital_rle` only with `?transitions=true` and adds `digital_rle_truncated`. By default the list is neither sent nor computed.
+- Live preview used to compute the list for every frame and discard it; it no longer does.

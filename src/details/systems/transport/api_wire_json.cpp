@@ -485,14 +485,6 @@ nlohmann::json build_envelope_response_json(
     });
   }
 
-  nlohmann::json rle = nlohmann::json::array();
-  for (const auto& tr : envelope.digital_rle) {
-    rle.push_back(nlohmann::json{
-        {"timestamp_ns", tr.timestamp_ns},
-        {"bitmask", tr.bitmask},
-    });
-  }
-
   nlohmann::json out = nlohmann::json{
       {"capture_id", envelope.capture_id},
       {"t_start_ns", envelope.t_start_ns},
@@ -500,8 +492,19 @@ nlohmann::json build_envelope_response_json(
       {"bin_count", envelope.bin_count},
       {"sample_rate_hz", envelope.sample_rate_hz},
       {"analog", std::move(analog)},
-      {"digital_rle", std::move(rle)},
   };
+  // Never empty when requested and a digital port is selected: the first entry
+  // is the level at the start of the window.
+  if (!envelope.digital_rle.empty()) {
+    auto& rle = out["digital_rle"] = nlohmann::json::array();
+    for (const auto& tr : envelope.digital_rle) {
+      rle.push_back(nlohmann::json{
+          {"timestamp_ns", tr.timestamp_ns},
+          {"bitmask", tr.bitmask},
+      });
+    }
+    out["digital_rle_truncated"] = envelope.digital_rle_truncated;
+  }
   if (envelope.digital_envelope.has_value()) {
     out["digital_envelope"] = nlohmann::json{
         {"low_mask", envelope.digital_envelope->low_mask},

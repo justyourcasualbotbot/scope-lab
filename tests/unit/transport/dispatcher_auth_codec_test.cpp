@@ -615,8 +615,11 @@ struct MockBusHarness {
                       },
                   },
               .digital_envelope = std::nullopt,
-              .digital_rle = {acq::DigitalTransition{.timestamp_ns = 0,
-                                                     .bitmask = 0x01U}},
+              .digital_rle = req.include_transitions
+                                 ? std::vector{acq::DigitalTransition{
+                                       .timestamp_ns = 0, .bitmask = 0x01U}}
+                                 : std::vector<acq::DigitalTransition>{},
+              .digital_rle_truncated = req.include_transitions,
           };
         }));
     add(bus.register_request_handler<acq::GetCaptureSlice>(
@@ -1355,6 +1358,18 @@ TEST_CASE("ApiDispatcher routes all 18 endpoints, errors & golden fixtures",
     REQUIRE(env_ui_r.status == 200);
     CHECK(harness.last_envelope_called);
     CHECK(nlohmann::json::parse(env_ui_r.body)["bin_count"] == 2);
+    CHECK(!nlohmann::json::parse(env_ui_r.body).contains("digital_rle"));
+
+    // Transitions are opt-in and carry the truncation flag.
+    const std::string env_url = "/api/v1/captures/cap-20261223-0001/envelope";
+    const auto env_rle_r =
+        dispatcher.dispatch(make_req("GET", env_url + "?transitions=true"));
+    REQUIRE(env_rle_r.status == 200);
+    const auto env_rle = nlohmann::json::parse(env_rle_r.body);
+    CHECK(env_rle.at("digital_rle").size() == 1U);
+    CHECK(env_rle.at("digital_rle_truncated") == true);
+    CHECK(dispatcher.dispatch(make_req("GET", env_url + "?transitions=1"))
+              .status == 400);
 
     // Envelope (agent -> dispatches GetCaptureSlice)
     const auto env_ag_r = dispatcher.dispatch(

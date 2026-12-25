@@ -347,6 +347,7 @@ TEST_CASE(
           .t_end_ns = first_cap->metadata.t_end_ns / 2,
           .bins = 64U,
           .channels = {"A", "PORT0"},
+          .include_transitions = true,
       },
       {}, std::chrono::milliseconds{2000});
   REQUIRE(cold_env.has_value());

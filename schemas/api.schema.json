@@ -434,8 +434,7 @@
         "t_end_ns",
         "bin_count",
         "sample_rate_hz",
-        "analog",
-        "digital_rle"
+        "analog"
       ],
       "properties": {
         "capture_id": {
@@ -452,8 +451,13 @@
         },
         "digital_envelope": { "$ref": "#/definitions/DigitalEnvelopeSeries" },
         "digital_rle": {
+          "description": "Present only with ?transitions=true and a selected digital port.",
           "type": "array",
           "items": { "$ref": "#/definitions/DigitalRleTransition" }
+        },
+        "digital_rle_truncated": {
+          "description": "Present with digital_rle. True when digital_rle covers only the start of the window; request a shorter window for the rest.",
+          "type": "boolean"
         }
       }
     },

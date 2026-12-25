@@ -49,7 +49,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | `POST /api/v1/capture/cancel` | Per mode | Yes | `CancelCaptureRequest` | `CancelCaptureResponse` | `CancelCapture` | `capture.failed` (`CaptureAborted`) |
 | `GET /api/v1/captures` | Per mode | Yes | — | `CaptureListResponse` | `ListCaptures` | — |
 | `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
-| `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `source=ui\|agent` | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
+| `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `transitions=true`, `source=ui\|agent` | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
 | `GET /api/v1/captures/{id}/raw` | Per mode | Yes | Query: `part=bin\|json` (`RawDownloadQuery`) | `application/octet-stream` (`part=bin`) or `CaptureRawSidecar` (`part=json`) | `OpenCaptureRawStream` | — |
 | `POST /api/v1/analyze` | Per mode | Yes (pure stateless) | `AnalyzeRequest` | `AnalyzeResponse` *(adds `math_output` in Phase 5 with `diff_channel`)* | `RunAnalysis` | `analysis.completed` |
 | `GET /api/v1/lock` | Per mode | Yes | — | `LeaseStatus` | Query active `LeaseLock` | — |
@@ -66,6 +66,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 - `POST /api/v1/capture/cancel`: stops the queued or running capture that was submitted with `request_id` (a capture submitted without one cannot be cancelled). `200` means the cancel was accepted; the capture request itself then returns `499 CaptureAborted`, or its normal result if it finished first. Returns `404 CaptureNotFound` when no such capture is queued or running, and `403 LeaseNotOwned` when the capture was submitted with a different `holder_id`.
 - Daemon shutdown: clients waiting on a capture receive `499 CaptureAborted` before the connection closes.
 - `PUT /api/v1/config` waits up to `5 s` behind a running capture, then returns `504 RequestTimeout` and drops the change. Re-read `GET /api/v1/config` before retrying.
+- `GET /api/v1/captures/{id}/envelope` returns min/max envelopes only. Add `transitions=true` for `digital_rle`, the list of digital level changes. It holds at most 16,384 entries; `digital_rle_truncated: true` means it covers only the start of the window, so request a shorter window for the rest.
 - `POST /api/v1/analyze` and `GET /api/v1/captures/{id}/envelope`: client timeout `15 s` (cancellable via `AbortController` on browser zoom/pan).
 
 ---
