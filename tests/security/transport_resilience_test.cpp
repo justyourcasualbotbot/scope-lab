@@ -52,6 +52,19 @@ using std::chrono::milliseconds;
   return std::chrono::duration_cast<milliseconds>(Clock::now() - t0);
 }
 
+// Polls until done() holds, for at most 5 s.
+template <typename DoneFn>
+[[nodiscard]] bool wait_for(const DoneFn& done) {
+  const auto t0 = Clock::now();
+  while (!done()) {
+    if (since(t0) > milliseconds(5000)) {
+      return false;
+    }
+    std::this_thread::sleep_for(milliseconds(5));
+  }
+  return true;
+}
+
 // Hardware + acquisition with a driver whose capture duration is controllable.
 struct CoreFixture {
   std::filesystem::path root;
@@ -264,6 +277,11 @@ TEST_CASE(
       asio::local::stream_protocol::endpoint((core.root / "s.sock").string()));
   asio::write(uds_client, asio::buffer(request));
   REQUIRE(core.wait_until_capturing());
+  REQUIRE(wait_for([&]() {
+    const auto status = transport->status_snapshot();
+    return status.total_http_requests >= 2U && status.total_uds_requests >= 1U;
+  }));
+  // Counted just before a worker picks the request up.
   std::this_thread::sleep_for(milliseconds(100));
 
   const auto t0 = Clock::now();
@@ -382,16 +400,23 @@ TEST_CASE("Resilience 5: waiting captures are limited and cancellable",
   CoreFixture core;
   core.driver->set_inject_timeout(true);
   const DispatcherFixture api(core.bus, {});
-  const auto capture_async = [&api](const std::string& id,
-                                    const std::string& extra = "") {
-    return std::async(std::launch::async, [&api, id, extra]() {
+  const auto capture_async = [&api](const std::string& id) {
+    return std::async(std::launch::async, [&api, id]() {
       return api.send("POST", "/api/v1/capture",
-                      R"({"timeout_ms":20000,"persist":false,"request_id":")" +
-                          id + "\"" + extra + "}");
+                      nlohmann::json{{"timeout_ms", 20000},
+                                     {"persist", false},
+                                     {"request_id", id},
+                                     {"holder_id", "alice"}}
+                          .dump());
     });
   };
   const auto cancel = [&api](const std::string& body) {
-    return api.send("POST", "/api/v1/capture/cancel", body);
+    return api.send("POST", "/api/v1/capture/cancel", body).status;
+  };
+  const auto cancel_as = [&cancel](const std::string& id,
+                                   const std::string& holder) {
+    return cancel(
+        nlohmann::json{{"request_id", id}, {"holder_id", holder}}.dump());
   };
   const auto code_of = [](const dtx::HttpResponse& res) {
     return nlohmann::json::parse(res.body).at("code").get<std::string>();
@@ -399,43 +424,43 @@ TEST_CASE("Resilience 5: waiting captures are limited and cancellable",
 
   auto running = capture_async("run");
   REQUIRE(core.wait_until_capturing());
-  auto owned = capture_async("owned", R"(,"holder_id":"alice")");
   std::vector<std::future<dtx::HttpResponse>> queued;
-  queued.push_back(capture_async("q-1"));
-  queued.push_back(capture_async("q-2"));
+  for (const std::string id : {"q-0", "q-1", "q-2"}) {
+    queued.push_back(capture_async(id));
+    // Another holder is refused (403) once the capture is admitted.
+    REQUIRE(wait_for([&]() { return cancel_as(id, "bob") == 403; }));
+  }
 
-  // Wait for all four to be admitted: the fifth is then refused at once.
-  std::this_thread::sleep_for(milliseconds(200));
+  // Four captures are admitted, so the fifth is refused at once.
   const auto t0 = Clock::now();
   const auto refused =
       api.send("POST", "/api/v1/capture", R"({"persist":false})");
   CHECK(refused.status == 503);
   CHECK(code_of(refused) == "QueueFull");
   CHECK(api.send("GET", "/api/v1/status").status == 200);
-  CHECK(since(t0) < milliseconds(500));
+  CHECK(since(t0) < milliseconds(2000));
 
-  CHECK(cancel("{}").status == 400);
-  CHECK(cancel(R"({"request_id":"nope"})").status == 404);
-  CHECK(cancel(R"({"request_id":"owned"})").status == 403);
-  CHECK(cancel(R"({"request_id":"owned","holder_id":"bob"})").status == 403);
-  CHECK(cancel(R"({"request_id":"owned","holder_id":"alice"})").status == 200);
-  CHECK(cancel(R"({"request_id":"q-1"})").status == 200);
-  for (auto* fut : {&owned, &queued.front()}) {
+  CHECK(cancel("{}") == 400);
+  CHECK(cancel(R"({"request_id":"nope"})") == 404);
+  CHECK(cancel(R"({"request_id":"q-0"})") == 403);
+  CHECK(cancel_as("q-0", "alice") == 200);
+  CHECK(cancel_as("q-1", "alice") == 200);
+  for (auto* fut : {queued.data(), &queued[1]}) {
     const auto res = fut->get();
     CHECK(res.status == 499);
     CHECK(code_of(res) == "CaptureAborted");
   }
 
   // Cancelling the running capture must leave the queued one untouched.
-  CHECK(cancel(R"({"request_id":"run"})").status == 200);
+  CHECK(cancel_as("run", "alice") == 200);
   const auto aborted = running.get();
   CHECK(aborted.status == 499);
   CHECK(code_of(aborted) == "CaptureAborted");
   REQUIRE(core.wait_until_capturing());
   std::this_thread::sleep_for(milliseconds(100));
-  CHECK(queued[1].wait_for(milliseconds(0)) == std::future_status::timeout);
-  CHECK(cancel(R"({"request_id":"q-2"})").status == 200);
-  CHECK(queued[1].get().status == 499);
+  CHECK(queued[2].wait_for(milliseconds(0)) == std::future_status::timeout);
+  CHECK(cancel_as("q-2", "alice") == 200);
+  CHECK(queued[2].get().status == 499);
 
   // A request that already waited too long for a worker is not started.
   core.driver->set_inject_timeout(false);

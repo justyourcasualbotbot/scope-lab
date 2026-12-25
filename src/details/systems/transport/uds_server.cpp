@@ -305,7 +305,7 @@ struct UdsServer::Impl {
           [self = std::move(self), disp_req = std::move(disp_req), http_version,
            keep_alive, is_head]() mutable {
             const auto exec = self->strand_;
-            if (self->is_closing()) {
+            if (self->closing_.load(std::memory_order_acquire)) {
               asio::post(exec,
                          [self = std::move(self)]() { self->close_socket(); });
               return;

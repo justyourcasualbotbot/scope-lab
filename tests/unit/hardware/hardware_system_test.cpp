@@ -845,12 +845,15 @@ TEST_CASE("HardwareSystem zero-copy capture & preview pause/resume",
   preview_frames(5);
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::milliseconds{4000};
-  while (hw.status_snapshot().state != HardwareState::Idle &&
-         std::chrono::steady_clock::now() < deadline) {
+  // The state is set before its event is published, so wait for the event.
+  const auto last_event_is_idle = [&observer]() {
+    const auto events = observer.status_changed.snapshot();
+    return !events.empty() && events.back().state == HardwareState::Idle;
+  };
+  while (!last_event_is_idle() && std::chrono::steady_clock::now() < deadline) {
     std::this_thread::sleep_for(std::chrono::milliseconds{5});
   }
   REQUIRE(hw.status_snapshot().state == HardwareState::Idle);
-  (void)must_request<HardwareStatusSnapshot>(bus, GetHardwareStatus{});
   std::vector<HardwareState> states;
   for (const auto& ev : observer.status_changed.snapshot()) {
     if (states.empty() || states.back() != ev.state) {

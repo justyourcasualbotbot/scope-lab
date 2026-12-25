@@ -89,6 +89,7 @@ HardwareResult<WorkerStartResult> HardwareWorker::start(
     stopping_ = false;
     released_ = false;
     pending_release_requests_ = 0;
+    previewing_until_ = {};
     queue_.clear();
 
     InitTask task;
@@ -625,6 +626,9 @@ void HardwareWorker::handle_apply_config_task(ApplyConfigTask& task) {
     return;
   }
 
+  // Set first: a failed apply leaves the driver in an unknown state, so the
+  // next capture restores the active config.
+  driver_config_is_temporary_ = true;
   auto res = driver_->apply_config(*validated);
   if (!res.has_value()) {
     task.promise.set_value(std::unexpected(std::move(res.error())));

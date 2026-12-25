@@ -704,7 +704,8 @@ struct HardwareSystem::Impl {
     }
     // Held across the abort so a targeted abort cannot reach the next capture.
     std::scoped_lock lk(active_request_mutex);
-    if (cmd.request_id.has_value() && *cmd.request_id != active_request_id) {
+    if (cmd.request_id.has_value() &&
+        (cmd.request_id->empty() || *cmd.request_id != active_request_id)) {
       return;
     }
     worker_ref->request_abort_active_capture();

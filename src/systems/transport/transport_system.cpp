@@ -785,6 +785,11 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
     if (srv != nullptr) {
       srv->stop();
     }
+    {
+      std::scoped_lock lk(impl_->preview_stream_mutex);
+      impl_->set_preview_stream_locked(false);
+      impl_->preview_streaming = false;
+    }
     impl_->release_portmap_if_claimed(portmap_claimed);
     {
       std::scoped_lock lk(impl_->state_mutex);
@@ -922,6 +927,8 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
     };
   }
 
+  // Clients may have subscribed before the server was published above.
+  impl_->sync_preview_stream();
   impl_->publish_event(TransportStarted{
       .endpoint = std::move(ep_info),
       .timestamp_ns = current_wall_timestamp_ns(),
