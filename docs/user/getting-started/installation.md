@@ -2,7 +2,7 @@
 
 `scope-lab` installs from one archive. You need no compiler, Docker or Node.js.
 
-> **Not published yet.** Release archives appear on GitHub Releases from `v0.1.0`. Until then, build one from a checkout with `scripts/package_release.sh` (needs the [developer workspace](../../dev/README.md)); it is written to `build/package/`.
+> **Work in progress, no releases.** `scope-lab` is still being built, so no archives are published. Build one from a checkout with `scripts/package_release.sh` (needs the [developer workspace](../../dev/README.md)); it is written to `build/package/`.
 
 **Requirements:** 64-bit x86 Linux with OpenSSL 3 and glibc 2.38 or newer, for example Ubuntu 24.04, Debian 13 or Fedora 39. `ldd --version` shows your glibc.
 
@@ -123,6 +123,8 @@ scope-cli status --profile lab
 ## Upgrade
 
 Stop `scoped` and run `install.sh` from the new archive with the same option. Your `user.config.json` and captures stay. The other configuration files are replaced; the previous ones are kept in `config.previous/`.
+
+If `scoped` runs as a service, copy `scoped.service` again as shown under [Run It as a Service](#run-it-as-a-service), then run `systemctl --user daemon-reload` and `systemctl --user start scoped` (with `sudo` and without `--user` for the system service).
 
 ## Remove
 
