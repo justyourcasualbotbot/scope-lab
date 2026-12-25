@@ -41,12 +41,6 @@ struct WorkerAcquireResult {
   std::optional<HardwareError> profile_load_error;
 };
 
-struct WorkerBlockCaptureResult {
-  CapturedBlockMetadata metadata;
-  bool config_updated = false;
-  AcquisitionConfig applied_config;
-};
-
 struct HardwareWorkerConfig {
   std::size_t max_queue_depth = 64;
   std::filesystem::path profiles_dir;
@@ -97,12 +91,10 @@ class HardwareWorker {
                            not_after = std::nullopt);
 
   [[nodiscard]] HardwareResult<
-      std::future<HardwareResult<WorkerBlockCaptureResult>>>
+      std::future<HardwareResult<CapturedBlockMetadata>>>
   enqueue_block_capture(CaptureBufferTarget target,
                         std::optional<AcquisitionConfig> config_override,
-                        std::uint32_t timeout_ms,
-                        std::function<void(const AcquisitionConfig&)>
-                            on_config_applied = nullptr);
+                        std::uint32_t timeout_ms);
 
   [[nodiscard]] HardwareResult<
       std::future<HardwareResult<CapturedBlockMetadata>>>
@@ -118,12 +110,10 @@ class HardwareWorker {
       std::optional<std::chrono::steady_clock::time_point> not_after =
           std::nullopt);
 
-  [[nodiscard]] HardwareResult<WorkerBlockCaptureResult> execute_block_capture(
+  [[nodiscard]] HardwareResult<CapturedBlockMetadata> execute_block_capture(
       CaptureBufferTarget target,
       std::optional<AcquisitionConfig> config_override,
-      std::uint32_t timeout_ms,
-      std::function<void(const AcquisitionConfig&)> on_config_applied =
-          nullptr);
+      std::uint32_t timeout_ms);
 
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> execute_preview_capture(
       CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
@@ -166,8 +156,7 @@ class HardwareWorker {
     CaptureBufferTarget target;
     std::optional<AcquisitionConfig> config_override;
     std::uint32_t timeout_ms = 5000;
-    std::function<void(const AcquisitionConfig&)> on_config_applied;
-    std::promise<HardwareResult<WorkerBlockCaptureResult>> promise;
+    std::promise<HardwareResult<CapturedBlockMetadata>> promise;
   };
 
   struct PreviewCaptureTask {
@@ -224,6 +213,11 @@ class HardwareWorker {
   [[nodiscard]] HardwareResult<WorkerStartResult> open_and_configure_driver(
       const AcquisitionConfig& config_to_apply);
 
+  // Applies a config for one capture only or, when temporary is null, puts the
+  // active config back if the previous capture used its own.
+  [[nodiscard]] HardwareResult<void> configure_for_capture(
+      const AcquisitionConfig* temporary);
+
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> run_capture_with_watchdog(
       const CaptureBufferTarget& target, std::uint32_t timeout_ms,
       const std::stop_token& worker_stop_token, CaptureKind kind);
@@ -247,6 +241,7 @@ class HardwareWorker {
   // Worker-thread-only state (accessed strictly on worker_thread_).
   DeviceCapabilities worker_capabilities_;
   AcquisitionConfig worker_active_config_;
+  bool driver_config_is_temporary_ = false;
   std::array<std::vector<std::int16_t>, kAnalogChannelCount>
       preview_analog_buffers_;
   std::array<std::vector<std::int16_t>, kDigitalPortCount>

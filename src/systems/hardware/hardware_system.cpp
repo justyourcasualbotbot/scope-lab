@@ -640,27 +640,9 @@ struct HardwareSystem::Impl {
               std::to_string(cur_settings.capture_timeout_max_ms) + "]"));
     }
 
-    auto on_override_applied = [this,
-                                correlation_id](const AcquisitionConfig& cfg) {
-      std::uint64_t new_rev = 0;
-      {
-        std::scoped_lock lk(state_mutex);
-        active_config = cfg;
-        ++config_revision;
-        new_rev = config_revision;
-      }
-      publish_event(
-          HardwareConfigApplied{
-              .config_revision = new_rev,
-              .config = cfg,
-          },
-          correlation_id);
-    };
-
     set_active_request_id(req.request_id);
     auto cap_res = worker_ref->execute_block_capture(
-        req.target, req.config_override, effective_timeout,
-        std::move(on_override_applied));
+        req.target, req.config_override, effective_timeout);
     set_active_request_id({});
     if (!cap_res.has_value()) {
       if (cap_res.error().code != HardwareErrorCode::CaptureAborted) {
@@ -669,10 +651,9 @@ struct HardwareSystem::Impl {
       return fail(std::move(cap_res.error()));
     }
 
-    std::uint64_t final_rev = 0;
     {
       std::scoped_lock lk(state_mutex);
-      final_rev = config_revision;
+      cap_res->config_revision = config_revision;
       last_error.reset();
       health = compute_running_health(capabilities, profile_load_error);
     }
@@ -680,11 +661,11 @@ struct HardwareSystem::Impl {
     publish_event(
         BlockCaptureCompleted{
             .request_id = req.request_id,
-            .config_revision = final_rev,
-            .metadata = cap_res->metadata,
+            .config_revision = cap_res->config_revision,
+            .metadata = *cap_res,
         },
         correlation_id);
-    return cap_res->metadata;
+    return cap_res;
   }
 
   [[nodiscard]] HardwareResult<CapturedBlockMetadata>
@@ -693,12 +674,14 @@ struct HardwareSystem::Impl {
     HardwareSystemSettings cur_settings;
     DeviceCapabilities caps;
     FlexResBits active_res_bits = FlexResBits::Bits12;
+    std::uint64_t current_rev = 0;
     {
       std::scoped_lock lk(state_mutex);
       worker_ref = worker;
       cur_settings = settings;
       caps = capabilities;
       active_res_bits = active_config.resolution_bits;
+      current_rev = config_revision;
     }
 
     if (!worker_ref || worker_ref->is_released()) {
@@ -739,7 +722,8 @@ struct HardwareSystem::Impl {
       }
       return std::unexpected(std::move(cap_res.error()));
     }
-    return *cap_res;
+    cap_res->config_revision = current_rev;
+    return cap_res;
   }
 
   void set_active_request_id(std::string_view request_id) {

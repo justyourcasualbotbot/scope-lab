@@ -142,6 +142,7 @@ if(BUILD_TESTING)
   )
   target_link_libraries(scope_lab_common_helpers_test
     PRIVATE
+      scope_lab::system_headers
       ws::config
       nlohmann_json::nlohmann_json
       Catch2::Catch2WithMain

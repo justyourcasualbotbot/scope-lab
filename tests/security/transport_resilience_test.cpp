@@ -325,13 +325,19 @@ TEST_CASE("Resilience 3: requests reported as failed never run later",
   CHECK(api.send("POST", "/api/v1/capture",
                  R"({"persist":false,"request_id":"q-1"})")
             .status == 200);
+  // Settings sent with a capture apply to that capture only.
+  const auto own_size =
+      api.send("POST", "/api/v1/capture", R"({"num_samples":777})");
+  REQUIRE(own_size.status == 200);
+  CHECK(nlohmann::json::parse(own_size.body).at("metadata").at("num_samples") ==
+        777);
 
   const auto after =
       nlohmann::json::parse(api.send("GET", "/api/v1/config").body);
   CHECK(after == baseline);
   const auto list =
       nlohmann::json::parse(api.send("GET", "/api/v1/captures").body);
-  CHECK(list.at("captures").size() == 2U);
+  CHECK(list.at("captures").size() == 3U);
 }
 
 TEST_CASE("Resilience 4: accept loop idles and recovers when fds run out",

@@ -596,6 +596,9 @@ struct CaptureBufferTarget {
 // Metadata returned from IOscilloscope::arm_and_capture_into(). Uses fixed
 // inline arrays so populating and returning it performs zero heap allocations.
 struct CapturedBlockMetadata {
+  // Active revision at capture time. A capture with its own config_override
+  // does not change it.
+  std::uint64_t config_revision = 0;
   std::uint64_t captured_at_ns = 0;
   double sample_rate_hz = 0.0;
   double sample_interval_ns = 0.0;
@@ -669,6 +672,7 @@ struct HardwareConfigOperationResult {
 
 struct ExecuteBlockCapture {
   CaptureBufferTarget target;
+  // Applies to this capture only; the active config stays as it is.
   std::optional<AcquisitionConfig> config_override = std::nullopt;
   std::optional<std::uint64_t> expected_config_revision = std::nullopt;
   std::optional<std::uint32_t> timeout_ms = std::nullopt;

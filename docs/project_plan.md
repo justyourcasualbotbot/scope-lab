@@ -751,9 +751,7 @@ Line savings are estimates from reading the code.
 6. **Live preview has no owner**
    - **Evidence:** Only tests and the Stage 2.1 harness send `StartPreviewStream`, so a daemon would never stream. The WS `subscribe` fields `preview_bins` and `channels` are accepted and ignored.
    - **Starting-Point Ideas:** Start the stream with the first subscribed WS client and stop it with the last; implement the two fields or remove them from the schema.
-7. **`num_samples` on a capture permanently changes the active config**
-   - **Evidence:** `POST /capture {"num_samples":777}` left `GET /config` at 777 with `config_revision` bumped, which invalidates other clients' `expected_config_revision`.
-   - **Starting-Point Ideas:** Apply it to that capture only, or document it as a config change. Return `config_revision` in `CapturedBlockMetadata` instead of querying it separately.
+7. ~~**`num_samples` on a capture permanently changes the active config**~~ — **Resolved (`2026-12-25`):** `num_samples` and `config` on a capture apply to that capture only. `CapturedBlockMetadata` carries `config_revision`.
 8. **Superseded hardware preview loop** (~300 L)
    - **Location:** `StartPreview`/`StopPreview`/`PreviewFrameReady`, `HardwareWorker::run_preview_frame`, and their tests.
    - **Evidence:** Nothing outside tests uses it. `preview_target_fps` controls only this loop, while the real stream uses a constant 30 fps.
@@ -767,9 +765,7 @@ Line savings are estimates from reading the code.
 
 **Code reduction**
 
-13. **Capture config is parsed twice** (~500 L)
-    - **Location:** `api_wire_parse.cpp` parses and re-serializes the config; `acquisition_system.cpp` parses it again. `device_profile.cpp` holds a third copy of the enum parsers.
-    - **Trigger:** Task `2.2.1`, before the CLI adds another copy. Confirm it fits the self-contained header rule for `acquisition_types.h`.
+13. ~~**Capture config is parsed twice**~~ — **Resolved (`2026-12-25`):** One parser in `src/details/common/hardware_config_json.h` serves the REST layer, `AcquisitionSystem`, and the device profile enums. `config_override_json` stays JSON text, so `acquisition_types.h` remains self-contained.
 14. **TCP and UDS servers duplicate connection handling** (~200 L)
     - **Location:** `HttpConnection` in `beast_server.cpp` and `UdsConnection` in `uds_server.cpp`, plus their accept and stop logic.
     - **Trigger:** The next change to either server.
@@ -782,7 +778,7 @@ Line savings are estimates from reading the code.
 16. **Static UI serving** — Missing assets return `index.html` with `200`, and hashed assets are sent with `no-store`. **Trigger:** Phase 3.
 17. **Oversized uploads can drop the connection** — The server closes with unread data, so some clients see a reset instead of the documented `400`. **Trigger:** Phase 3.
 18. **Capture buffer lifetime** — `CaptureBufferTarget` holds raw spans. After a bus timeout the driver could still write to a slab that was already released. Found by reading; not reproduced. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
-19. **Error code derived from message text** — `translate_hardware_error()` in `acquisition_system.cpp` searches the message for `timeout_ms`, which `AGENTS.md` forbids. **Trigger:** With item 13.
+19. ~~**Error code derived from message text**~~ — **Resolved (`2026-12-25`):** `translate_hardware_error()` no longer reads the message. `AcquisitionSystem` validates `timeout_ms` itself, and the hardware code stays in `upstream_code`.
 
 **From the Stage `2.1` Gate 4A report**
 

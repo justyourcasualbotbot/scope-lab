@@ -397,6 +397,7 @@ class MockHardwareBusResponder {
       std::uint64_t seq) {
     const auto n = static_cast<std::size_t>(cfg.num_samples);
     CapturedBlockMetadata meta;
+    meta.config_revision = config_revision_;
     meta.captured_at_ns = 1'700'000'000'000'000'000ULL + (seq * 1'000'000ULL);
     meta.sample_rate_hz = cfg.sample_rate_hz;
     meta.sample_interval_ns = 1.0e9 / cfg.sample_rate_hz;
@@ -497,16 +498,12 @@ class MockHardwareBusResponder {
         return std::unexpected(ws::make_error(
             *inject_error_, "Injected mock hardware error", "mock_hw"));
       }
-      if (req.config_override.has_value()) {
-        active_config_ = *req.config_override;
-        ++config_revision_;
-      }
     }
 
     AcquisitionConfig cfg;
     {
       std::scoped_lock lk(mutex_);
-      cfg = active_config_;
+      cfg = req.config_override.value_or(active_config_);
     }
     return fill_target_from_config(req.target, cfg, seq);
   }

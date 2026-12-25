@@ -224,7 +224,7 @@
     },
     "CaptureRequest": {
       "title": "CaptureRequest",
-      "description": "Request payload for POST /api/v1/capture.",
+      "description": "Request payload for POST /api/v1/capture. num_samples and config apply to this capture only.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

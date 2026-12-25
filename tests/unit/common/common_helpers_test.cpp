@@ -1,3 +1,4 @@
+#include <systems/hardware/hardware_types.h>
 #include <unistd.h>
 #include <ws/config/config_loader.h>
 
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "details/common/config_helpers.h"
+#include "details/common/hardware_config_json.h"
 
 namespace {
 
@@ -191,4 +193,101 @@ TEST_CASE("extract_error_field_path extracts quoted key or falls back",
       ws::make_error(ws::ConfigErrorCode::ParseError,
                      std::string("Malformed JSON payload"), std::string("src"));
   CHECK(extract_error_field_path("acquisition", without_key) == "acquisition");
+}
+
+TEST_CASE("parse_acquisition_config reads complete and partial configs",
+          "[common][config_json]") {
+  using ws::details::common::ConfigJsonMode;
+  using ws::details::common::parse_acquisition_config;
+  namespace hw = ws::systems::hardware;
+  const auto merge = [](std::string_view text,
+                        const hw::AcquisitionConfig& base) {
+    return parse_acquisition_config(nlohmann::json::parse(text),
+                                    ConfigJsonMode::Merge, base);
+  };
+
+  const auto full = nlohmann::json::parse(R"({
+    "resolution_bits": 14, "sample_rate_hz": 1e6, "num_samples": 2048,
+    "pre_trigger_ratio": 0.5,
+    "channels": [{"channel": "C", "enabled": true, "coupling": "AC",
+      "range_mv": 500, "offset_v": -0.5, "probe_attenuation": 10}],
+    "digital_ports": [{"port": "PORT1", "enabled": true, "threshold_v": 1.2}],
+    "trigger": {"mode": "single", "source": "PORT1", "direction": "falling",
+      "threshold_v": 0.1, "auto_trigger_ms": 5, "digital_pin": 9}})");
+  const auto parsed = parse_acquisition_config(full, ConfigJsonMode::Complete);
+  REQUIRE(parsed.has_value());
+  const hw::AcquisitionConfig expected{
+      .resolution_bits = hw::FlexResBits::Bits14,
+      .sample_rate_hz = 1e6,
+      .num_samples = 2048,
+      .pre_trigger_ratio = 0.5,
+      .channels = {{.channel = hw::AnalogChannelId::C,
+                    .enabled = true,
+                    .coupling = hw::Coupling::Ac,
+                    .range_mv = 500,
+                    .offset_v = -0.5,
+                    .probe_attenuation = hw::ProbeAttenuation::X10}},
+      .digital_ports = {{.port = hw::DigitalPortId::Port1,
+                         .enabled = true,
+                         .threshold_v = 1.2}},
+      .trigger = {.mode = hw::TriggerMode::Single,
+                  .source = hw::TriggerSource::Port1,
+                  .direction = hw::TriggerDirection::Falling,
+                  .threshold_v = 0.1,
+                  .auto_trigger_ms = 5,
+                  .digital_pin = 9}};
+  CHECK(*parsed == expected);
+
+  // Every field except the optional ones is required in a complete config.
+  for (const auto& [key, _] : full.items()) {
+    auto partial = full;
+    partial.erase(key);
+    CAPTURE(key);
+    CHECK(!parse_acquisition_config(partial, ConfigJsonMode::Complete)
+               .has_value());
+    CHECK(parse_acquisition_config(partial, ConfigJsonMode::Merge, expected) ==
+          expected);
+  }
+
+  // Merge keeps absent fields; a null pin clears it.
+  auto merged =
+      merge(R"({"num_samples": 99, "trigger": {"mode": "auto"}})", expected);
+  REQUIRE(merged.has_value());
+  CHECK(merged->num_samples == 99);
+  CHECK(merged->trigger.mode == hw::TriggerMode::Auto);
+  CHECK(merged->trigger.digital_pin == 9);
+  CHECK(merged->channels == expected.channels);
+  merged = merge(R"({"trigger": {"digital_pin": null}})", expected);
+  REQUIRE(merged.has_value());
+  CHECK(!merged->trigger.digital_pin.has_value());
+
+  struct BadCase {
+    std::string_view text;
+    bool invalid_channel;
+  };
+  for (const auto& bad : std::vector<BadCase>{
+           {R"([])", false},
+           {R"({"typo": 1})", false},
+           {R"({"num_samples": 0})", false},
+           {R"({"num_samples": true})", false},
+           {R"({"sample_rate_hz": 0})", false},
+           {R"({"pre_trigger_ratio": 1.1})", false},
+           {R"({"resolution_bits": 13})", false},
+           {R"({"channels": {}})", false},
+           {R"({"channels": [{"channel": "A"}]})", false},
+           {R"({"channels": [{"channel": "E", "enabled": true}]})", true},
+           {R"({"channels": [{"channel": "A", "enabled": true,
+                              "range_mv": 9}]})",
+            false},
+           {R"({"digital_ports": [{"port": "PORT2", "enabled": true}]})", true},
+           {R"({"trigger": {"source": "Z"}})", true},
+           {R"({"trigger": {"digital_pin": 16}})", true},
+           {R"({"trigger": {"auto_trigger_ms": 60001}})", false},
+       }) {
+    CAPTURE(bad.text);
+    const auto res = merge(bad.text, expected);
+    REQUIRE(!res.has_value());
+    CHECK(res.error().invalid_channel == bad.invalid_channel);
+    CHECK(!res.error().message.empty());
+  }
 }

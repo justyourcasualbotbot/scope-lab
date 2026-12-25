@@ -83,6 +83,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 ### 3.2 Optimistic Concurrency (`expected_config_revision`)
 - Every successful `PUT /api/v1/config` (non-dry-run) monotonically increments `config_revision`.
 - `PUT /api/v1/config` and `POST /api/v1/capture` accept optional `expected_config_revision`.
+- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` for a lasting change.
 - If supplied and unequal to the active `config_revision`, hardware is not touched and the daemon returns `409 Conflict` (`HardwareErrorCode::ConfigRevisionMismatch`).
 
 ### 3.3 `Observe` / `Manual` Lease Arbitration

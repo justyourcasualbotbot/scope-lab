@@ -209,12 +209,12 @@ HardwareWorker::enqueue_apply_config(
   return future;
 }
 
-HardwareResult<std::future<HardwareResult<WorkerBlockCaptureResult>>>
+HardwareResult<std::future<HardwareResult<CapturedBlockMetadata>>>
 HardwareWorker::enqueue_block_capture(
     CaptureBufferTarget target,
-    std::optional<AcquisitionConfig> config_override, std::uint32_t timeout_ms,
-    std::function<void(const AcquisitionConfig&)> on_config_applied) {
-  std::future<HardwareResult<WorkerBlockCaptureResult>> future;
+    std::optional<AcquisitionConfig> config_override,
+    std::uint32_t timeout_ms) {
+  std::future<HardwareResult<CapturedBlockMetadata>> future;
   {
     std::scoped_lock lock(queue_mutex_);
     if (!running_ || stopping_) {
@@ -236,7 +236,6 @@ HardwareWorker::enqueue_block_capture(
     task.target = target;
     task.config_override = std::move(config_override);
     task.timeout_ms = timeout_ms;
-    task.on_config_applied = std::move(on_config_applied);
     future = task.promise.get_future();
     queue_.emplace_back(std::move(task));
   }
@@ -305,12 +304,12 @@ HardwareResult<AcquisitionConfig> HardwareWorker::apply_config(
   return fut->get();
 }
 
-HardwareResult<WorkerBlockCaptureResult> HardwareWorker::execute_block_capture(
+HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_block_capture(
     CaptureBufferTarget target,
-    std::optional<AcquisitionConfig> config_override, std::uint32_t timeout_ms,
-    std::function<void(const AcquisitionConfig&)> on_config_applied) {
-  auto fut = enqueue_block_capture(target, std::move(config_override),
-                                   timeout_ms, std::move(on_config_applied));
+    std::optional<AcquisitionConfig> config_override,
+    std::uint32_t timeout_ms) {
+  auto fut =
+      enqueue_block_capture(target, std::move(config_override), timeout_ms);
   if (!fut.has_value()) {
     return std::unexpected(std::move(fut.error()));
   }
@@ -563,6 +562,7 @@ HardwareResult<WorkerStartResult> HardwareWorker::open_and_configure_driver(
 
   worker_capabilities_ = caps;
   worker_active_config_ = *apply_res;
+  driver_config_is_temporary_ = false;
   {
     std::scoped_lock lock(queue_mutex_);
     preview_buffers_dirty_ = true;
@@ -573,6 +573,30 @@ HardwareResult<WorkerStartResult> HardwareWorker::open_and_configure_driver(
       .active_config = std::move(*apply_res),
       .profile_load_error = std::move(profile_error),
   };
+}
+
+HardwareResult<void> HardwareWorker::configure_for_capture(
+    const AcquisitionConfig* temporary) {
+  if (temporary == nullptr && !driver_config_is_temporary_) {
+    return {};
+  }
+  AcquisitionConfig next = worker_active_config_;
+  if (temporary != nullptr) {
+    auto validated =
+        validate_config_against_capabilities(*temporary, worker_capabilities_);
+    if (!validated.has_value()) {
+      return std::unexpected(std::move(validated.error()));
+    }
+    next = std::move(*validated);
+  }
+  // Set first: a failed apply leaves the driver in an unknown state.
+  driver_config_is_temporary_ = true;
+  auto applied = driver_->apply_config(next);
+  if (!applied.has_value()) {
+    return std::unexpected(std::move(applied.error()));
+  }
+  driver_config_is_temporary_ = temporary != nullptr;
+  return {};
 }
 
 HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
@@ -697,6 +721,7 @@ void HardwareWorker::handle_apply_config_task(ApplyConfigTask& task) {
   }
 
   worker_active_config_ = *res;
+  driver_config_is_temporary_ = false;
   HardwareState next_state = HardwareState::Idle;
   bool state_changed = false;
   {
@@ -735,31 +760,11 @@ void HardwareWorker::handle_block_capture_task(
     return;
   }
 
-  bool config_updated = false;
-  AcquisitionConfig applied_config = worker_active_config_;
-  if (task.config_override.has_value()) {
-    auto validated = validate_config_against_capabilities(*task.config_override,
-                                                          worker_capabilities_);
-    if (!validated.has_value()) {
-      task.promise.set_value(std::unexpected(std::move(validated.error())));
-      return;
-    }
-
-    auto apply_res = driver_->apply_config(*validated);
-    if (!apply_res.has_value()) {
-      task.promise.set_value(std::unexpected(std::move(apply_res.error())));
-      return;
-    }
-    worker_active_config_ = *apply_res;
-    applied_config = *apply_res;
-    config_updated = true;
-    {
-      std::scoped_lock lock(queue_mutex_);
-      preview_buffers_dirty_ = true;
-    }
-    if (task.on_config_applied) {
-      task.on_config_applied(applied_config);
-    }
+  const auto configured = configure_for_capture(
+      task.config_override.has_value() ? &*task.config_override : nullptr);
+  if (!configured.has_value()) {
+    task.promise.set_value(std::unexpected(configured.error()));
+    return;
   }
 
   auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
@@ -784,11 +789,7 @@ void HardwareWorker::handle_block_capture_task(
     return;
   }
 
-  task.promise.set_value(WorkerBlockCaptureResult{
-      .metadata = *capture_res,
-      .config_updated = config_updated,
-      .applied_config = std::move(applied_config),
-  });
+  task.promise.set_value(*capture_res);
 }
 
 void HardwareWorker::handle_preview_capture_task(
@@ -813,41 +814,21 @@ void HardwareWorker::handle_preview_capture_task(
     return;
   }
 
-  bool temporarily_reconfigured = false;
+  std::optional<AcquisitionConfig> preview_cfg;
   if (task.num_samples.has_value() &&
       *task.num_samples != worker_active_config_.num_samples) {
-    AcquisitionConfig preview_cfg = worker_active_config_;
-    preview_cfg.num_samples = *task.num_samples;
-    auto validated =
-        validate_config_against_capabilities(preview_cfg, worker_capabilities_);
-    if (!validated.has_value()) {
-      task.promise.set_value(std::unexpected(std::move(validated.error())));
-      return;
-    }
-    auto apply_res = driver_->apply_config(*validated);
-    if (!apply_res.has_value()) {
-      task.promise.set_value(std::unexpected(std::move(apply_res.error())));
-      return;
-    }
-    temporarily_reconfigured = true;
+    preview_cfg = worker_active_config_;
+    preview_cfg->num_samples = *task.num_samples;
+  }
+  const auto configured =
+      configure_for_capture(preview_cfg.has_value() ? &*preview_cfg : nullptr);
+  if (!configured.has_value()) {
+    task.promise.set_value(std::unexpected(configured.error()));
+    return;
   }
 
   auto capture_res = run_capture_with_watchdog(
       task.target, task.timeout_ms, stop_token, CaptureKind::ExternalPreview);
-
-  if (temporarily_reconfigured && driver_ && driver_->is_open()) {
-    bool can_restore = false;
-    {
-      std::scoped_lock lock(queue_mutex_);
-      can_restore = !released_ && !stopping_ && pending_release_requests_ == 0;
-    }
-    if (can_restore) {
-      auto restore_res = driver_->apply_config(worker_active_config_);
-      if (!restore_res.has_value()) {
-        (void)restore_res.error().code;
-      }
-    }
-  }
 
   HardwareState next_state = HardwareState::Idle;
   bool state_changed = false;
@@ -1008,6 +989,9 @@ void HardwareWorker::run_preview_frame(const std::stop_token& stop_token) {
     }
     need_prepare = preview_buffers_dirty_;
     timeout_ms = default_capture_timeout_ms_;
+  }
+  if (!configure_for_capture(nullptr).has_value()) {
+    return;
   }
   if (need_prepare && !prepare_preview_buffers()) {
     return;

@@ -1,6 +1,7 @@
 #ifndef SCOPE_LAB_DETAILS_COMMON_JSON_HELPERS_H_
 #define SCOPE_LAB_DETAILS_COMMON_JSON_HELPERS_H_
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -19,6 +20,58 @@ namespace ws::details::common {
 [[nodiscard]] inline std::string dump_json_utf8_safe(
     const nlohmann::json& value) {
   return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+[[nodiscard]] inline bool is_non_negative_int(const nlohmann::json& val) {
+  if (val.is_boolean()) {
+    return false;
+  }
+  if (val.is_number_unsigned()) {
+    return true;
+  }
+  return val.is_number_integer() && val.get<std::int64_t>() >= 0;
+}
+
+[[nodiscard]] inline std::optional<std::uint64_t> read_u64(
+    const nlohmann::json& val) {
+  if (!is_non_negative_int(val)) {
+    return std::nullopt;
+  }
+  if (val.is_number_unsigned()) {
+    return val.get<std::uint64_t>();
+  }
+  return static_cast<std::uint64_t>(val.get<std::int64_t>());
+}
+
+[[nodiscard]] inline std::optional<std::int64_t> read_i64(
+    const nlohmann::json& val) {
+  if (val.is_boolean()) {
+    return std::nullopt;
+  }
+  if (val.is_number_unsigned()) {
+    const auto u = val.get<std::uint64_t>();
+    if (u >
+        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+      return std::nullopt;
+    }
+    return static_cast<std::int64_t>(u);
+  }
+  if (val.is_number_integer()) {
+    return val.get<std::int64_t>();
+  }
+  return std::nullopt;
+}
+
+[[nodiscard]] inline std::optional<double> read_finite_double(
+    const nlohmann::json& val) {
+  if (val.is_boolean() || !val.is_number()) {
+    return std::nullopt;
+  }
+  const double d = val.get<double>();
+  if (!std::isfinite(d)) {
+    return std::nullopt;
+  }
+  return d;
 }
 
 [[nodiscard]] inline std::optional<std::int64_t> parse_json_int(

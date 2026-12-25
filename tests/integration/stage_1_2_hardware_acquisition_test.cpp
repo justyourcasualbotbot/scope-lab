@@ -504,27 +504,20 @@ TEST_CASE(
   // 1. Configure mixed-signal channels (A, B, PORT0) via RequestCapture and
   //    pin ALL 2 capture slabs -> 3rd RequestCapture returns NoFreeSlab while
   //    zero-copy CapturePreviewFrame & StartPreviewStream STILL SUCCEED!
-  const std::string mixed_override = R"({
-    "num_samples": 2048,
-    "sample_rate_hz": 10000000.0,
-    "channels": [
-      {"channel": "A", "enabled": true, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1},
-      {"channel": "B", "enabled": true, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1},
-      {"channel": "C", "enabled": false, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1},
-      {"channel": "D", "enabled": false, "coupling": "DC", "range_mv": 2000, "offset_v": 0.0, "probe_attenuation": 1}
-    ],
-    "digital_ports": [
-      {"port": "PORT0", "enabled": true, "threshold_v": 1.5},
-      {"port": "PORT1", "enabled": false, "threshold_v": 1.5}
-    ]
-  })";
+  auto mixed = ws::systems::hardware::default_acquisition_config();
+  mixed.num_samples = 2048;
+  mixed.channels[1].enabled = true;
+  mixed.digital_ports[0].enabled = true;
+  const auto applied = bus.send_request<ws::systems::hardware::HardwareResult<
+      ws::systems::hardware::HardwareConfigOperationResult>>(
+      ws::systems::hardware::ApplyHardwareConfig{.config = mixed}, {},
+      std::chrono::milliseconds{2000});
+  REQUIRE(applied.has_value());
+  REQUIRE(applied->has_value());
 
   {
-    auto c1 = request_capture_sync(
-        bus,
-        RequestCapture{.config_override_json = mixed_override,
-                       .persist = false},
-        std::chrono::milliseconds{5000});
+    auto c1 = request_capture_sync(bus, RequestCapture{.persist = false},
+                                   std::chrono::milliseconds{5000});
     auto c2 = request_capture_sync(bus, RequestCapture{.persist = false},
                                    std::chrono::milliseconds{5000});
     REQUIRE(c1.has_value());

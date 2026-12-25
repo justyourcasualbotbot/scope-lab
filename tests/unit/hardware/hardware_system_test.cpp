@@ -1158,7 +1158,7 @@ TEST_CASE(
 
     const auto r2 = f2->get();
     REQUIRE(r2.has_value());
-    REQUIRE(r2->metadata.num_samples == 4096U);
+    REQUIRE(r2->num_samples == 4096U);
   }
 
   // 2. Concurrent release_hardware() with freshly queued / active capture must
@@ -1258,10 +1258,8 @@ TEST_CASE(
   REQUIRE(hw.stop().has_value());
 }
 
-TEST_CASE(
-    "Failed ExecuteBlockCapture with config_override commits applied config "
-    "and config_revision consistently",
-    "[hardware][capture][gate3_5]") {
+TEST_CASE("ExecuteBlockCapture config_override applies to that capture only",
+          "[hardware][capture][gate3_5]") {
   FakeClock clock;
   ws::Bus bus;
   HardwareBusObserver observer(bus);
@@ -1313,39 +1311,43 @@ TEST_CASE(
   REQUIRE(cap_res.error().code == HardwareErrorCode::CaptureTimeout);
   raw_driver->set_hang_until_abort(false);
 
-  // Active config & config_revision must match the applied override even though
-  // capture failed.
-  const auto status =
-      must_request<HardwareStatusSnapshot>(bus, GetHardwareStatus{});
-  REQUIRE(status.config_revision == 2U);
-  REQUIRE(status.active_config.num_samples == 8192U);
-  REQUIRE(status.active_config.channels[0].range_mv == 5000U);
-
-  REQUIRE(observer.config_applied.wait_for_count(
-      2, std::chrono::milliseconds{1000}));
-  const auto applied_events = observer.config_applied.snapshot();
-  REQUIRE(applied_events.back().config_revision == 2U);
-  REQUIRE(applied_events.back().config.num_samples == 8192U);
-
   REQUIRE(observer.capture_failed.wait_for_count(
       1, std::chrono::milliseconds{1000}));
   REQUIRE(observer.capture_failed.snapshot().back().error.code ==
           HardwareErrorCode::CaptureTimeout);
 
-  // Stale revision 1 is now rejected; revision 2 succeeds.
-  const auto stale_cap = must_request<HardwareResult<CapturedBlockMetadata>>(
-      bus, ExecuteBlockCapture{.target = target,
-                               .expected_config_revision = 1U,
-                               .request_id = "stale-after-override"});
-  REQUIRE_FALSE(stale_cap.has_value());
-  REQUIRE(stale_cap.error().code == HardwareErrorCode::ConfigRevisionMismatch);
+  const auto capture = [&](std::optional<AcquisitionConfig> own_config) {
+    const auto res = must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus, ExecuteBlockCapture{.target = target,
+                                 .config_override = std::move(own_config),
+                                 .expected_config_revision = 1U,
+                                 .request_id = {}});
+    REQUIRE(res.has_value());
+    CHECK(res->config_revision == 1U);
+    return res->num_samples;
+  };
+  const auto preview = [&](std::optional<std::uint64_t> num_samples) {
+    const auto res = must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus,
+        ExecutePreviewCapture{.target = target, .num_samples = num_samples});
+    REQUIRE(res.has_value());
+    CHECK(res->config_revision == 1U);
+    return res->num_samples;
+  };
 
-  const auto fresh_cap = must_request<HardwareResult<CapturedBlockMetadata>>(
-      bus, ExecuteBlockCapture{.target = target,
-                               .expected_config_revision = 2U,
-                               .request_id = "fresh-after-override"});
-  REQUIRE(fresh_cap.has_value());
-  REQUIRE(fresh_cap->num_samples == 8192U);
+  // Neither a failed nor a successful override may leak into what follows.
+  CHECK(capture(std::nullopt) == 4096U);
+  CHECK(capture(override_cfg) == 8192U);
+  CHECK(preview(std::nullopt) == 4096U);
+  CHECK(capture(override_cfg) == 8192U);
+  CHECK(preview(1024U) == 1024U);
+  CHECK(capture(std::nullopt) == 4096U);
+
+  const auto status =
+      must_request<HardwareStatusSnapshot>(bus, GetHardwareStatus{});
+  CHECK(status.config_revision == 1U);
+  CHECK(status.active_config == default_acquisition_config());
+  CHECK(observer.config_applied.snapshot().size() == 1U);
 
   REQUIRE(hw.stop().has_value());
 }

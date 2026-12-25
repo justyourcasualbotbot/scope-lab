@@ -607,3 +607,10 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **`POST /api/v1/capture/cancel`** stops a queued or running capture by `request_id`. Aborts are targeted, so cancelling one capture cannot stop the next one. A capture submitted with a `holder_id` can be cancelled only by that holder. `CaptureAborted` no longer marks the hardware as degraded.
 - **Shutdown:** a connection whose request is still being handled gets its response (`499 CaptureAborted` for captures) before it closes, with a 1 s write limit.
 - **Tests:** `Resilience 2` now checks the TCP and UDS replies; new `Resilience 5` covers the limit, late requests, ownership, and cancelling queued and running captures.
+
+### Step 3 — Capture-Only Settings & One Config Parser (Items 7, 13, 19)
+
+- **Capture-only settings:** `num_samples` and `config` on a capture no longer change the active config or its revision. This also covers full `config` overrides, which had the same defect as `num_samples`. The worker puts the active config back before the next capture or preview that does not bring its own.
+- **One parser:** `src/details/common/hardware_config_json.h` replaces the separate parsers in transport and acquisition and the enum parsers in `device_profile.cpp`. Unknown nested fields and out-of-range `range_mv` values in `config_override_json` are now rejected everywhere.
+- **Bug fixed on the way:** a capture `config` without `trigger.digital_pin` silently inherited the active config's pin.
+- **Fewer round trips:** `CapturedBlockMetadata` carries `config_revision`, so acquisition no longer queries hardware status for it on every preview frame.

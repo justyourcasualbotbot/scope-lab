@@ -246,7 +246,7 @@ export interface UpdateHardwareConfigResponse {
   warnings: string[];
 }
 /**
- * Request payload for POST /api/v1/capture.
+ * Request payload for POST /api/v1/capture. num_samples and config apply to this capture only.
  *
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
  * via the `definition` "CaptureRequest".

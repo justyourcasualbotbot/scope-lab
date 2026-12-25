@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "details/common/config_helpers.h"
+#include "details/common/hardware_config_json.h"
 #include "details/common/json_helpers.h"
 #include "details/common/string_helpers.h"
 #include "details/systems/acquisition/analog_decimator.h"
@@ -327,462 +328,8 @@ struct HotConfigRejection {
 }
 
 // ---------------------------------------------------------------------------
-// AcquisitionConfig JSON override parsers (decomposed for low complexity)
+// Per-capture AcquisitionConfig override
 // ---------------------------------------------------------------------------
-
-[[nodiscard]] AcquisitionResult<ws::systems::hardware::FlexResBits>
-parse_flexres_bits(const nlohmann::json& val) {
-  using ws::systems::hardware::FlexResBits;
-  if (!val.is_number_integer()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                       "resolution_bits must be an integer"));
-  }
-  switch (val.get<std::int64_t>()) {
-    case 8:
-      return FlexResBits::Bits8;
-    case 12:
-      return FlexResBits::Bits12;
-    case 14:
-      return FlexResBits::Bits14;
-    case 15:
-      return FlexResBits::Bits15;
-    case 16:
-      return FlexResBits::Bits16;
-    default:
-      return std::unexpected(make_acq_error(
-          AcquisitionErrorCode::InvalidViewport,
-          "resolution_bits must be one of 8, 12, 14, 15, or 16"));
-  }
-}
-
-[[nodiscard]] AcquisitionResult<ws::systems::hardware::ProbeAttenuation>
-parse_probe_attenuation(const nlohmann::json& val) {
-  using ws::systems::hardware::ProbeAttenuation;
-  if (!val.is_number_integer()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                       "probe_attenuation must be 1, 10, or 100"));
-  }
-  switch (val.get<std::int64_t>()) {
-    case 1:
-      return ProbeAttenuation::X1;
-    case 10:
-      return ProbeAttenuation::X10;
-    case 100:
-      return ProbeAttenuation::X100;
-    default:
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "probe_attenuation must be 1, 10, or 100"));
-  }
-}
-
-[[nodiscard]] AcquisitionResult<void> apply_channel_optional_fields(
-    const nlohmann::json& item, ws::systems::hardware::ChannelConfig& ch_cfg) {
-  using ws::systems::hardware::Coupling;
-  if (item.contains("coupling")) {
-    if (!item["coupling"].is_string()) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "channel coupling must be a string"));
-    }
-    const auto& cstr = item["coupling"].get_ref<const std::string&>();
-    if (cstr == "DC") {
-      ch_cfg.coupling = Coupling::Dc;
-    } else if (cstr == "AC") {
-      ch_cfg.coupling = Coupling::Ac;
-    } else {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "channel coupling must be 'DC' or 'AC'"));
-    }
-  }
-  if (item.contains("range_mv")) {
-    if (!item["range_mv"].is_number_integer() ||
-        item["range_mv"].get<std::int64_t>() < 10) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "channel range_mv must be an integer >= 10"));
-    }
-    ch_cfg.range_mv = item["range_mv"].get<std::uint32_t>();
-  }
-  if (item.contains("offset_v")) {
-    if (!item["offset_v"].is_number() ||
-        !std::isfinite(item["offset_v"].get<double>())) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "channel offset_v must be a finite number"));
-    }
-    ch_cfg.offset_v = item["offset_v"].get<double>();
-  }
-  if (item.contains("probe_attenuation")) {
-    auto atten = parse_probe_attenuation(item["probe_attenuation"]);
-    if (!atten.has_value()) {
-      return std::unexpected(std::move(atten.error()));
-    }
-    ch_cfg.probe_attenuation = *atten;
-  }
-  if (item.contains("bandwidth_limit_mhz")) {
-    if (!item["bandwidth_limit_mhz"].is_number_integer() ||
-        item["bandwidth_limit_mhz"].get<std::int64_t>() < 0) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "bandwidth_limit_mhz must be a non-negative integer"));
-    }
-    ch_cfg.bandwidth_limit_mhz =
-        item["bandwidth_limit_mhz"].get<std::uint32_t>();
-  }
-  return {};
-}
-
-[[nodiscard]] AcquisitionResult<ws::systems::hardware::ChannelConfig>
-parse_channel_config_item(const nlohmann::json& item) {
-  if (!item.is_object()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                                          "channels entry must be an object"));
-  }
-  if (!item.contains("channel") || !item["channel"].is_string()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                       "channels entry missing string 'channel'"));
-  }
-  const auto& ch_str = item["channel"].get_ref<const std::string&>();
-  const auto ch_opt = parse_analog_channel(ch_str);
-  if (!ch_opt.has_value()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                       "Unknown analog channel '" + ch_str + "'"));
-  }
-  const auto hw_ch_opt =
-      ws::systems::hardware::analog_channel_from_index(*ch_opt);
-  if (!hw_ch_opt.has_value()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                                          "Invalid analog channel"));
-  }
-  if (!item.contains("enabled") || !item["enabled"].is_boolean()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                       "channels entry missing boolean 'enabled'"));
-  }
-
-  ws::systems::hardware::ChannelConfig ch_cfg;
-  ch_cfg.channel = *hw_ch_opt;
-  ch_cfg.enabled = item["enabled"].get<bool>();
-  if (auto opt_res = apply_channel_optional_fields(item, ch_cfg);
-      !opt_res.has_value()) {
-    return std::unexpected(std::move(opt_res.error()));
-  }
-  return ch_cfg;
-}
-
-[[nodiscard]] AcquisitionResult<
-    std::vector<ws::systems::hardware::ChannelConfig>>
-parse_channels_array(const nlohmann::json& val) {
-  if (!val.is_array()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                                          "channels must be an array"));
-  }
-  std::vector<ws::systems::hardware::ChannelConfig> out;
-  out.reserve(val.size());
-  for (const auto& item : val) {
-    auto ch = parse_channel_config_item(item);
-    if (!ch.has_value()) {
-      return std::unexpected(std::move(ch.error()));
-    }
-    out.push_back(*ch);
-  }
-  return out;
-}
-
-[[nodiscard]] AcquisitionResult<ws::systems::hardware::DigitalPortConfig>
-parse_digital_port_config_item(const nlohmann::json& item) {
-  if (!item.is_object()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                       "digital_ports entry must be an object"));
-  }
-  if (!item.contains("port") || !item["port"].is_string()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                       "digital_ports entry missing string 'port'"));
-  }
-  const auto& port_str = item["port"].get_ref<const std::string&>();
-  const auto port_opt = parse_digital_port(port_str);
-  if (!port_opt.has_value()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                       "Unknown digital port '" + port_str + "'"));
-  }
-  const auto hw_port_opt =
-      ws::systems::hardware::digital_port_from_index(*port_opt);
-  if (!hw_port_opt.has_value()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                                          "Invalid digital port"));
-  }
-  if (!item.contains("enabled") || !item["enabled"].is_boolean()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                       "digital_ports entry missing boolean 'enabled'"));
-  }
-
-  ws::systems::hardware::DigitalPortConfig dp_cfg;
-  dp_cfg.port = *hw_port_opt;
-  dp_cfg.enabled = item["enabled"].get<bool>();
-  if (item.contains("threshold_v")) {
-    if (!item["threshold_v"].is_number()) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "digital port threshold_v must be a number"));
-    }
-    const double th = item["threshold_v"].get<double>();
-    if (!std::isfinite(th) || th < -5.0 || th > 5.0) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "digital port threshold_v must be in [-5, 5]"));
-    }
-    dp_cfg.threshold_v = th;
-  }
-  return dp_cfg;
-}
-
-[[nodiscard]] AcquisitionResult<
-    std::vector<ws::systems::hardware::DigitalPortConfig>>
-parse_digital_ports_array(const nlohmann::json& val) {
-  if (!val.is_array()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                                          "digital_ports must be an array"));
-  }
-  std::vector<ws::systems::hardware::DigitalPortConfig> out;
-  out.reserve(val.size());
-  for (const auto& item : val) {
-    auto dp = parse_digital_port_config_item(item);
-    if (!dp.has_value()) {
-      return std::unexpected(std::move(dp.error()));
-    }
-    out.push_back(*dp);
-  }
-  return out;
-}
-
-[[nodiscard]] AcquisitionResult<ws::systems::hardware::TriggerMode>
-parse_trigger_mode(const nlohmann::json& val) {
-  using ws::systems::hardware::TriggerMode;
-  if (!val.is_string()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                                          "trigger.mode must be a string"));
-  }
-  const auto& m = val.get_ref<const std::string&>();
-  if (m == "auto") {
-    return TriggerMode::Auto;
-  }
-  if (m == "normal") {
-    return TriggerMode::Normal;
-  }
-  if (m == "single") {
-    return TriggerMode::Single;
-  }
-  if (m == "none") {
-    return TriggerMode::None;
-  }
-  return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                                        "Unknown trigger.mode '" + m + "'"));
-}
-
-[[nodiscard]] AcquisitionResult<ws::systems::hardware::TriggerSource>
-parse_trigger_source(const nlohmann::json& val) {
-  using ws::systems::hardware::TriggerSource;
-  if (!val.is_string()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                                          "trigger.source must be a string"));
-  }
-  const auto& s = val.get_ref<const std::string&>();
-  if (s == "A") {
-    return TriggerSource::A;
-  }
-  if (s == "B") {
-    return TriggerSource::B;
-  }
-  if (s == "C") {
-    return TriggerSource::C;
-  }
-  if (s == "D") {
-    return TriggerSource::D;
-  }
-  if (s == "EXT") {
-    return TriggerSource::Ext;
-  }
-  if (s == "PORT0") {
-    return TriggerSource::Port0;
-  }
-  if (s == "PORT1") {
-    return TriggerSource::Port1;
-  }
-  return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                                        "Unknown trigger.source '" + s + "'"));
-}
-
-[[nodiscard]] AcquisitionResult<ws::systems::hardware::TriggerDirection>
-parse_trigger_direction(const nlohmann::json& val) {
-  using ws::systems::hardware::TriggerDirection;
-  if (!val.is_string()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                       "trigger.direction must be a string"));
-  }
-  const auto& d = val.get_ref<const std::string&>();
-  if (d == "rising") {
-    return TriggerDirection::Rising;
-  }
-  if (d == "falling") {
-    return TriggerDirection::Falling;
-  }
-  if (d == "either") {
-    return TriggerDirection::Either;
-  }
-  return std::unexpected(
-      make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                     "Unknown trigger.direction '" + d + "'"));
-}
-
-[[nodiscard]] AcquisitionResult<void> apply_trigger_numeric_fields(
-    const nlohmann::json& val, ws::systems::hardware::TriggerConfig& trig) {
-  if (val.contains("threshold_v")) {
-    if (!val["threshold_v"].is_number() ||
-        !std::isfinite(val["threshold_v"].get<double>())) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "trigger.threshold_v must be a finite number"));
-    }
-    trig.threshold_v = val["threshold_v"].get<double>();
-  }
-  if (val.contains("auto_trigger_ms")) {
-    if (!val["auto_trigger_ms"].is_number_integer()) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "trigger.auto_trigger_ms must be an integer"));
-    }
-    const auto auto_ms = val["auto_trigger_ms"].get<std::int64_t>();
-    if (auto_ms < 0 || auto_ms > 60000) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "trigger.auto_trigger_ms must be in [0, 60000]"));
-    }
-    trig.auto_trigger_ms = static_cast<std::uint32_t>(auto_ms);
-  }
-  if (val.contains("digital_pin")) {
-    if (val["digital_pin"].is_null()) {
-      trig.digital_pin.reset();
-    } else if (val["digital_pin"].is_number_integer()) {
-      const auto pin = val["digital_pin"].get<std::int64_t>();
-      if (pin < 0 || pin > 15) {
-        return std::unexpected(
-            make_acq_error(AcquisitionErrorCode::InvalidChannel,
-                           "trigger.digital_pin must be in [0, 15]"));
-      }
-      trig.digital_pin = static_cast<std::uint8_t>(pin);
-    } else {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "trigger.digital_pin must be an integer or null"));
-    }
-  }
-  return {};
-}
-
-[[nodiscard]] AcquisitionResult<void> apply_trigger_override(
-    const nlohmann::json& val, ws::systems::hardware::TriggerConfig& trig) {
-  if (!val.is_object()) {
-    return std::unexpected(make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                                          "trigger must be an object"));
-  }
-  if (val.contains("mode")) {
-    auto m = parse_trigger_mode(val["mode"]);
-    if (!m.has_value()) {
-      return std::unexpected(std::move(m.error()));
-    }
-    trig.mode = *m;
-  }
-  if (val.contains("source")) {
-    auto s = parse_trigger_source(val["source"]);
-    if (!s.has_value()) {
-      return std::unexpected(std::move(s.error()));
-    }
-    trig.source = *s;
-  }
-  if (val.contains("direction")) {
-    auto d = parse_trigger_direction(val["direction"]);
-    if (!d.has_value()) {
-      return std::unexpected(std::move(d.error()));
-    }
-    trig.direction = *d;
-  }
-  return apply_trigger_numeric_fields(val, trig);
-}
-
-[[nodiscard]] AcquisitionResult<void> apply_config_override_field(
-    std::string_view key, const nlohmann::json& val,
-    ws::systems::hardware::AcquisitionConfig& cfg) {
-  if (key == "resolution_bits") {
-    auto bits = parse_flexres_bits(val);
-    if (!bits.has_value()) {
-      return std::unexpected(std::move(bits.error()));
-    }
-    cfg.resolution_bits = *bits;
-    return {};
-  }
-  if (key == "sample_rate_hz") {
-    if (!val.is_number() || !std::isfinite(val.get<double>()) ||
-        val.get<double>() <= 0.0) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "sample_rate_hz must be a finite number > 0"));
-    }
-    cfg.sample_rate_hz = val.get<double>();
-    return {};
-  }
-  if (key == "num_samples") {
-    if (!val.is_number_integer() || val.get<std::int64_t>() < 1) {
-      return std::unexpected(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "num_samples must be an integer >= 1"));
-    }
-    cfg.num_samples = static_cast<std::uint64_t>(val.get<std::int64_t>());
-    return {};
-  }
-  if (key == "pre_trigger_ratio") {
-    if (!val.is_number() || !std::isfinite(val.get<double>()) ||
-        val.get<double>() < 0.0 || val.get<double>() > 1.0) {
-      return std::unexpected(make_acq_error(
-          AcquisitionErrorCode::InvalidViewport,
-          "pre_trigger_ratio must be a finite number in [0.0, 1.0]"));
-    }
-    cfg.pre_trigger_ratio = val.get<double>();
-    return {};
-  }
-  if (key == "channels") {
-    auto chs = parse_channels_array(val);
-    if (!chs.has_value()) {
-      return std::unexpected(std::move(chs.error()));
-    }
-    cfg.channels = std::move(*chs);
-    return {};
-  }
-  if (key == "digital_ports") {
-    auto dps = parse_digital_ports_array(val);
-    if (!dps.has_value()) {
-      return std::unexpected(std::move(dps.error()));
-    }
-    cfg.digital_ports = std::move(*dps);
-    return {};
-  }
-  if (key == "trigger") {
-    return apply_trigger_override(val, cfg.trigger);
-  }
-  return std::unexpected(make_acq_error(
-      AcquisitionErrorCode::InvalidViewport,
-      "Unknown field '" + std::string(key) + "' in config_override_json"));
-}
 
 [[nodiscard]] AcquisitionResult<ws::systems::hardware::AcquisitionConfig>
 parse_acquisition_config_override(
@@ -796,20 +343,16 @@ parse_acquisition_config_override(
         AcquisitionErrorCode::InvalidViewport,
         std::string("Invalid config_override_json syntax: ") + ex.what()));
   }
-  if (!obj.is_object()) {
-    return std::unexpected(
-        make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                       "config_override_json must be a JSON object"));
+  using ws::details::common::ConfigJsonMode;
+  auto parsed = ws::details::common::parse_acquisition_config(
+      obj, ConfigJsonMode::Merge, base_config);
+  if (!parsed.has_value()) {
+    return std::unexpected(make_acq_error(
+        parsed.error().invalid_channel ? AcquisitionErrorCode::InvalidChannel
+                                       : AcquisitionErrorCode::InvalidViewport,
+        std::move(parsed.error().message)));
   }
-
-  ws::systems::hardware::AcquisitionConfig cfg = base_config;
-  for (const auto& [key, val] : obj.items()) {
-    if (auto res = apply_config_override_field(key, val, cfg);
-        !res.has_value()) {
-      return std::unexpected(std::move(res.error()));
-    }
-  }
-  return cfg;
+  return *std::move(parsed);
 }
 
 // ---------------------------------------------------------------------------
@@ -874,12 +417,7 @@ void invoke_preview_decimate_hook(const AcquisitionSystem* owner) {
       acq_code = AcquisitionErrorCode::QueueFull;
       break;
     case HardwareErrorCode::ConfigInvalid:
-      if (hw_err.message.has_value() &&
-          hw_err.message->find("timeout_ms") != std::string::npos) {
-        acq_code = AcquisitionErrorCode::TimeoutOutOfRange;
-      } else {
-        acq_code = AcquisitionErrorCode::InvalidViewport;
-      }
+      acq_code = AcquisitionErrorCode::InvalidViewport;
       break;
     case HardwareErrorCode::CaptureTimeout:
     case HardwareErrorCode::DeviceNotFound:
@@ -1340,7 +878,7 @@ decimate_viewport_from_view(const CaptureViewRef& view,
 
 [[nodiscard]] AcquisitionResult<PreviewEnvelopeReady>
 build_preview_envelope_from_slab(
-    std::uint64_t sequence, std::uint64_t config_revision,
+    std::uint64_t sequence,
     const ws::systems::hardware::CapturedBlockMetadata& hw_meta,
     const SlabHandle& slab, std::uint32_t requested_bins) {
   if (!slab.valid()) {
@@ -1370,7 +908,7 @@ build_preview_envelope_from_slab(
 
   return PreviewEnvelopeReady{
       .sequence = sequence,
-      .config_revision = config_revision,
+      .config_revision = hw_meta.config_revision,
       .trigger_fired = hw_meta.trigger_fired,
       .metadata = std::move(metadata),
       .envelope = std::move(dec_res->slice.envelope),
@@ -1381,7 +919,6 @@ build_preview_envelope_from_slab(
 
 [[nodiscard]] AcquisitionResult<CaptureSummary> build_capture_summary_from_slab(
     const CaptureId& capture_id, const RequestCapture& req,
-    std::uint64_t config_revision,
     const ws::systems::hardware::CapturedBlockMetadata& hw_meta,
     const SlabHandle& slab) {
   const auto n = static_cast<std::size_t>(hw_meta.num_samples);
@@ -1391,7 +928,7 @@ build_preview_envelope_from_slab(
   summary.capture_id = capture_id;
   summary.request_id = req.request_id;
   summary.deduplicated = false;
-  summary.config_revision = config_revision;
+  summary.config_revision = hw_meta.config_revision;
   summary.metadata = std::move(metadata);
   summary.in_ram = true;
   summary.persisted = false;
@@ -1436,7 +973,6 @@ build_preview_envelope_from_slab(
 struct AcquisitionSystem::Impl {
   struct ResolvedCapturePlan {
     std::uint64_t target_num_samples = 0;
-    std::uint64_t known_config_revision = 0;
     bool have_hw_status = false;
     std::optional<ws::systems::hardware::AcquisitionConfig> config_override;
   };
@@ -1560,7 +1096,6 @@ struct AcquisitionSystem::Impl {
     if (const auto status = query_hardware_status(correlation_id);
         status.has_value()) {
       base_hw_config = status->active_config;
-      plan.known_config_revision = status->config_revision;
       plan.have_hw_status = true;
     }
 
@@ -1718,16 +1253,8 @@ struct AcquisitionSystem::Impl {
       return std::unexpected(std::move(hw_meta_res.error()));
     }
 
-    std::uint64_t final_rev = plan_res->known_config_revision;
-    if (plan_res->config_override.has_value() && plan_res->have_hw_status) {
-      if (const auto post_status = query_hardware_status(correlation_id);
-          post_status.has_value()) {
-        final_rev = post_status->config_revision;
-      }
-    }
-
-    auto summary_res = build_capture_summary_from_slab(
-        next_capture_id(), req, final_rev, *hw_meta_res, slab);
+    auto summary_res = build_capture_summary_from_slab(next_capture_id(), req,
+                                                       *hw_meta_res, slab);
     if (!summary_res.has_value()) {
       return std::unexpected(
           CaptureError::from_acquisition(std::move(summary_res.error())));
@@ -2029,7 +1556,6 @@ struct AcquisitionSystem::Impl {
   struct PendingPreviewFrame {
     SlabHandle slab;
     ws::systems::hardware::CapturedBlockMetadata hw_meta;
-    std::uint64_t config_revision = 0;
     std::uint32_t bins = 1200;
     ws::CorrelationId correlation_id = ws::kNoCorrelationId;
   };
@@ -2095,21 +1621,10 @@ struct AcquisitionSystem::Impl {
     preview_mailbox_cv.notify_one();
   }
 
-  struct HardwarePreviewResult {
-    ws::systems::hardware::CapturedBlockMetadata metadata;
-    std::uint64_t config_revision = 0;
-  };
-
-  [[nodiscard]] AcquisitionResult<HardwarePreviewResult>
+  [[nodiscard]] AcquisitionResult<ws::systems::hardware::CapturedBlockMetadata>
   dispatch_hardware_preview_capture(
       std::optional<std::uint64_t> req_num_samples, const SlabHandle& slab,
       ws::CorrelationId correlation_id) const {
-    std::uint64_t config_rev = 0;
-    if (const auto status = query_hardware_status(correlation_id);
-        status.has_value()) {
-      config_rev = status->config_revision;
-    }
-
     const std::size_t target_samples =
         req_num_samples.has_value()
             ? std::min<std::size_t>(static_cast<std::size_t>(*req_num_samples),
@@ -2146,10 +1661,7 @@ struct AcquisitionSystem::Impl {
           AcquisitionErrorCode::SampleLimitExceeded,
           "Preview returned invalid sample count for preview slab capacity"));
     }
-    return HardwarePreviewResult{
-        .metadata = hw_meta,
-        .config_revision = config_rev,
-    };
+    return hw_meta;
   }
 
   void preview_decimator_loop() {
@@ -2184,8 +1696,8 @@ struct AcquisitionSystem::Impl {
 
       const std::uint64_t seq =
           preview_sequence.fetch_add(1ULL, std::memory_order_acq_rel) + 1ULL;
-      auto env_res = build_preview_envelope_from_slab(
-          seq, frame.config_revision, frame.hw_meta, frame.slab, frame.bins);
+      auto env_res = build_preview_envelope_from_slab(seq, frame.hw_meta,
+                                                      frame.slab, frame.bins);
       // Release preview slab immediately before bus publish so producer can
       // reuse it for 2-slab ping-pong.
       frame.slab.reset();
@@ -2266,8 +1778,7 @@ struct AcquisitionSystem::Impl {
 
       submit_preview_to_mailbox(PendingPreviewFrame{
           .slab = std::move(slab),
-          .hw_meta = hw_res->metadata,
-          .config_revision = hw_res->config_revision,
+          .hw_meta = *hw_res,
           .bins = bins,
           .correlation_id = ws::kNoCorrelationId,
       });
@@ -2328,8 +1839,7 @@ struct AcquisitionSystem::Impl {
 
     const std::uint64_t seq =
         preview_sequence.fetch_add(1ULL, std::memory_order_acq_rel) + 1ULL;
-    auto env_res = build_preview_envelope_from_slab(
-        seq, hw_res->config_revision, hw_res->metadata, slab, bins);
+    auto env_res = build_preview_envelope_from_slab(seq, *hw_res, slab, bins);
     slab.reset();
     if (!env_res.has_value()) {
       return std::unexpected(std::move(env_res.error()));

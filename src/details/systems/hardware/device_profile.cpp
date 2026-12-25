@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/hardware_config_json.h"
+
 namespace ws::systems::hardware::detail {
 namespace {
 
@@ -65,154 +67,6 @@ template <typename T>
     }
   }
   return out;
-}
-
-[[nodiscard]] std::optional<AnalogChannelId> parse_analog_channel(
-    std::string_view text) noexcept {
-  if (text == "A") {
-    return AnalogChannelId::A;
-  }
-  if (text == "B") {
-    return AnalogChannelId::B;
-  }
-  if (text == "C") {
-    return AnalogChannelId::C;
-  }
-  if (text == "D") {
-    return AnalogChannelId::D;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<DigitalPortId> parse_digital_port(
-    std::string_view text) noexcept {
-  if (text == "PORT0") {
-    return DigitalPortId::Port0;
-  }
-  if (text == "PORT1") {
-    return DigitalPortId::Port1;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<Coupling> parse_coupling(
-    std::string_view text) noexcept {
-  if (text == "DC") {
-    return Coupling::Dc;
-  }
-  if (text == "AC") {
-    return Coupling::Ac;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<ProbeAttenuation> parse_probe_attenuation(
-    std::int64_t val) noexcept {
-  switch (val) {
-    case 1:
-      return ProbeAttenuation::X1;
-    case 10:
-      return ProbeAttenuation::X10;
-    case 100:
-      return ProbeAttenuation::X100;
-    default:
-      return std::nullopt;
-  }
-}
-
-[[nodiscard]] std::optional<FlexResBits> parse_flexres_bits(
-    std::int64_t val) noexcept {
-  switch (val) {
-    case 8:
-      return FlexResBits::Bits8;
-    case 12:
-      return FlexResBits::Bits12;
-    case 14:
-      return FlexResBits::Bits14;
-    case 15:
-      return FlexResBits::Bits15;
-    case 16:
-      return FlexResBits::Bits16;
-    default:
-      return std::nullopt;
-  }
-}
-
-[[nodiscard]] std::optional<FlexResBits> parse_flexres_key(
-    std::string_view key) noexcept {
-  if (key == "8") {
-    return FlexResBits::Bits8;
-  }
-  if (key == "12") {
-    return FlexResBits::Bits12;
-  }
-  if (key == "14") {
-    return FlexResBits::Bits14;
-  }
-  if (key == "15") {
-    return FlexResBits::Bits15;
-  }
-  if (key == "16") {
-    return FlexResBits::Bits16;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<TriggerSource> parse_trigger_source(
-    std::string_view text) noexcept {
-  if (text == "A") {
-    return TriggerSource::A;
-  }
-  if (text == "B") {
-    return TriggerSource::B;
-  }
-  if (text == "C") {
-    return TriggerSource::C;
-  }
-  if (text == "D") {
-    return TriggerSource::D;
-  }
-  if (text == "EXT") {
-    return TriggerSource::Ext;
-  }
-  if (text == "PORT0") {
-    return TriggerSource::Port0;
-  }
-  if (text == "PORT1") {
-    return TriggerSource::Port1;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<TriggerMode> parse_trigger_mode(
-    std::string_view text) noexcept {
-  if (text == "auto") {
-    return TriggerMode::Auto;
-  }
-  if (text == "normal") {
-    return TriggerMode::Normal;
-  }
-  if (text == "single") {
-    return TriggerMode::Single;
-  }
-  if (text == "none") {
-    return TriggerMode::None;
-  }
-  return std::nullopt;
-}
-
-[[nodiscard]] std::optional<TriggerDirection> parse_trigger_direction(
-    std::string_view text) noexcept {
-  if (text == "rising") {
-    return TriggerDirection::Rising;
-  }
-  if (text == "falling") {
-    return TriggerDirection::Falling;
-  }
-  if (text == "either") {
-    return TriggerDirection::Either;
-  }
-  return std::nullopt;
 }
 
 [[nodiscard]] HardwareResult<std::string> require_non_empty_string(
@@ -377,7 +231,8 @@ template <typename T>
       return std::unexpected(
           make_profile_error("analog.channels must contain strings"));
     }
-    const auto parsed = parse_analog_channel(item.get<std::string_view>());
+    const auto parsed = ws::details::common::parse_hw_analog_channel(
+        item.get<std::string_view>());
     if (!parsed.has_value()) {
       return std::unexpected(make_profile_error("Unknown analog channel '" +
                                                 item.get<std::string>() + "'"));
@@ -394,7 +249,8 @@ template <typename T>
       return std::unexpected(
           make_profile_error("analog.couplings must contain strings"));
     }
-    const auto parsed = parse_coupling(item.get<std::string_view>());
+    const auto parsed =
+        ws::details::common::parse_coupling(item.get<std::string_view>());
     if (!parsed.has_value()) {
       return std::unexpected(make_profile_error("Unknown coupling '" +
                                                 item.get<std::string>() + "'"));
@@ -432,7 +288,8 @@ template <typename T>
       return std::unexpected(make_profile_error(
           "analog.probe_attenuations must contain integers"));
     }
-    const auto parsed = parse_probe_attenuation(item.get<std::int64_t>());
+    const auto parsed =
+        ws::details::common::parse_probe_attenuation(item.get<std::int64_t>());
     if (!parsed.has_value()) {
       return std::unexpected(
           make_profile_error("Unsupported probe attenuation value"));
@@ -469,7 +326,7 @@ template <typename T>
     return std::unexpected(modes_obj.error());
   }
   for (const auto& [bits_key, mode_val] : (*modes_obj)->items()) {
-    const auto bits = parse_flexres_key(bits_key);
+    const auto bits = ws::details::common::parse_flexres_key(bits_key);
     if (!bits.has_value()) {
       return std::unexpected(make_profile_error(
           "Unsupported FlexRes resolution key '" + bits_key + "'"));
@@ -499,7 +356,8 @@ template <typename T>
     }
     for (const auto& item : *flex_it) {
       if (!item.is_number_integer() ||
-          !parse_flexres_bits(item.get<std::int64_t>()).has_value()) {
+          !ws::details::common::parse_flexres_bits(item.get<std::int64_t>())
+               .has_value()) {
         return std::unexpected(make_profile_error(
             "Invalid resolution value in analog.flexres_resolutions_bits"));
       }
@@ -541,7 +399,7 @@ template <typename T>
   if (!id_str.has_value()) {
     return std::unexpected(id_str.error());
   }
-  const auto port_id = parse_digital_port(*id_str);
+  const auto port_id = ws::details::common::parse_hw_digital_port(*id_str);
   if (!port_id.has_value()) {
     return std::unexpected(
         make_profile_error("Unknown digital port id '" + *id_str + "'"));
@@ -648,7 +506,8 @@ template <typename T>
       return std::unexpected(
           make_profile_error("trigger.sources must contain strings"));
     }
-    const auto parsed = parse_trigger_source(item.get<std::string_view>());
+    const auto parsed =
+        ws::details::common::parse_trigger_source(item.get<std::string_view>());
     if (!parsed.has_value()) {
       return std::unexpected(make_profile_error("Unknown trigger source '" +
                                                 item.get<std::string>() + "'"));
@@ -665,7 +524,8 @@ template <typename T>
       return std::unexpected(
           make_profile_error("trigger.modes must contain strings"));
     }
-    const auto parsed = parse_trigger_mode(item.get<std::string_view>());
+    const auto parsed =
+        ws::details::common::parse_trigger_mode(item.get<std::string_view>());
     if (!parsed.has_value()) {
       return std::unexpected(make_profile_error("Unknown trigger mode '" +
                                                 item.get<std::string>() + "'"));
@@ -682,7 +542,8 @@ template <typename T>
       return std::unexpected(
           make_profile_error("trigger.directions must contain strings"));
     }
-    const auto parsed = parse_trigger_direction(item.get<std::string_view>());
+    const auto parsed = ws::details::common::parse_trigger_direction(
+        item.get<std::string_view>());
     if (!parsed.has_value()) {
       return std::unexpected(make_profile_error("Unknown trigger direction '" +
                                                 item.get<std::string>() + "'"));
