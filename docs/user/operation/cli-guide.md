@@ -46,7 +46,7 @@ scope-cli config --set channels.A.range_mv=5000             # change
 scope-cli config --check --set sample_rate_hz=50000000      # only validate
 ```
 
-`--set` takes the path of a setting as `config` shows it. Name channels and digital ports by their ID, and repeat `--set` for several changes. They are applied together or not at all:
+`--set` takes the path of a setting inside the `config` object that `scope-cli config` shows, without the word `config`. Name channels and digital ports by their ID, and repeat `--set` for several changes. They are applied together or not at all:
 
 ```bash
 scope-cli config \
@@ -84,7 +84,7 @@ The answer holds the `capture_id`, the lowest, highest and mean voltage per chan
 
 Trigger modes: `auto` captures after a while even without a trigger, `normal` and `single` wait until `--timeout-ms`, `none` captures at once.
 
-To stop a waiting capture from another terminal, start it with an ID of your own:
+To stop a capture that waits for its trigger, start it with an ID of your own and cancel it from another terminal. (The simulated oscilloscope triggers at once, so there is nothing to cancel.)
 
 ```bash
 scope-cli capture --request-id boot-1 --timeout-ms 60000 --set trigger.mode=single
@@ -103,7 +103,7 @@ scope-cli captures cap-1798225017283-1
 ```bash
 scope-cli analyze cap-1798225017283-1 --plugin basic_voltage
 scope-cli analyze cap-1798225017283-1 --plugin timing_edges \
-  --params '{"channel":"A"}' --from-ns 0 --to-ns 50000
+  --params '{"channel":"A"}' --from-ns 0 --to-ns 300000
 ```
 
 Each plugin has its own guide: [overview](../plugins/overview.md).

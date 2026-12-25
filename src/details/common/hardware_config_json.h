@@ -253,11 +253,11 @@ inline constexpr std::uint64_t kMaxU32 =
 parse_channel(const nlohmann::json& obj, ConfigJsonMode mode) {
   ObjectReader reader =
       (mode == ConfigJsonMode::Complete)
-          ? ObjectReader(obj, "ChannelConfig",
+          ? ObjectReader(obj, "channels",
                          {"channel", "enabled", "coupling", "range_mv",
                           "offset_v", "probe_attenuation"},
                          {"bandwidth_limit_mhz"})
-          : ObjectReader(obj, "ChannelConfig", {"channel", "enabled"},
+          : ObjectReader(obj, "channels", {"channel", "enabled"},
                          {"coupling", "range_mv", "offset_v",
                           "probe_attenuation", "bandwidth_limit_mhz"});
   ws::systems::hardware::ChannelConfig out;
@@ -279,9 +279,9 @@ parse_channel(const nlohmann::json& obj, ConfigJsonMode mode) {
 parse_digital_port(const nlohmann::json& obj, ConfigJsonMode mode) {
   ObjectReader reader =
       (mode == ConfigJsonMode::Complete)
-          ? ObjectReader(obj, "DigitalPortConfig",
+          ? ObjectReader(obj, "digital_ports",
                          {"port", "enabled", "threshold_v"}, {})
-          : ObjectReader(obj, "DigitalPortConfig", {"port", "enabled"},
+          : ObjectReader(obj, "digital_ports", {"port", "enabled"},
                          {"threshold_v"});
   ws::systems::hardware::DigitalPortConfig out;
   reader.field("port", out.port, "PORT0 or PORT1",
@@ -297,11 +297,11 @@ parse_trigger(const nlohmann::json& obj, ConfigJsonMode mode,
               const ws::systems::hardware::TriggerConfig& base) {
   const bool complete = mode == ConfigJsonMode::Complete;
   ObjectReader reader =
-      complete ? ObjectReader(obj, "TriggerConfig",
+      complete ? ObjectReader(obj, "trigger",
                               {"mode", "source", "direction", "threshold_v",
                                "auto_trigger_ms"},
                               {"digital_pin"})
-               : ObjectReader(obj, "TriggerConfig", {},
+               : ObjectReader(obj, "trigger", {},
                               {"mode", "source", "direction", "threshold_v",
                                "auto_trigger_ms", "digital_pin"});
   ws::systems::hardware::TriggerConfig out = base;
@@ -344,8 +344,7 @@ parse_acquisition_config(
   const cj::FieldNames all = {
       "resolution_bits", "sample_rate_hz", "num_samples", "pre_trigger_ratio",
       "channels",        "digital_ports",  "trigger"};
-  cj::ObjectReader reader(obj, "AcquisitionConfig",
-                          complete ? all : cj::FieldNames{},
+  cj::ObjectReader reader(obj, "config", complete ? all : cj::FieldNames{},
                           complete ? cj::FieldNames{} : all);
   hw::AcquisitionConfig out = complete ? hw::AcquisitionConfig{} : base;
   reader.field("resolution_bits", out.resolution_bits, "8, 12, 14, 15, or 16",

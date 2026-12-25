@@ -4,6 +4,9 @@
 Description=scope-lab oscilloscope daemon
 After=network-online.target
 Wants=network-online.target
+# Give up when it keeps failing, for example without a token in lan mode.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 ExecStart=/usr/local/bin/scoped --config /usr/local/share/scope-lab/config

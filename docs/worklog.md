@@ -684,3 +684,9 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Tests:** `SystemStopFailed`, `IoError`, and `MissingRequired` were never tested.
 - **Guides:** LAN certificates for the system service, the real socket paths for SSH, removal of a `--system` installation, and which errors mean that a capture may have run.
 - **Rejected:** the shutdown loop in `AcquisitionSystem` cannot run forever, because every call inside it has a time limit; and user installs keep captures below `~/.local/share/scope-lab` on purpose, as documented.
+
+### Stage `2.2` Gate 4A — User Test (`2026-12-26`)
+
+- **Result:** PASS, 21 of 21 checks in sections 0–4, 6, and 7, no blockers. Section 5 passed too: an agent that had only the installed `scope-ops` skill measured the signal correctly at the first attempt and reported that it was simulated.
+- **Fixed afterwards:** 10 findings of the tester and 5 suggestions of the skill-only agent, nearly all in guides and the skill. In the product: error messages name settings the way users type them, the installer names both programs, and the service gives up after five failed starts within a minute.
+- **Not tested:** the systemd services, `--system` installation, and `behind_tls_proxy`.

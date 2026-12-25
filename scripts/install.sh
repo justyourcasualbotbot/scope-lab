@@ -99,7 +99,12 @@ if [ "$CLI_ONLY" = 0 ]; then
   fi
 fi
 
-echo "Installed $("$BIN/scope-cli" --version) in $PREFIX"
+VERSION="$("$BIN/scope-cli" --version | cut -d' ' -f2)"
+if [ "$CLI_ONLY" = 1 ]; then
+  echo "Installed scope-cli $VERSION in $PREFIX"
+else
+  echo "Installed scoped and scope-cli $VERSION in $PREFIX"
+fi
 case ":${PATH:-}:" in
   *":$BIN:"*) ;;
   *) echo "Add $BIN to your PATH to run scope-cli by name." ;;

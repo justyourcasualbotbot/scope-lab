@@ -129,10 +129,12 @@ Stop `scoped` and run `install.sh` from the new archive with the same option. Yo
 Export captures you want to keep first. For a `--user` installation:
 
 ```bash
-systemctl --user disable --now scoped
+systemctl --user disable --now scoped      # only if you use the service
 rm -f ~/.config/systemd/user/scoped.service
+systemctl --user daemon-reload
 rm -f ~/.local/bin/scoped ~/.local/bin/scope-cli ~/.local/bin/scope
-rm -r ~/.local/share/scope-lab     # also deletes captures and settings
+rm -r ~/.local/share/scope-lab             # also deletes captures and settings
+rm -rf ~/.config/scoped                    # profiles, token and certificate
 ```
 
 For a `--system` installation:

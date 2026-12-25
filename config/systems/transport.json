@@ -139,7 +139,7 @@
       ],
       "user_override": true,
       "requires_restart": false,
-      "description": "Allowed HTTP Origin header values for browser requests and WebSocket upgrades."
+      "description": "Addresses that clients use to reach scoped, such as https://bench.lan:20700. Checked against the Host header of every HTTP request and the Origin header of browsers."
     },
     "ws_heartbeat_interval_s": {
       "type": "integer",

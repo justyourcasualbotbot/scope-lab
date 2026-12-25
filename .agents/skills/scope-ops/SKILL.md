@@ -38,7 +38,8 @@ jq '.analog_stats' capture.json
 ```
 
 - `clipped: true`: the voltages are wrong. Raise `range_mv` and repeat.
-- Duration is `samples / sample_rate_hz`. Cover at least two periods of the signal.
+- Duration is `samples / sample_rate_hz`. Cover at least two periods of the signal, with 20 or more samples per period. For an unknown signal start as above (20000 samples at 10 MS/s are 2 ms); if `frequency_hz` is `null`, capture longer.
+- Set `trigger.threshold_v` near the middle of the signal; 1.6 V suits 3.3 V logic.
 - `trigger.mode`: `auto` always returns, `normal` or `single` fail with `CaptureTimeout` when nothing triggers.
 - Settings and allowed values: `scope-cli config`, `scope-cli capabilities`.
 
@@ -52,10 +53,12 @@ scope-cli analyze "$ID" --plugin timing_edges --params '{"channel":"A"}'
 For digital pins, enable their port in the capture: `--set digital_ports.PORT0.enabled=true` for D0–D7, `PORT1` for D8–D15. Then:
 
 ```bash
-scope-cli analyze "$ID" --plugin gpio_events --params '{"source":"digital","pins":[0,3]}'
+scope-cli analyze "$ID" --plugin gpio_events --params '{"source":"digital","pins":[0,3],"max_rle_events":8}'
 ```
 
-Read `warnings`; a value of `null` means the capture did not contain enough signal. Add `--from-ns` and `--to-ns` to measure a part.
+`pins` is a list, not a range. Always set `max_rle_events`: it limits the list of level changes, not the counts. Without it the reply can reach 40 KB per pin.
+
+Read `warnings`; a value of `null` means the capture did not contain enough signal. If a pin's `min_high_pulse_ns` or `min_low_pulse_ns` equals the `sample_interval_ns` of the capture, the pin may switch faster than you sampled: repeat at a higher `sample_rate_hz` before you report its rate. `duration_us` is the computing time, not the length of the capture. Add `--from-ns` and `--to-ns` to measure a part.
 
 ### 4. Look closer
 

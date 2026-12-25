@@ -42,10 +42,10 @@ scope-cli status
 
 ### You are away from the oscilloscope
 
-If you can log in to its machine, forward in the other direction:
+If you can log in to its machine, forward in the other direction. `-f` keeps the tunnel running in the background:
 
 ```bash
-ssh -N -L 20700:127.0.0.1:20700 you@bench
+ssh -f -N -L 20700:127.0.0.1:20700 you@bench
 scope-cli status --url http://127.0.0.1:20700
 ```
 

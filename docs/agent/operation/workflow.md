@@ -15,7 +15,8 @@ How an AI agent uses `scoped` with few tokens and without disturbing other users
 
 | Reply | Approximate size |
 |---|---|
-| `status`, `capture`, `analyze` | under 1 KB |
+| `status`, `capture`, `analyze` with `basic_voltage` or `timing_edges` | under 1 KB |
+| `analyze` with `gpio_events` | up to 40 KB per busy pin; under 1 KB per pin with `"max_rle_events":8` |
 | `capabilities` | several KB; read once per session, filter with `jq` |
 | `slice --bins 50`, one channel | 2–3 KB |
 | `slice` without `--bins` | over 100 KB with several channels; always pass `--bins` |

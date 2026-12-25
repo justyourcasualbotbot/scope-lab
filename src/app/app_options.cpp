@@ -37,7 +37,8 @@ Environment:
   SCOPED_API_TOKEN  bearer token, required in lan mode
   SCOPED_DATA_DIR   directory for saved captures
 
-Exit codes: 0 clean shutdown, 1 a system failed, 2 bad arguments or config.
+Exit codes: 0 clean shutdown, 1 a system failed to start or stop,
+2 bad arguments or app config file.
 )";
 
 [[nodiscard]] std::optional<std::string> non_empty_env(const char* name) {
