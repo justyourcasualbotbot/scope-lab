@@ -559,3 +559,11 @@
   - `bench-release` (`./scripts/bench.sh`): **PASS** (`acquisition_bench`: `10,391.7 MS/s` analog, `10,555.5 MS/s` analog raw, `9,118.1 MS/s` digital envelope, `4,353.6 MS/s` RLE, `0` allocs; `ws_encode_bench`: `min 2.160 us`, `median 2.200 us`, `p95 2.230 us` [`0.002 ms`] vs `<= 10.0 ms` CI ceiling)
   - UI wire codegen determinism / Biome + `tsc` / Vite build (`4.43 KB / 250 KB`) / Vitest (`4/4`): **PASS**
   - Cold-consumer dry-run (`tests/stage_2_1_user_test.md` all 7 blocks, incl. unauth HTTP `401` + UDS `200` on `/api/v1/lock/force-release`): **PASS** (`tmp/sandbox/stage_2_1/` removed)
+
+---
+
+## Stage `2.1` Gate 3.5 Re-Check Closure (`2026-12-25`)
+
+- **Triage (`tmp/handoff/gate3_5_stage_2_1_recheck_triage.md`):** `ACCEPT=1 [MAJOR] | DEFER=0 | REJECT=1 | SPEC_GAP=0` (`REJECT=1` verified false positive against Boost 1.90.0 `basic_stream.hpp` timer semantics — `expires_after()` does not arm an active `async_wait()` while idle between offloaded dispatches).
+- **Fix (`src/details/systems/transport/auth_middleware.cpp`, `tests/unit/transport/dispatcher_auth_codec_test.cpp`):** Tightened `ip_matches_cidr()` from `if (ip.is_ipv6)` to `if (ip.is_ipv6 && !ip.has_mapped_v4)` so dual-stack IPv4-mapped IPv6 peers (`::ffff:a.b.c.d`) enforce `cidr.prefix_len >= 96U && is_ipv4_mapped_v6(cidr.network)` alongside plain IPv4 peers; extended regression tests to assert `::ffff:127.0.0.1` and `::ffff:192.168.1.10` are rejected by `{"::/64", "::/80", "::/0"}` while `::ffff:192.168.1.10` matches `::ffff:192.168.1.0/120` and `::ffff:127.0.0.1` is rejected.
+- **Verification:** `./scripts/ci.sh fast` + `./scripts/test.sh clang-tidy` **PASS** (`0` warnings; `debug` `112/112`, `minimal` `109/109`, `dev-asan` `112/112`, `dev-tsan` `112/112`, `clang-tidy` `112/112`, UI codegen/Biome/`tsc`/build `4.43 KB / 250 KB` / Vitest `4/4`).

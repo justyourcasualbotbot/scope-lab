@@ -200,10 +200,11 @@ struct ParsedIpAddress {
     }
     return false;
   }
-  if (ip.is_ipv6) {
+  if (ip.is_ipv6 && !ip.has_mapped_v4) {
     return bits_match(ip.v6.data(), cidr.network.data(), cidr.prefix_len);
   }
-  // Also allow plain IPv4 peer to match an explicit ::ffff:a.b.c.d/prefix CIDR.
+  // Allow plain IPv4 and IPv4-mapped IPv6 peers to match only explicit
+  // ::ffff:a.b.c.d/prefix (>= 96) CIDRs, never non-mapped IPv6 CIDRs.
   if (cidr.prefix_len < 96U || !is_ipv4_mapped_v6(cidr.network)) {
     return false;
   }

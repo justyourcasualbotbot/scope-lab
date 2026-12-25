@@ -848,7 +848,8 @@ TEST_CASE("AuthMiddleware Bearer, CIDR, Host/Origin, UDS & single-use tickets",
     CHECK(r2.error().code == tx::TransportErrorCode::ForbiddenCidr);
 
     // Non-mapped IPv6 CIDRs (::/64, ::/80, ::/0) must NEVER match plain IPv4
-    // peers, while explicit ::ffff:<v4>/prefix (>= 96) must still match.
+    // or IPv4-mapped IPv6 peers, while explicit ::ffff:<v4>/prefix (>= 96)
+    // must still match both representations.
     for (const std::string& non_mapped_v6 :
          std::vector<std::string>{"::/64", "::/80", "::/0"}) {
       tx::TransportSettings v6_cfg = settings;
@@ -856,7 +857,9 @@ TEST_CASE("AuthMiddleware Bearer, CIDR, Host/Origin, UDS & single-use tickets",
       auto v6_auth_res = dt::AuthMiddleware::create(
           v6_cfg, "super-secret-token", 20700, clock.fn());
       REQUIRE(v6_auth_res.has_value());
-      for (const std::string_view v4_ip : {"127.0.0.1", "192.168.1.10"}) {
+      for (const std::string_view v4_ip :
+           {"127.0.0.1", "192.168.1.10", "::ffff:127.0.0.1",
+            "::ffff:192.168.1.10"}) {
         auto v4_req = base;
         v4_req.remote_ip = v4_ip;
         auto deny = v6_auth_res->authorize_http(v4_req);
@@ -870,14 +873,19 @@ TEST_CASE("AuthMiddleware Bearer, CIDR, Host/Origin, UDS & single-use tickets",
     auto mapped_auth_res = dt::AuthMiddleware::create(
         mapped_v6_cfg, "super-secret-token", 20700, clock.fn());
     REQUIRE(mapped_auth_res.has_value());
-    auto v4_in_mapped = base;
-    v4_in_mapped.remote_ip = "192.168.1.10";
-    CHECK(mapped_auth_res->authorize_http(v4_in_mapped).has_value());
-    auto v4_out_mapped = base;
-    v4_out_mapped.remote_ip = "127.0.0.1";
-    auto deny_mapped = mapped_auth_res->authorize_http(v4_out_mapped);
-    REQUIRE_FALSE(deny_mapped.has_value());
-    CHECK(deny_mapped.error().code == tx::TransportErrorCode::ForbiddenCidr);
+    for (const std::string_view in_ip :
+         {"192.168.1.10", "::ffff:192.168.1.10"}) {
+      auto v4_in_mapped = base;
+      v4_in_mapped.remote_ip = in_ip;
+      CHECK(mapped_auth_res->authorize_http(v4_in_mapped).has_value());
+    }
+    for (const std::string_view out_ip : {"127.0.0.1", "::ffff:127.0.0.1"}) {
+      auto v4_out_mapped = base;
+      v4_out_mapped.remote_ip = out_ip;
+      auto deny_mapped = mapped_auth_res->authorize_http(v4_out_mapped);
+      REQUIRE_FALSE(deny_mapped.has_value());
+      CHECK(deny_mapped.error().code == tx::TransportErrorCode::ForbiddenCidr);
+    }
   }
 
   SECTION(
