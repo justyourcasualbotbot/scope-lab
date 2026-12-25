@@ -122,7 +122,7 @@ Invoke only these canonical wrappers (never raw `cmake`, `ctest`, `vite`, or `bi
 ```bash
 # C++23 daemon, CLI & benchmarks (offline presets auto-delegate into cpp23-web)
 scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
-scripts/test.sh <preset> [ctest-args...]            # CTest / Catch2 suites for <preset>
+scripts/test.sh <preset> [ctest-args...]            # incremental build, then CTest / Catch2 suites for <preset>
 scripts/lint.sh                                     # deps.json & path hygiene + clang-format --dry-run --Werror + clang-tidy preset
 scripts/bench.sh                                    # builds bench-release and runs tests/bench/
 scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)

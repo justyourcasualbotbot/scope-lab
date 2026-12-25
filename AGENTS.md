@@ -12,7 +12,7 @@
 All offline C++23 and UI commands run inside the `cpp23-web` workspace container (`${WS_ROOT:-$HOME/ws}/ws-workspaces/cpp23-web/run.sh`). Every canonical script in `scripts/` automatically delegates into `cpp23-web` when invoked on the host (except `pico-release`, which is host-native for PicoSDK `/opt/picoscope`).
 
 - `scripts/build.sh [preset]` — configure & build (`debug` default; presets: `debug`, `minimal`, `dev-asan`, `dev-tsan`, `clang-tidy`, `bench-release`, `pico-release`). Outputs to `build/<preset>/`. Note: `pico-release` (`SCOPED_DRIVER_PICO=ON`) does **not** yet have a wired `PicoDriver` implementation (`"driver": "pico"` fails `initialize()` until Phase 4).
-- `scripts/test.sh [preset] [ctest-args...]` — run CTest for the given preset (`debug` default).
+- `scripts/test.sh [preset] [ctest-args...]` — incrementally build, then run CTest for the given preset (`debug` default).
 - `scripts/lint.sh` — validate `deps.json`, check `clang-format`, and run Clang 21 + `clang-tidy` (`clang-tidy` preset).
 - `scripts/bench.sh [preset]` — build and run benchmarks (`bench-release` default).
 - `scripts/clean.sh [preset|--all]` — remove build outputs.
