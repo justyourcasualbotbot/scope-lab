@@ -99,6 +99,15 @@
       }
     },
     {
+      "name": "release",
+      "displayName": "End-user release (used by scripts/package_release.sh)",
+      "inherits": "bench-release",
+      "cacheVariables": {
+        "BUILD_TESTING": "OFF",
+        "CMAKE_EXE_LINKER_FLAGS_RELEASE": "-flto=auto -static-libstdc++ -static-libgcc -s"
+      }
+    },
+    {
       "name": "pico-release",
       "displayName": "Host-native PicoSDK Release (-DSCOPED_DRIVER_PICO=ON)",
       "inherits": "base",
@@ -137,6 +146,10 @@
     {
       "name": "bench-release",
       "configurePreset": "bench-release"
+    },
+    {
+      "name": "release",
+      "configurePreset": "release"
     },
     {
       "name": "pico-release",

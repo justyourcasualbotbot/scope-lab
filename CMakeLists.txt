@@ -91,6 +91,7 @@ add_subdirectory(src/systems/analysis)
 add_subdirectory(src/systems/transport)
 add_subdirectory(src/plugins)
 add_subdirectory(src/app)
+add_subdirectory(cli)
 
 if(BUILD_TESTING)
   add_executable(scope_lab_smoke_test

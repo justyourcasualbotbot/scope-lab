@@ -85,7 +85,7 @@ scan_targets = [
     root / "AGENTS.md",
     root / "CODEOWNERS",
 ]
-for directory in ("app", "cmake", "include", "src", "tests", "scripts", "schemas"):
+for directory in ("app", "cli", "cmake", "include", "src", "tests", "scripts", "schemas"):
     d = root / directory
     if d.is_dir():
         scan_targets.extend(p for p in d.rglob("*") if p.is_file())
@@ -102,7 +102,7 @@ PY
 
 echo "[lint] Checking clang-format..."
 CPP_SCAN_DIRS=()
-for d in app include src tests; do
+for d in app cli include src tests; do
   if [ -d "$d" ]; then
     CPP_SCAN_DIRS+=("$d")
   fi

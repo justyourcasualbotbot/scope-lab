@@ -296,6 +296,9 @@ jobs:
             echo "[ci] No tests/integration/*.cpp targets registered yet; skipping."
           fi
 
+      - name: Build the release package
+        run: ./scripts/package_release.sh
+
       - name: Verify isolated PORTMAP_HOME wrapper contract
         run: |
           TMP_PM="$(mktemp -d)"

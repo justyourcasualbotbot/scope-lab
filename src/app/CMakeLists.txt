@@ -49,6 +49,10 @@ if(BUILD_TESTING)
     PRIVATE
       SCOPED_BINARY="$<TARGET_FILE:scoped>"
   )
+  target_include_directories(scope_lab_app_api_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/tests"
+  )
   target_link_libraries(scope_lab_app_api_test
     PRIVATE
       scope_lab::app_api

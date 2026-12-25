@@ -607,7 +607,7 @@ TransportResult<void> validate_transport_security_config(
     if (trim_ascii(resolved_api_token).empty()) {
       return std::unexpected(make_auth_error(
           TransportErrorCode::InvalidTransportConfig,
-          "Transport mode 'lan' requires a non-empty API token (fail-closed)"));
+          "Transport mode 'lan' requires an API token: set SCOPED_API_TOKEN"));
     }
     const bool has_tls = settings.tls_enabled &&
                          !trim_ascii(settings.tls_cert_path).empty() &&

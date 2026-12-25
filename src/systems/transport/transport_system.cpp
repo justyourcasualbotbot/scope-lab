@@ -463,6 +463,11 @@ struct TransportSystem::Impl {
         !port_free.has_value()) {
       return std::unexpected(format_transport_error(port_free.error()));
     }
+    // Release packages do not contain the developer port registry.
+    std::error_code ec;
+    if (!std::filesystem::exists(options.portmap_script_path, ec)) {
+      return false;
+    }
     const auto pm =
         run_portmap_execv(options.portmap_script_path,
                           {"claim", "--app", std::string(kPortmapAppName),
