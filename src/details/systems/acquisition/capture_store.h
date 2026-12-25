@@ -22,6 +22,7 @@
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 namespace ws::systems::acquisition::detail {
 
@@ -93,6 +94,9 @@ struct CaptureStoreConfig {
   std::size_t max_ram_entries = 8;
   bool persist_captures = true;
   bool scan_existing_on_start = true;
+  // Total size of persisted captures before the oldest are deleted; 0 keeps
+  // everything. Counts only captures this store wrote or found at startup.
+  std::uint64_t max_disk_bytes = 0;
 };
 
 // Invoked by the background persistence worker upon completion or failure of
@@ -179,6 +183,9 @@ class CaptureStore final {
     return persist_captures_.load(std::memory_order_acquire);
   }
 
+  // Hot-updates the disk limit; the background worker applies it.
+  void set_max_disk_bytes(std::uint64_t max_bytes);
+
   void set_persist_callback(PersistCallback callback);
 
   [[nodiscard]] const std::filesystem::path& data_dir() const noexcept {
@@ -198,6 +205,15 @@ class CaptureStore final {
     SlabHandle slab;
     std::uint64_t insert_order = 0;
     bool persist_pending = false;
+    std::uint64_t disk_bytes = 0;
+    // Its files are being deleted. The record stays until they are gone, so a
+    // lookup cannot re-create it from them.
+    bool deleting_files = false;
+
+    // Neither RAM nor disk holds this capture, or will soon.
+    [[nodiscard]] bool is_gone() const noexcept {
+      return !summary.in_ram && !summary.persisted && !persist_pending;
+    }
   };
 
   struct PersistJob {
@@ -220,6 +236,11 @@ class CaptureStore final {
 
   void scan_existing_captures();
   void worker_loop();
+  // Deletes the oldest persisted captures until the rest fit the disk limit.
+  // The newest one always stays. Open streams and views remain readable, and a
+  // capture that is still in RAM stays available from there.
+  void enforce_disk_limit();
+  [[nodiscard]] std::vector<CaptureId> take_captures_over_limit_locked();
   [[nodiscard]] AcquisitionResult<std::uint64_t> write_capture_files(
       const PersistJob& job) const;
   [[nodiscard]] AcquisitionResult<CaptureSummary> load_metadata_from_disk(
@@ -243,6 +264,8 @@ class CaptureStore final {
   std::deque<PersistJob> persist_queue_;
   std::size_t active_persist_jobs_ = 0;
   bool stopping_ = false;
+  std::uint64_t max_disk_bytes_ = 0;
+  bool disk_limit_dirty_ = true;
   PersistCallback persist_callback_;
 
   std::jthread worker_;

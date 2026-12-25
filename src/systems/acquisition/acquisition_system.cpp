@@ -52,6 +52,8 @@ constexpr std::int64_t kMinPreviewSlabs = 2;
 constexpr std::int64_t kMaxPreviewSlabs = 8;
 constexpr std::int64_t kMinCaptureRingSlabs = 2;
 constexpr std::int64_t kMaxCaptureRingSlabs = 64;
+constexpr std::int64_t kMaxCaptureStorageMb = 1'000'000'000;
+constexpr std::uint64_t kBytesPerMb = 1024ULL * 1024ULL;
 constexpr std::int64_t kMinDefaultEnvelopeBins = 64;
 constexpr std::int64_t kMaxDefaultEnvelopeBins = 16384;
 constexpr std::int64_t kMinRequestIdCacheSize = 1;
@@ -162,6 +164,18 @@ constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
       .validator = {},
   });
   schema.add_field(ws::FieldSpec{
+      .key = "capture_storage_limit_mb",
+      .type = ws::ValueType::Int,
+      .default_value = 10240,
+      .user_whitelisted = true,
+      .requires_restart = false,
+      .validator =
+          [](const nlohmann::json& val) {
+            return validate_int_range(val, 0, kMaxCaptureStorageMb,
+                                      "capture_storage_limit_mb");
+          },
+  });
+  schema.add_field(ws::FieldSpec{
       .key = "preview_target_fps",
       .type = ws::ValueType::Int,
       .default_value = 30,
@@ -231,6 +245,9 @@ constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
   }
   if (const auto v = cfg.get_bool("persist_captures"); v.has_value()) {
     out.persist_captures = *v;
+  }
+  if (const auto v = cfg.get_int("capture_storage_limit_mb"); v.has_value()) {
+    out.capture_storage_limit_mb = static_cast<std::uint32_t>(*v);
   }
   if (const auto v = cfg.get_int("preview_target_fps"); v.has_value()) {
     out.preview_target_fps = static_cast<std::uint32_t>(*v);
@@ -330,6 +347,10 @@ struct HotConfigRejection {
     return std::nullopt;
   };
 
+  if (diff.field_path == "capture_storage_limit_mb") {
+    return apply_bounded(next.capture_storage_limit_mb, 0,
+                         kMaxCaptureStorageMb);
+  }
   if (diff.field_path == "preview_target_fps") {
     return apply_bounded(next.preview_target_fps, kMinPreviewFps,
                          kMaxPreviewFps);
@@ -2148,6 +2169,8 @@ struct AcquisitionSystem::Impl {
 
     if (capture_store) {
       capture_store->set_persist_captures(next.persist_captures);
+      capture_store->set_max_disk_bytes(next.capture_storage_limit_mb *
+                                        kBytesPerMb);
     }
     if (request_id_cache) {
       request_id_cache->set_ttl_s(next.request_id_ttl_s);
@@ -2681,6 +2704,8 @@ auto AcquisitionSystem::initialize(std::filesystem::path const& config_path,
               .max_ram_entries = next_settings.capture_ring_slabs,
               .persist_captures = next_settings.persist_captures,
               .scan_existing_on_start = true,
+              .max_disk_bytes =
+                  next_settings.capture_storage_limit_mb * kBytesPerMb,
           },
           std::move(persist_cb));
 

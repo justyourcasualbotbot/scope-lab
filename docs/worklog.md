@@ -627,3 +627,13 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Removed:** the hardware worker's own preview loop, `StartPreview`, `StopPreview`, and `PreviewFrameReady` (about 300 lines plus their tests).
 - **Config:** `preview_target_fps` moved from `hardware.json` to `acquisition.json` and now controls the real stream, including hot reload.
 - **State:** `HardwareState` stays `previewing` between frames and returns to `idle` 1.5 s after the last one. Otherwise a running stream would publish about 60 state changes per second.
+
+### Step 6 — Capture Retention & Lazy Slab Memory (Item 10)
+
+- **Retention:** `capture_storage_limit_mb` (default 10 GiB, `0` = unlimited, hot reload) limits persisted captures. The background worker deletes the oldest first after each write, at startup, and when the limit changes. The newest capture always stays, open downloads and views keep working, and files the store does not recognize are never touched.
+- **Idle memory:** `SlabPool` no longer zero-fills every slab at startup. Pages are zero by definition and take up RAM only once a capture writes to them.
+
+### Review & Verification
+
+- **Review:** Neon reviewed the whole series and found no data loss, deadlock, or auth bypass. Six of its seven findings are fixed: a deleted capture could reappear in the list during a concurrent lookup; a client that subscribed while the server was starting got no preview; three tests relied on fixed sleeps; plus three smaller points. Declined: `flush_persistence()` waits for writes, not for clean-up, as documented.
+- **Measured on the live harness** (4 MS, 4 analog + 16 digital channels; earlier figures from the pre-Gate-4B audit): idle memory 467 MB → 13 MB; `GET /status` during 24 concurrent captures 5.8 s → 2 ms; default envelope response 839 KB → 137 KB.

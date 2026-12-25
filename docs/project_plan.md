@@ -750,9 +750,7 @@ Line savings are estimates from reading the code.
 7. ~~**`num_samples` on a capture permanently changes the active config**~~ — **Resolved (`2026-12-25`):** `num_samples` and `config` on a capture apply to that capture only. `CapturedBlockMetadata` carries `config_revision`.
 8. ~~**Superseded hardware preview loop**~~ — **Resolved (`2026-12-25`):** Removed. `preview_target_fps` moved from the hardware to the acquisition config, where it sets the rate of the real stream.
 9. ~~**Slow captures occupy the shared API workers**~~ — **Resolved (`2026-12-25`):** At most 4 captures may run or wait across TCP and UDS; the excess gets `503 QueueFull` at once. The 5 s start limit counts from request arrival. `POST /api/v1/capture/cancel` stops a queued or running capture by `request_id`.
-10. **Captures accumulate without limit, and idle memory is high**
-    - **Evidence:** A full capture is 48 MB, persisted by default, with no retention setting. The daemon holds 467 MB when idle because `SlabPool` zero-fills every slab at startup.
-    - **Starting-Point Ideas:** Add a size or count cap with oldest-first deletion; let the OS commit slab pages on first use.
+10. ~~**Captures accumulate without limit, and idle memory is high**~~ — **Resolved (`2026-12-25`):** `capture_storage_limit_mb` (default 10 GiB, `0` = unlimited) deletes the oldest persisted captures first. `SlabPool` maps anonymous pages instead of zero-filling them, so memory is used only as captures fill it.
 11. ~~**Mock captures carry 2023 timestamps**~~ — **Resolved (`2026-12-25`):** `MockDriver` uses the system clock unless a test sets `base_timestamp_ns`.
 12. ~~**`scripts/test.sh` can run stale binaries**~~ — **Resolved (`2026-12-25`):** It always runs the incremental build first.
 

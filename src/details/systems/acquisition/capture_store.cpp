@@ -15,6 +15,7 @@
 #include <cstring>
 #include <expected>
 #include <filesystem>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -1385,6 +1386,7 @@ CaptureStore::CaptureStore(CaptureStoreConfig config,
     : data_dir_(std::move(config.data_dir)),
       max_ram_entries_(std::max<std::size_t>(1U, config.max_ram_entries)),
       persist_captures_(config.persist_captures),
+      max_disk_bytes_(config.max_disk_bytes),
       persist_callback_(std::move(on_persisted)) {
   if (config.scan_existing_on_start) {
     scan_existing_captures();
@@ -1400,6 +1402,18 @@ CaptureStore::~CaptureStore() {
 void CaptureStore::set_persist_callback(PersistCallback callback) {
   std::scoped_lock lock(mutex_);
   persist_callback_ = std::move(callback);
+}
+
+void CaptureStore::set_max_disk_bytes(std::uint64_t max_bytes) {
+  {
+    std::scoped_lock lock(mutex_);
+    if (max_disk_bytes_ == max_bytes) {
+      return;
+    }
+    max_disk_bytes_ = max_bytes;
+    disk_limit_dirty_ = true;
+  }
+  persist_cv_.notify_one();
 }
 
 std::size_t CaptureStore::ram_entry_count() const {
@@ -1471,8 +1485,7 @@ AcquisitionResult<CaptureSummary> CaptureStore::store_capture(
           slabs_to_release.push_back(std::move(evict_it->second.slab));
         }
         evict_it->second.summary.in_ram = false;
-        if (!evict_it->second.summary.persisted &&
-            !evict_it->second.persist_pending) {
+        if (evict_it->second.is_gone() && !evict_it->second.deleting_files) {
           records_.erase(evict_it);
         }
       }
@@ -1522,7 +1535,7 @@ bool CaptureStore::evict_oldest_ram_entry() {
     if (auto it = records_.find(evict_id); it != records_.end()) {
       evicted_slab = std::move(it->second.slab);
       it->second.summary.in_ram = false;
-      if (!it->second.summary.persisted && !it->second.persist_pending) {
+      if (it->second.is_gone() && !it->second.deleting_files) {
         records_.erase(it);
       }
       evicted = true;
@@ -1557,7 +1570,7 @@ bool CaptureStore::evict_oldest_unpinned_ram_entry() {
       }
       evicted_slab = std::move(rec_it->second.slab);
       rec_it->second.summary.in_ram = false;
-      if (!rec_it->second.summary.persisted) {
+      if (rec_it->second.is_gone() && !rec_it->second.deleting_files) {
         records_.erase(rec_it);
       }
       ram_fifo_.erase(fifo_it);
@@ -1580,7 +1593,7 @@ void CaptureStore::release_ram_slabs() {
           slabs_to_release.push_back(std::move(it->second.slab));
         }
         it->second.summary.in_ram = false;
-        if (!it->second.summary.persisted && !it->second.persist_pending) {
+        if (it->second.is_gone() && !it->second.deleting_files) {
           records_.erase(it);
         }
       }
@@ -1619,9 +1632,11 @@ AcquisitionResult<CaptureViewRef> CaptureStore::get_capture_view(
         return CaptureViewRef::from_slab(it->second.slab,
                                          it->second.summary.metadata);
       }
-      if (it->second.summary.persisted) {
-        known_meta = it->second.summary.metadata;
+      if (it->second.is_gone()) {
+        return std::unexpected(make_store_error(
+            AcquisitionErrorCode::CaptureNotFound, "Capture was deleted"));
       }
+      known_meta = it->second.summary.metadata;
     }
   }
 
@@ -1868,13 +1883,18 @@ void CaptureStore::scan_existing_captures() {
       continue;
     }
 
+    std::error_code size_ec;
+    const std::uint64_t json_bytes = entry.file_size(size_ec);
     const std::uint64_t order = ++next_insert_order_;
-    records_.insert_or_assign(capture_id, Record{
-                                              .summary = std::move(*meta_res),
-                                              .slab = {},
-                                              .insert_order = order,
-                                              .persist_pending = false,
-                                          });
+    records_.insert_or_assign(
+        capture_id,
+        Record{
+            .summary = std::move(*meta_res),
+            .slab = {},
+            .insert_order = order,
+            .persist_pending = false,
+            .disk_bytes = bin_file->size_bytes + (size_ec ? 0U : json_bytes),
+        });
   }
 }
 
@@ -1883,10 +1903,17 @@ void CaptureStore::worker_loop() {
     PersistJob job;
     {
       std::unique_lock lock(mutex_);
-      persist_cv_.wait(
-          lock, [this]() { return stopping_ || !persist_queue_.empty(); });
-      if (persist_queue_.empty() && stopping_) {
-        break;
+      persist_cv_.wait(lock, [this]() {
+        return stopping_ || disk_limit_dirty_ || !persist_queue_.empty();
+      });
+      if (persist_queue_.empty()) {
+        if (stopping_) {
+          break;
+        }
+        disk_limit_dirty_ = false;
+        lock.unlock();
+        enforce_disk_limit();
+        continue;
       }
       job = std::move(persist_queue_.front());
       persist_queue_.pop_front();
@@ -1908,6 +1935,7 @@ void CaptureStore::worker_loop() {
         it->second.persist_pending = false;
         if (write_result.has_value()) {
           it->second.summary.persisted = true;
+          it->second.disk_bytes = *write_result;
         } else if (!it->second.summary.in_ram) {
           records_.erase(it);
         }
@@ -1916,6 +1944,8 @@ void CaptureStore::worker_loop() {
       // flag as soon as its files are durable on disk.
       idle_cv_.notify_all();
     }
+
+    enforce_disk_limit();
 
     if (callback) {
       if (write_result.has_value()) {
@@ -1934,6 +1964,85 @@ void CaptureStore::worker_loop() {
     }
   }
   idle_cv_.notify_all();
+}
+
+std::vector<CaptureId> CaptureStore::take_captures_over_limit_locked() {
+  struct OnDisk {
+    std::uint64_t captured_at_ns = 0;
+    std::uint64_t insert_order = 0;
+    Record* record = nullptr;
+  };
+  std::uint64_t total = 0;
+  for (const auto& [id, rec] : records_) {
+    total += rec.disk_bytes;
+  }
+  std::vector<CaptureId> victims;
+  if (max_disk_bytes_ == 0U || total <= max_disk_bytes_) {
+    return victims;
+  }
+
+  std::vector<OnDisk> on_disk;
+  for (auto& [id, rec] : records_) {
+    if (rec.disk_bytes > 0U) {
+      on_disk.push_back(OnDisk{
+          .captured_at_ns = rec.summary.metadata.captured_at_ns,
+          .insert_order = rec.insert_order,
+          .record = &rec,
+      });
+    }
+  }
+  std::ranges::sort(on_disk, {}, [](const OnDisk& item) {
+    return std::pair(item.captured_at_ns, item.insert_order);
+  });
+  for (std::size_t i = 0; i + 1U < on_disk.size() && total > max_disk_bytes_;
+       ++i) {
+    Record& rec = *on_disk[i].record;
+    total -= rec.disk_bytes;
+    rec.disk_bytes = 0U;
+    rec.summary.persisted = false;
+    rec.deleting_files = true;
+    victims.push_back(rec.summary.capture_id);
+  }
+  return victims;
+}
+
+void CaptureStore::enforce_disk_limit() {
+  std::vector<CaptureId> victims;
+  {
+    std::scoped_lock lock(mutex_);
+    victims = take_captures_over_limit_locked();
+  }
+  if (victims.empty()) {
+    return;
+  }
+
+  if (const auto dir = open_confined_dir(
+          data_dir_, false, AcquisitionErrorCode::PersistenceFailed);
+      dir.has_value()) {
+    for (const auto& id : victims) {
+      // The .bin goes first: a leftover sidecar is tiny and ignored on startup.
+      for (const std::string_view suffix : {".bin", ".json"}) {
+        const auto name =
+            build_confined_filename(dir->canonical_path, id, suffix);
+        if (name.has_value() &&
+            ::unlinkat(dir->fd.get(), name->c_str(), 0) != 0 &&
+            errno != ENOENT) {
+          std::cerr << "[acquisition] could not delete old capture file "
+                    << *name << ": " << std::strerror(errno) << '\n';
+        }
+      }
+    }
+  }
+
+  std::scoped_lock lock(mutex_);
+  for (const auto& id : victims) {
+    if (const auto it = records_.find(id); it != records_.end()) {
+      it->second.deleting_files = false;
+      if (it->second.is_gone()) {
+        records_.erase(it);
+      }
+    }
+  }
 }
 
 AcquisitionResult<std::uint64_t> CaptureStore::write_capture_files(

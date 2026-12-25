@@ -7,6 +7,7 @@
     "capture_ring_slabs": 8,
     "data_dir": "var/captures",
     "persist_captures": true,
+    "capture_storage_limit_mb": 10240,
     "preview_target_fps": 30,
     "default_envelope_bins": 1200,
     "request_id_cache_size": 64,
@@ -53,6 +54,15 @@
       "user_override": true,
       "requires_restart": false,
       "description": "Enable asynchronous background persistence of completed block captures to data_dir."
+    },
+    "capture_storage_limit_mb": {
+      "type": "integer",
+      "default": 10240,
+      "minimum": 0,
+      "maximum": 1000000000,
+      "user_override": true,
+      "requires_restart": false,
+      "description": "Total size of persisted captures in MiB before the oldest are deleted automatically. 0 keeps everything."
     },
     "preview_target_fps": {
       "type": "integer",
