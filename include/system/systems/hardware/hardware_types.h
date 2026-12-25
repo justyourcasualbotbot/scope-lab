@@ -686,6 +686,8 @@ struct ExecutePreviewCapture {
 
 struct AbortCapture {
   std::optional<std::string> reason = std::nullopt;
+  // When set, only the block capture with this request_id is aborted.
+  std::optional<std::string> request_id = std::nullopt;
 
   [[nodiscard]] bool operator==(const AbortCapture&) const = default;
 };

@@ -36,6 +36,8 @@ inline constexpr std::uint16_t kHttpStatusClientClosedRequest = 499U;
 // Pause before accepting again after a listener error such as EMFILE. The
 // pending connection stays in the backlog, so retrying at once would spin.
 inline constexpr std::chrono::milliseconds kAcceptRetryDelay{100};
+// Write deadline for the last response of a connection during stop().
+inline constexpr std::chrono::seconds kShutdownWriteTimeout{1};
 
 // Runs an io_context worker until it is out of work. A handler exception drops
 // that one operation instead of escaping the thread and terminating the

@@ -500,6 +500,12 @@ struct TransportSystem::Impl {
 
     // Release dispatch workers blocked on captures so the servers below drain
     // promptly instead of waiting out each capture's trigger timeout.
+    if (srv != nullptr) {
+      srv->begin_stop();
+    }
+    if (uds != nullptr) {
+      uds->begin_stop();
+    }
     if (dispatcher != nullptr) {
       dispatcher->begin_shutdown();
     }

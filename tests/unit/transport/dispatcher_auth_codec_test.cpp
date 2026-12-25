@@ -1202,7 +1202,7 @@ TEST_CASE("Binary SCPF WS codec layout, round-trip, validation & golden bin",
   }
 }
 
-TEST_CASE("ApiDispatcher routes all 17 endpoints, errors & golden fixtures",
+TEST_CASE("ApiDispatcher routes all 18 endpoints, errors & golden fixtures",
           "[transport][dispatcher]") {
   FakeClock clock(2000);
   tx::TransportSettings settings;

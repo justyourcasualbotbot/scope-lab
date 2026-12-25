@@ -60,6 +60,8 @@ export interface ApiWireCatalog {
   update_hardware_config_request?: UpdateHardwareConfigRequest;
   update_hardware_config_response?: UpdateHardwareConfigResponse;
   capture_request?: CaptureRequest;
+  cancel_capture_request?: CancelCaptureRequest;
+  cancel_capture_response?: CancelCaptureResponse;
   capture_response?: CaptureResponse;
   capture_list_response?: CaptureListResponse;
   capture_metadata_response?: CaptureMetadataResponse;
@@ -257,6 +259,26 @@ export interface CaptureRequest {
   holder_id?: string;
   request_id?: string;
   persist?: boolean;
+}
+/**
+ * Request payload for POST /api/v1/capture/cancel. holder_id must match the capture's holder_id when it has one.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "CancelCaptureRequest".
+ */
+export interface CancelCaptureRequest {
+  request_id: string;
+  holder_id?: string;
+}
+/**
+ * Response payload for POST /api/v1/capture/cancel. The outcome is reported on the capture request itself.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "CancelCaptureResponse".
+ */
+export interface CancelCaptureResponse {
+  request_id: string;
+  accepted: true;
 }
 /**
  * Response payload for POST /api/v1/capture.

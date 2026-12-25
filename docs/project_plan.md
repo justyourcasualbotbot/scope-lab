@@ -758,18 +758,12 @@ Line savings are estimates from reading the code.
    - **Location:** `StartPreview`/`StopPreview`/`PreviewFrameReady`, `HardwareWorker::run_preview_frame`, and their tests.
    - **Evidence:** Nothing outside tests uses it. `preview_target_fps` controls only this loop, while the real stream uses a constant 30 fps.
    - **Starting-Point Ideas:** Remove it together with item 6 and point the setting at the real stream.
-9. **Slow captures occupy the shared API workers**
-   - **Evidence:** 12 concurrent captures delayed `GET /status` by 2.5 s. In the Gate 4A rerun, 24 waiting captures delayed it by 5.8 s over TCP and 11.2 s over UDS, and one capture succeeded after 16 s, later than the documented client timeout. The 5 s start limit begins only once a worker picks up the request. No route cancels a running capture.
-   - **Starting-Point Ideas:** Give capture waits their own limit and reject the excess at once, count the start limit from request arrival, and add a cancel route on top of `CancelQueuedCapture` and `AbortCapture`.
+9. ~~**Slow captures occupy the shared API workers**~~ — **Resolved (`2026-12-25`):** At most 4 captures may run or wait across TCP and UDS; the excess gets `503 QueueFull` at once. The 5 s start limit counts from request arrival. `POST /api/v1/capture/cancel` stops a queued or running capture by `request_id`.
 10. **Captures accumulate without limit, and idle memory is high**
     - **Evidence:** A full capture is 48 MB, persisted by default, with no retention setting. The daemon holds 467 MB when idle because `SlabPool` zero-fills every slab at startup.
     - **Starting-Point Ideas:** Add a size or count cap with oldest-first deletion; let the OS commit slab pages on first use.
-11. **Mock captures carry 2023 timestamps**
-    - **Evidence:** `MockDriverConfig::base_timestamp_ns` defaults to a fixed value, so after a restart new captures sort below older ones in `GET /captures`.
-    - **Starting-Point Ideas:** Default to the system clock and set the fixed base only in tests.
-12. **`scripts/test.sh` can run stale binaries**
-    - **Evidence:** It builds only when the preset has never been configured.
-    - **Starting-Point Ideas:** Always run the incremental build first.
+11. ~~**Mock captures carry 2023 timestamps**~~ — **Resolved (`2026-12-25`):** `MockDriver` uses the system clock unless a test sets `base_timestamp_ns`.
+12. ~~**`scripts/test.sh` can run stale binaries**~~ — **Resolved (`2026-12-25`):** It always runs the incremental build first.
 
 **Code reduction**
 
@@ -797,7 +791,7 @@ Line savings are estimates from reading the code.
 
 **From the Stage `2.1` Gate 4A rerun (`2026-12-25`)**
 
-22. **Clients waiting on a capture at shutdown get no useful answer** — TCP clients are disconnected without a response, and UDS clients get `503 QueueFull` ("retry shortly") instead of the documented `499 CaptureAborted`. **Trigger:** With item 9.
+22. ~~**Clients waiting on a capture at shutdown get no useful answer**~~ — **Resolved (`2026-12-25`):** TCP and UDS clients receive `499 CaptureAborted` before the connection closes.
 23. **Smaller documentation and checklist gaps** — **Trigger:** Task `2.2.3` guides.
     - `docs/services.md` and `docs/project_understanding.md` promise `SCOPED_DATA_DIR`, which nothing reads yet.
     - A relative `data_dir` resolves from the parent of the config directory, so the Stage 2.1 harness reports the wrong path in `endpoints.json`.

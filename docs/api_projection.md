@@ -46,6 +46,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | `GET /api/v1/config` | Per mode | Yes | — | `HardwareConfigResponse` | `GetHardwareStatus` / active config | — |
 | `PUT /api/v1/config` (`?dry_run=true`) | Per mode | With `expected_config_revision` | `UpdateHardwareConfigRequest` | `UpdateHardwareConfigResponse` | `ValidateHardwareConfig` / `ApplyHardwareConfig` | `hardware.config_applied` (when `!dry_run`) |
 | `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` |
+| `POST /api/v1/capture/cancel` | Per mode | Yes | `CancelCaptureRequest` | `CancelCaptureResponse` | `CancelCapture` | `capture.failed` (`CaptureAborted`) |
 | `GET /api/v1/captures` | Per mode | Yes | — | `CaptureListResponse` | `ListCaptures` | — |
 | `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
 | `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `source=ui\|agent` | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
@@ -61,7 +62,9 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 
 ### Timeout Guidance
 - Fast metadata/status/lock/config routes: client timeout `5 s`.
-- `POST /api/v1/capture`: set client HTTP timeout to `timeout_ms + 10000 ms` (server enforces `0 < timeout_ms <= capture_timeout_max_ms`, defaulting to `capture_timeout_default_ms = 5000 ms`). Captures run one at a time: a capture that cannot start within `5 s` is withdrawn and returns `503 QueueFull`, so it never runs after its client was told it failed. The `5 s` begins when an API worker picks up the request; with more than 12 captures waiting over TCP (8 over UDS), later requests queue for a worker first and can take longer.
+- `POST /api/v1/capture`: set client HTTP timeout to `timeout_ms + 10000 ms` (server enforces `0 < timeout_ms <= capture_timeout_max_ms`, defaulting to `capture_timeout_default_ms = 5000 ms`). Captures run one at a time: a capture that cannot start within `5 s` is withdrawn and returns `503 QueueFull`, so it never runs after its client was told it failed. The `5 s` begins when the request arrives. At most 4 captures may be running or waiting across TCP and UDS; further requests get `503 QueueFull` at once, so other routes stay responsive.
+- `POST /api/v1/capture/cancel`: stops the queued or running capture that was submitted with `request_id` (a capture submitted without one cannot be cancelled). `200` means the cancel was accepted; the capture request itself then returns `499 CaptureAborted`, or its normal result if it finished first. Returns `404 CaptureNotFound` when no such capture is queued or running, and `403 LeaseNotOwned` when the capture was submitted with a different `holder_id`.
+- Daemon shutdown: clients waiting on a capture receive `499 CaptureAborted` before the connection closes.
 - `PUT /api/v1/config` waits up to `5 s` behind a running capture, then returns `504 RequestTimeout` and drops the change. Re-read `GET /api/v1/config` before retrying.
 - `POST /api/v1/analyze` and `GET /api/v1/captures/{id}/envelope`: client timeout `15 s` (cancellable via `AbortController` on browser zoom/pan).
 

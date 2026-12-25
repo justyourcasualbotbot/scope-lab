@@ -690,6 +690,35 @@ tx::TransportResult<ParsedLockRequest> parse_lock_request(
   return out;
 }
 
+tx::TransportResult<acq::CancelCapture> parse_cancel_capture_request(
+    std::string_view body) {
+  auto obj_res = parse_json_object_body(body, false);
+  if (!obj_res.has_value()) {
+    return std::unexpected(std::move(obj_res.error()));
+  }
+  acq::CancelCapture out;
+  for (const auto& [k, v] : obj_res->items()) {
+    if (k != "request_id" && k != "holder_id") {
+      return std::unexpected(
+          bad_request("Unknown field '" + k + "' in CancelCaptureRequest"));
+    }
+    auto s = parse_bounded_string(v, k, (k == "request_id") ? 128U : 1024U);
+    if (!s.has_value()) {
+      return std::unexpected(std::move(s.error()));
+    }
+    if (k == "request_id") {
+      out.request_id = std::move(*s);
+    } else {
+      out.holder_id = std::move(*s);
+    }
+  }
+  if (out.request_id.empty()) {
+    return std::unexpected(
+        bad_request("CancelCaptureRequest requires 'request_id'"));
+  }
+  return out;
+}
+
 tx::TransportResult<std::string> parse_optional_reason_request(
     std::string_view body) {
   auto obj_res = parse_json_object_body(body, true);

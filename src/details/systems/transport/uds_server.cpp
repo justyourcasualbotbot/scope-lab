@@ -184,11 +184,15 @@ struct UdsServer::Impl {
       asio::post(strand_, [self = std::move(self)]() { self->do_read(); });
     }
 
+    // Closes the connection, unless a worker still owes it a response: then
+    // on_dispatch_complete() sends that response and closes.
     void force_close() override {
-      closing_.store(true, std::memory_order_release);
       auto self = this->shared_from_this();
       asio::post(strand_, [self = std::move(self)]() {
-        self->cancel_io_timeout();
+        if (self->awaiting_dispatch_) {
+          return;
+        }
+        self->closing_.store(true, std::memory_order_release);
         self->close_socket();
       });
     }
@@ -295,6 +299,7 @@ struct UdsServer::Impl {
         disp_req.method = "GET";
       }
 
+      awaiting_dispatch_ = true;
       auto self = this->shared_from_this();
       const bool posted = owner_.dispatch_pool.try_post(
           [self = std::move(self), disp_req = std::move(disp_req), http_version,
@@ -313,6 +318,7 @@ struct UdsServer::Impl {
             });
           });
       if (!posted) {
+        awaiting_dispatch_ = false;
         if (is_closing()) {
           close_socket();
           return;
@@ -324,18 +330,26 @@ struct UdsServer::Impl {
 
     void on_dispatch_complete(HttpResponse response, unsigned http_version,
                               bool keep_alive, bool is_head) {
-      if (is_closing()) {
+      const bool stopping = owner_.stopping.load(std::memory_order_acquire);
+      const bool is_raw = response.raw_stream.has_value();
+      if (closing_.load(std::memory_order_acquire) || (stopping && is_raw)) {
         response.raw_stream.reset();
         close_socket();
         return;
       }
+      keep_alive = keep_alive && !stopping;
+      awaiting_dispatch_ = stopping;  // Shields the last response.
       auto self = this->shared_from_this();
       async_write_http_response(
           socket_, strand_, owner_.dispatch_pool, std::move(response),
-          http_version, keep_alive, is_head, kUdsWriteTimeout,
+          http_version, keep_alive, is_head,
+          stopping ? kShutdownWriteTimeout : kUdsWriteTimeout,
           [self](std::chrono::seconds dur) { self->arm_io_timeout(dur); },
           [self]() { self->cancel_io_timeout(); },
-          [self]() { return self->is_closing(); },
+          [self, is_raw]() {
+            return is_raw ? self->is_closing()
+                          : self->closing_.load(std::memory_order_acquire);
+          },
           [self, keep_alive](beast::error_code write_ec) {
             if (write_ec || !keep_alive || self->is_closing()) {
               self->close_socket();
@@ -364,6 +378,8 @@ struct UdsServer::Impl {
     beast::flat_buffer buffer_;
     std::optional<http::request_parser<http::string_body>> parser_;
     std::atomic<bool> closing_{false};
+    // Strand-only: force_close() must leave the pending response alone.
+    bool awaiting_dispatch_ = false;
   };
 
   void start_accept() {
@@ -547,6 +563,10 @@ TransportResult<void> UdsServer::start() {
         [this]() { run_io_context_guarded(impl_->ioc); });
   }
   return {};
+}
+
+void UdsServer::begin_stop() noexcept {
+  impl_->stopping.store(true, std::memory_order_release);
 }
 
 void UdsServer::stop() {

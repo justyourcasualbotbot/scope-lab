@@ -86,6 +86,10 @@ parse_analyze_request(std::string_view body);
 [[nodiscard]] ws::systems::transport::TransportResult<ParsedLockRequest>
 parse_lock_request(std::string_view body);
 
+[[nodiscard]] ws::systems::transport::TransportResult<
+    ws::systems::acquisition::CancelCapture>
+parse_cancel_capture_request(std::string_view body);
+
 [[nodiscard]] ws::systems::transport::TransportResult<std::string>
 parse_optional_reason_request(std::string_view body);
 

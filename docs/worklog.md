@@ -592,3 +592,18 @@
 - **Cause:** CI run `51731726640` (`a64baf2`) aborted in the `dev-asan` job at the concurrent `AnalysisSystem` test. Catch2 assertions are not thread-safe, and the test used `REQUIRE` inside worker threads. This was a test defect, not a product defect.
 - **Fix:** A scan of all tests found 6 such assertions in 3 files (`analysis_system_test.cpp`, `tier1_plugins_test.cpp`, `capture_store_test.cpp`). Threads now record failures and the main thread asserts after joining, as in `92d0945`.
 - **Verification (Gates 1–2):** `debug` `117/117`, `minimal` `114/114`, `dev-asan` `117/117`, `dev-tsan` `117/117`, `lint.sh` + `clang-tidy` `117/117` all **PASS**. The 3 affected tests also passed 30 repeats each under ASan and TSan.
+
+---
+
+## Backlog Items 5–12 (`2026-12-25`)
+
+The lead approved a six-step plan for Backlog items 5–12, with two decisions: per-capture settings apply to that capture only, and saved captures are limited to 10 GB by default (oldest deleted first, `0` = unlimited).
+
+### Steps 1–2 — Test Script, Mock Clock, Capture Limits & Cancellation (Items 9, 11, 12, 22)
+
+- **`scripts/test.sh`** always runs the incremental build before CTest, so tests cannot run stale binaries.
+- **`MockDriver`** dates captures with the system clock. A fixed base is now opt-in.
+- **Capture limit:** at most 4 captures run or wait across TCP and UDS, fewer than either server's workers, so other routes always have a free worker. The excess gets `503 QueueFull` at once, and the 5 s start limit counts from request arrival.
+- **`POST /api/v1/capture/cancel`** stops a queued or running capture by `request_id`. Aborts are targeted, so cancelling one capture cannot stop the next one. A capture submitted with a `holder_id` can be cancelled only by that holder. `CaptureAborted` no longer marks the hardware as degraded.
+- **Shutdown:** a connection whose request is still being handled gets its response (`499 CaptureAborted` for captures) before it closes, with a 1 s write limit.
+- **Tests:** `Resilience 2` now checks the TCP and UDS replies; new `Resilience 5` covers the limit, late requests, ownership, and cancelling queued and running captures.

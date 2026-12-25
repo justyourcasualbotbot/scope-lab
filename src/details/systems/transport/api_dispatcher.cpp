@@ -145,6 +145,7 @@ enum class RouteKind : std::uint8_t {
   Capabilities,
   Config,
   Capture,
+  CaptureCancel,
   CapturesList,
   CaptureMetadata,
   CaptureEnvelope,
@@ -175,6 +176,9 @@ struct MatchedRoute {
   }
   if (path == "/api/v1/capture") {
     return {.kind = RouteKind::Capture, .capture_id_raw = {}};
+  }
+  if (path == "/api/v1/capture/cancel") {
+    return {.kind = RouteKind::CaptureCancel, .capture_id_raw = {}};
   }
   if (path == "/api/v1/captures") {
     return {.kind = RouteKind::CapturesList, .capture_id_raw = {}};
@@ -304,13 +308,13 @@ HttpResponse ApiDispatcher::dispatch(const HttpRequest& req) {
 
   const ws::CorrelationId bus_corr = ws::next_correlation_id();
   return dispatch_capture_or_core_route(req.method, path, query, req.body,
-                                        corr_id, bus_corr);
+                                        corr_id, bus_corr, req.received_at);
 }
 
 HttpResponse ApiDispatcher::dispatch_capture_or_core_route(
     std::string_view method, std::string_view path, std::string_view query,
-    std::string_view body, std::string_view corr_id,
-    ws::CorrelationId bus_corr) {
+    std::string_view body, std::string_view corr_id, ws::CorrelationId bus_corr,
+    std::chrono::steady_clock::time_point received_at) {
   const MatchedRoute route = match_route(path);
   auto require_method = [&](std::string_view expected, auto&& fn) {
     return (method == expected)
@@ -334,8 +338,13 @@ HttpResponse ApiDispatcher::dispatch_capture_or_core_route(
       }
       return method_not_allowed_response(method, path, corr_id);
     case RouteKind::Capture:
-      return require_method(
-          "POST", [&] { return handle_post_capture(body, corr_id, bus_corr); });
+      return require_method("POST", [&] {
+        return handle_post_capture(body, corr_id, bus_corr, received_at);
+      });
+    case RouteKind::CaptureCancel:
+      return require_method("POST", [&] {
+        return handle_post_capture_cancel(body, corr_id, bus_corr);
+      });
     case RouteKind::CapturesList:
       return require_method(
           "GET", [&] { return handle_get_captures(corr_id, bus_corr); });

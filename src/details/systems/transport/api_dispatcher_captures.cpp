@@ -4,14 +4,17 @@
 #include <systems/transport/transport_types.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <future>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -43,6 +46,52 @@ constexpr std::chrono::milliseconds kMaxDefaultCaptureTimeout{60000};
 constexpr std::chrono::milliseconds kCaptureWaitHeadroom{5000};
 constexpr std::chrono::milliseconds kCaptureWaitSlice{25};
 constexpr std::chrono::milliseconds kShutdownAbortGrace{1500};
+constexpr std::chrono::milliseconds kCancelAbortGrace{1500};
+
+// Counts one blocked capture request for as long as it is in scope.
+class WaitSlot {
+ public:
+  explicit WaitSlot(std::atomic<std::size_t>& count)
+      : count_(count),
+        position_(count.fetch_add(1U, std::memory_order_acq_rel) + 1U) {}
+  ~WaitSlot() { count_.fetch_sub(1U, std::memory_order_acq_rel); }
+
+  WaitSlot(const WaitSlot&) = delete;
+  WaitSlot& operator=(const WaitSlot&) = delete;
+  WaitSlot(WaitSlot&&) = delete;
+  WaitSlot& operator=(WaitSlot&&) = delete;
+
+  [[nodiscard]] std::size_t position() const noexcept { return position_; }
+
+ private:
+  std::atomic<std::size_t>& count_;
+  std::size_t position_;
+};
+
+[[nodiscard]] acq::CaptureError shutdown_capture_error() {
+  return acq::CaptureError{
+      .error = ws::make_error(acq::AcquisitionErrorCode::CaptureNotFound,
+                              std::string("Capture cancelled because the "
+                                          "daemon is shutting down"),
+                              std::string("acquisition")),
+      .upstream_domain = std::string("hardware"),
+      .upstream_code = std::string("CaptureAborted"),
+  };
+}
+
+// Takes the final result. During shutdown, withdrawn and unresolved captures
+// would otherwise ask the client to retry.
+[[nodiscard]] acq::CaptureResult final_capture_result(
+    const acq::CaptureSubmission& submission, bool shutting_down) {
+  auto result = submission.wait_for(std::chrono::milliseconds::zero());
+  if (shutting_down && !result.has_value()) {
+    const auto code = result.error().wire_code();
+    if (code == "QueueFull" || code == "CaptureTimeout") {
+      return std::unexpected(shutdown_capture_error());
+    }
+  }
+  return result;
+}
 
 [[nodiscard]] std::optional<std::int64_t> parse_i64_str(std::string_view sv) {
   if (sv.empty()) {
@@ -199,7 +248,8 @@ parse_envelope_query(std::string_view query) {
 
 acq::CaptureResult ApiDispatcher::await_capture(
     const acq::CaptureSubmission& submission,
-    std::optional<std::uint32_t> timeout_ms, ws::CorrelationId bus_corr) {
+    std::optional<std::uint32_t> timeout_ms, ws::CorrelationId bus_corr,
+    std::chrono::steady_clock::time_point start_deadline) {
   using Clock = std::chrono::steady_clock;
   if (!submission.valid()) {
     return submission.get();
@@ -216,7 +266,6 @@ acq::CaptureResult ApiDispatcher::await_capture(
     return res.has_value() && *res;
   };
 
-  const auto start_deadline = Clock::now() + config_.capture_start_timeout;
   const auto final_deadline =
       start_deadline + kCaptureWaitHeadroom +
       (timeout_ms.has_value() ? std::chrono::milliseconds(*timeout_ms)
@@ -251,15 +300,28 @@ acq::CaptureResult ApiDispatcher::await_capture(
       break;
     }
   }
-  return submission.wait_for(std::chrono::milliseconds::zero());
+  return final_capture_result(submission, shutdown_deadline.has_value());
 }
 
-HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
-                                                std::string_view corr_id,
-                                                ws::CorrelationId bus_corr) {
+HttpResponse ApiDispatcher::handle_post_capture(
+    std::string_view body, std::string_view corr_id, ws::CorrelationId bus_corr,
+    std::chrono::steady_clock::time_point received_at) {
   auto parsed = parse_capture_request(body);
   if (!parsed.has_value()) {
     return error_response(map_transport_error(parsed.error()), corr_id);
+  }
+  if (shutting_down_.load(std::memory_order_acquire)) {
+    return error_response(map_capture_error(shutdown_capture_error()), corr_id);
+  }
+
+  const WaitSlot slot(waiting_captures_);
+  const auto start_deadline = received_at + config_.capture_start_timeout;
+  if (slot.position() > config_.max_waiting_captures ||
+      std::chrono::steady_clock::now() >= start_deadline) {
+    return acquisition_error_response(
+        acq::AcquisitionErrorCode::QueueFull,
+        "Too many captures are waiting for the oscilloscope; retry shortly",
+        corr_id);
   }
 
   const std::optional<std::uint32_t> timeout_ms = parsed->timeout_ms;
@@ -284,7 +346,8 @@ HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
   }
 
   const acq::CaptureSubmission& submission = **sub_bus;
-  auto cap_res = await_capture(submission, timeout_ms, bus_corr);
+  auto cap_res =
+      await_capture(submission, timeout_ms, bus_corr, start_deadline);
   if (!cap_res.has_value()) {
     return error_response(map_capture_error(cap_res.error()), corr_id);
   }
@@ -292,6 +355,49 @@ HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
     cap_res->deduplicated = true;
   }
   return json_ok(build_capture_response_json(*cap_res), corr_id);
+}
+
+HttpResponse ApiDispatcher::handle_post_capture_cancel(
+    std::string_view body, std::string_view corr_id,
+    ws::CorrelationId bus_corr) {
+  auto parsed = parse_cancel_capture_request(body);
+  if (!parsed.has_value()) {
+    return error_response(map_transport_error(parsed.error()), corr_id);
+  }
+
+  bool accepted = false;
+  const auto deadline = std::chrono::steady_clock::now() + kCancelAbortGrace;
+  while (true) {
+    const auto res = bus_.send_request<acq::CancelCapture::Response>(
+        *parsed, make_cmd_options(bus_corr), config_.metadata_timeout);
+    if (!res.has_value()) {
+      return error_response(map_bus_error(res.error(), "acquisition"), corr_id);
+    }
+    if (*res == acq::CancelCaptureOutcome::NotOwner) {
+      return error_response(
+          map_hardware_error(ws::make_error(
+              ws::systems::hardware::HardwareErrorCode::LeaseNotOwned,
+              std::string("Capture belongs to a different holder_id"),
+              std::string("hardware"))),
+          corr_id);
+    }
+    if (*res == acq::CancelCaptureOutcome::NotFound && !accepted) {
+      return acquisition_error_response(
+          acq::AcquisitionErrorCode::CaptureNotFound,
+          "No queued or running capture has request_id '" + parsed->request_id +
+              "'",
+          corr_id);
+    }
+    accepted = true;
+    // Repeated because an abort sent while the capture is being armed is lost.
+    if (*res != acq::CancelCaptureOutcome::Aborting ||
+        std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+    std::this_thread::sleep_for(kCaptureWaitSlice);
+  }
+  return json_ok({{"request_id", parsed->request_id}, {"accepted", true}},
+                 corr_id);
 }
 
 HttpResponse ApiDispatcher::handle_get_captures(std::string_view corr_id,

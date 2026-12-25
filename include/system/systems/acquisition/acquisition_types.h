@@ -928,6 +928,26 @@ struct CancelQueuedCapture {
   [[nodiscard]] bool operator==(const CancelQueuedCapture&) const = default;
 };
 
+enum class CancelCaptureOutcome : std::uint8_t {
+  NotFound,   // No queued or running capture has this request_id.
+  NotOwner,   // The capture belongs to a different holder_id.
+  Withdrawn,  // Still queued; it will not run.
+  Aborting,   // Running; an abort was sent to the hardware.
+};
+
+// Cancels the capture submitted with request_id on behalf of its caller. Its
+// submission (and any attached retries) fails with CaptureAborted. An abort can
+// miss a capture that is just being armed, so callers repeat the request until
+// it stops returning Aborting.
+struct CancelCapture {
+  using Response = CancelCaptureOutcome;
+
+  std::string request_id;
+  std::optional<std::string> holder_id = std::nullopt;
+
+  [[nodiscard]] bool operator==(const CancelCapture&) const = default;
+};
+
 struct GetCaptureEnvelope {
   using Response = AcquisitionResult<EnvelopePayload>;
 

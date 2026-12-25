@@ -14,6 +14,8 @@
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/local/stream_protocol.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -106,8 +108,10 @@ struct CoreFixture {
     tx::TransportSystemOptions opts;
     opts.auth_token_override = std::string();
     opts.enable_portmap = false;
-    opts.enable_uds = false;
-    opts.tier1_overrides_json = nlohmann::json{{"http_port", 0}}.dump();
+    opts.tier1_overrides_json =
+        nlohmann::json{{"http_port", 0},
+                       {"uds_path", (root / "s.sock").string()}}
+            .dump();
     auto sys = std::make_unique<tx::TransportSystem>(bus, std::move(opts));
     REQUIRE(sys->initialize(root / "config/systems/transport.json", "{}")
                 .has_value());
@@ -140,6 +144,18 @@ struct CoreFixture {
       [&got](const boost::system::error_code&, std::size_t n) { got = n; });
   ioc.run_for(std::chrono::seconds(3));
   out.resize(got);
+  return out;
+}
+
+// Reads one response until the server closes the connection (or 3 s).
+template <typename SocketT>
+[[nodiscard]] std::string read_until_closed(asio::io_context& ioc,
+                                            SocketT& sock) {
+  std::string out;
+  asio::async_read(sock, asio::dynamic_buffer(out),
+                   [](const boost::system::error_code&, std::size_t) {});
+  ioc.restart();
+  ioc.run_for(std::chrono::seconds(3));
   return out;
 }
 
@@ -222,8 +238,9 @@ TEST_CASE("Resilience 1: non-UTF-8 request bytes get an error response",
   REQUIRE(transport->stop().has_value());
 }
 
-TEST_CASE("Resilience 2: stop() aborts running and queued HTTP captures",
-          "[security][transport]") {
+TEST_CASE(
+    "Resilience 2: stop() aborts waiting captures and tells their clients",
+    "[security][transport]") {
   CoreFixture core;
   core.driver->set_inject_timeout(true);
   auto transport = core.start_transport();
@@ -235,16 +252,32 @@ TEST_CASE("Resilience 2: stop() aborts running and queued HTTP captures",
       std::to_string(body.size()) + "\r\n\r\n" + body;
   asio::io_context ioc;
   std::vector<tcp::socket> clients;
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 2; ++i) {
     auto& sock = clients.emplace_back(ioc);
     sock.connect(tcp::endpoint(asio::ip::address_v4::loopback(), port));
     asio::write(sock, asio::buffer(request));
   }
+  asio::local::stream_protocol::socket uds_client(ioc);
+  uds_client.connect(
+      asio::local::stream_protocol::endpoint((core.root / "s.sock").string()));
+  asio::write(uds_client, asio::buffer(request));
   REQUIRE(core.wait_until_capturing());
+  std::this_thread::sleep_for(milliseconds(100));
 
   const auto t0 = Clock::now();
   REQUIRE(transport->stop().has_value());
   CHECK(since(t0) < milliseconds(2000));
+  std::vector<std::string> replies;
+  replies.reserve(clients.size() + 1U);
+  for (auto& sock : clients) {
+    replies.push_back(read_until_closed(ioc, sock));
+  }
+  replies.push_back(read_until_closed(ioc, uds_client));
+  for (const auto& reply : replies) {
+    CAPTURE(reply);
+    CHECK(reply.starts_with("HTTP/1.1 499"));
+    CHECK(reply.contains("CaptureAborted"));
+  }
 
   // The same instance must serve captures again after a restart.
   core.driver->set_inject_timeout(false);
@@ -334,4 +367,77 @@ TEST_CASE("Resilience 4: accept loop idles and recovers when fds run out",
 
   CHECK(send_raw(port, status_request()).starts_with("HTTP/1.1 200"));
   REQUIRE(transport->stop().has_value());
+}
+
+TEST_CASE("Resilience 5: waiting captures are limited and cancellable",
+          "[security][transport]") {
+  CoreFixture core;
+  core.driver->set_inject_timeout(true);
+  const DispatcherFixture api(core.bus, {});
+  const auto capture_async = [&api](const std::string& id,
+                                    const std::string& extra = "") {
+    return std::async(std::launch::async, [&api, id, extra]() {
+      return api.send("POST", "/api/v1/capture",
+                      R"({"timeout_ms":20000,"persist":false,"request_id":")" +
+                          id + "\"" + extra + "}");
+    });
+  };
+  const auto cancel = [&api](const std::string& body) {
+    return api.send("POST", "/api/v1/capture/cancel", body);
+  };
+  const auto code_of = [](const dtx::HttpResponse& res) {
+    return nlohmann::json::parse(res.body).at("code").get<std::string>();
+  };
+
+  auto running = capture_async("run");
+  REQUIRE(core.wait_until_capturing());
+  auto owned = capture_async("owned", R"(,"holder_id":"alice")");
+  std::vector<std::future<dtx::HttpResponse>> queued;
+  queued.push_back(capture_async("q-1"));
+  queued.push_back(capture_async("q-2"));
+
+  // Wait for all four to be admitted: the fifth is then refused at once.
+  std::this_thread::sleep_for(milliseconds(200));
+  const auto t0 = Clock::now();
+  const auto refused =
+      api.send("POST", "/api/v1/capture", R"({"persist":false})");
+  CHECK(refused.status == 503);
+  CHECK(code_of(refused) == "QueueFull");
+  CHECK(api.send("GET", "/api/v1/status").status == 200);
+  CHECK(since(t0) < milliseconds(500));
+
+  CHECK(cancel("{}").status == 400);
+  CHECK(cancel(R"({"request_id":"nope"})").status == 404);
+  CHECK(cancel(R"({"request_id":"owned"})").status == 403);
+  CHECK(cancel(R"({"request_id":"owned","holder_id":"bob"})").status == 403);
+  CHECK(cancel(R"({"request_id":"owned","holder_id":"alice"})").status == 200);
+  CHECK(cancel(R"({"request_id":"q-1"})").status == 200);
+  for (auto* fut : {&owned, &queued.front()}) {
+    const auto res = fut->get();
+    CHECK(res.status == 499);
+    CHECK(code_of(res) == "CaptureAborted");
+  }
+
+  // Cancelling the running capture must leave the queued one untouched.
+  CHECK(cancel(R"({"request_id":"run"})").status == 200);
+  const auto aborted = running.get();
+  CHECK(aborted.status == 499);
+  CHECK(code_of(aborted) == "CaptureAborted");
+  REQUIRE(core.wait_until_capturing());
+  std::this_thread::sleep_for(milliseconds(100));
+  CHECK(queued[1].wait_for(milliseconds(0)) == std::future_status::timeout);
+  CHECK(cancel(R"({"request_id":"q-2"})").status == 200);
+  CHECK(queued[1].get().status == 499);
+
+  // A request that already waited too long for a worker is not started.
+  core.driver->set_inject_timeout(false);
+  dtx::HttpRequest late;
+  late.channel = dtx::RequestChannel::Uds;
+  late.method = "POST";
+  late.target = "/api/v1/capture";
+  late.body = "{}";
+  late.received_at = Clock::now() - std::chrono::seconds(6);
+  CHECK(api.dispatcher->dispatch(late).status == 503);
+  CHECK(api.send("POST", "/api/v1/capture", R"({"request_id":"run"})").status ==
+        200);
 }

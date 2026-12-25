@@ -1755,14 +1755,19 @@ struct AcquisitionSystem::Impl {
         correlation_id);
   }
 
-  void send_hardware_abort_capture(std::string_view reason) const {
+  void send_hardware_abort_capture(
+      std::string_view reason,
+      std::optional<std::string> request_id = std::nullopt) const {
     if (bus.is_stopped()) {
       return;
     }
     ws::CommandOptions opts;
     opts.source = std::string(kSystemName);
     const auto res = bus.send_command(
-        ws::systems::hardware::AbortCapture{.reason = std::string(reason)},
+        ws::systems::hardware::AbortCapture{
+            .reason = std::string(reason),
+            .request_id = std::move(request_id),
+        },
         std::move(opts));
     if (!res.has_value()) {
       (void)res.error().code;
@@ -1799,10 +1804,17 @@ struct AcquisitionSystem::Impl {
         }
         job = std::move(capture_queue.front());
         capture_queue.pop_front();
+        running_request_id = job.req.request_id;
+        running_holder_id = job.req.holder_id;
       }
 
       auto res = execute_new_capture(job.req, job.settings_snapshot,
                                      job.correlation_id);
+      {
+        std::scoped_lock lk(capture_queue_mutex);
+        running_request_id.reset();
+        running_holder_id.reset();
+      }
       if (!res.has_value()) {
         fail_capture_job(job, res.error());
         continue;
@@ -1972,6 +1984,42 @@ struct AcquisitionSystem::Impl {
                          "Capture was not started because the oscilloscope is "
                          "busy with another capture; retry shortly")));
     return true;
+  }
+
+  [[nodiscard]] CancelCaptureOutcome handle_cancel_capture(
+      const CancelCapture& req) {
+    std::optional<CaptureJob> job;
+    {
+      std::scoped_lock lk(capture_queue_mutex);
+      const auto it =
+          std::ranges::find_if(capture_queue, [&req](const CaptureJob& queued) {
+            return queued.req.request_id == req.request_id;
+          });
+      const bool running = running_request_id == req.request_id;
+      if (it == capture_queue.end() && !running) {
+        return CancelCaptureOutcome::NotFound;
+      }
+      const auto& owner = running ? running_holder_id : it->req.holder_id;
+      if (owner.has_value() && owner != req.holder_id) {
+        return CancelCaptureOutcome::NotOwner;
+      }
+      if (!running) {
+        job.emplace(std::move(*it));
+        capture_queue.erase(it);
+      }
+    }
+    if (!job.has_value()) {
+      send_hardware_abort_capture("cancelled by caller", req.request_id);
+      return CancelCaptureOutcome::Aborting;
+    }
+    fail_capture_job(*job, CaptureError{
+                               .error = make_acq_error(
+                                   AcquisitionErrorCode::CaptureNotFound,
+                                   "Capture was cancelled before it started"),
+                               .upstream_domain = std::string("hardware"),
+                               .upstream_code = std::string("CaptureAborted"),
+                           });
+    return CancelCaptureOutcome::Withdrawn;
   }
 
   // -------------------------------------------------------------------------
@@ -2695,6 +2743,14 @@ struct AcquisitionSystem::Impl {
         !r.has_value()) {
       return r;
     }
+    if (auto r = add(bus.register_request_handler<CancelCapture>(
+            wrk_ep,
+            [this](const CancelCapture& req) -> CancelCaptureOutcome {
+              return handle_cancel_capture(req);
+            }));
+        !r.has_value()) {
+      return r;
+    }
     if (auto r = add(bus.register_request_handler<CapturePreviewFrame>(
             prv_ep,
             [this](const CapturePreviewFrame& req, ws::CorrelationId corr)
@@ -2942,6 +2998,8 @@ struct AcquisitionSystem::Impl {
   std::condition_variable capture_queue_cv;
   std::deque<CaptureJob> capture_queue;
   std::uint64_t last_submission_id = 0;
+  std::optional<std::string> running_request_id;
+  std::optional<std::string> running_holder_id;
   bool capture_worker_stopping = false;
   bool capture_worker_exited = true;
   std::jthread capture_worker_thread;

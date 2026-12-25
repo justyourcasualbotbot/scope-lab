@@ -29,6 +29,9 @@ struct HttpRequest {
   std::string correlation_id_header;
   std::string content_type_header;
   std::string body;
+  // Set when the server hands the request over, before it waits for a worker.
+  std::chrono::steady_clock::time_point received_at =
+      std::chrono::steady_clock::now();
 };
 
 struct HttpResponse {
@@ -46,15 +49,18 @@ struct ApiDispatcherConfig {
   std::uint64_t max_request_body_bytes = 1048576;
   std::chrono::milliseconds metadata_timeout{5000};
   std::chrono::milliseconds analysis_timeout{15000};
-  // A capture that has not started within this time is withdrawn, so a client
-  // that was told it failed never has it run later.
+  // A capture that has not started within this time of arriving is withdrawn,
+  // so a client that was told it failed never has it run later.
   std::chrono::milliseconds capture_start_timeout{5000};
+  // Captures block a server worker while they wait. Keep this below the worker
+  // count of either server so other routes always have a free worker.
+  std::size_t max_waiting_captures = 4;
   ClockNowFn clock_now;
   std::function<std::string()> app_status_json_provider;
   std::function<std::size_t()> active_ws_clients_provider;
 };
 
-// Transport-agnostic HTTP/UDS REST API v1 dispatcher mapping all 17
+// Transport-agnostic HTTP/UDS REST API v1 dispatcher mapping all 18
 // /api/v1/* endpoints onto ws::Bus commands with AuthMiddleware enforcement,
 // strict JSON schema validation, structured upstream error preservation, and
 // zero socket dependencies.
@@ -91,12 +97,17 @@ class ApiDispatcher {
                                                std::string_view body,
                                                std::string_view corr_id,
                                                ws::CorrelationId bus_corr);
-  [[nodiscard]] HttpResponse handle_post_capture(std::string_view body,
-                                                 std::string_view corr_id,
-                                                 ws::CorrelationId bus_corr);
+  [[nodiscard]] HttpResponse handle_post_capture(
+      std::string_view body, std::string_view corr_id,
+      ws::CorrelationId bus_corr,
+      std::chrono::steady_clock::time_point received_at);
+  [[nodiscard]] HttpResponse handle_post_capture_cancel(
+      std::string_view body, std::string_view corr_id,
+      ws::CorrelationId bus_corr);
   [[nodiscard]] ws::systems::acquisition::CaptureResult await_capture(
       const ws::systems::acquisition::CaptureSubmission& submission,
-      std::optional<std::uint32_t> timeout_ms, ws::CorrelationId bus_corr);
+      std::optional<std::uint32_t> timeout_ms, ws::CorrelationId bus_corr,
+      std::chrono::steady_clock::time_point start_deadline);
   [[nodiscard]] HttpResponse handle_get_captures(std::string_view corr_id,
                                                  ws::CorrelationId bus_corr);
   [[nodiscard]] HttpResponse handle_get_capture_metadata(
@@ -133,7 +144,8 @@ class ApiDispatcher {
   [[nodiscard]] HttpResponse dispatch_capture_or_core_route(
       std::string_view method, std::string_view path, std::string_view query,
       std::string_view body, std::string_view corr_id,
-      ws::CorrelationId bus_corr);
+      ws::CorrelationId bus_corr,
+      std::chrono::steady_clock::time_point received_at);
 
   [[nodiscard]] std::chrono::steady_clock::time_point now() const;
 
@@ -144,6 +156,7 @@ class ApiDispatcher {
   std::chrono::steady_clock::time_point started_at_;
   mutable std::mutex config_mutex_;
   std::atomic<bool> shutting_down_{false};
+  std::atomic<std::size_t> waiting_captures_{0};
 };
 
 }  // namespace ws::details::transport

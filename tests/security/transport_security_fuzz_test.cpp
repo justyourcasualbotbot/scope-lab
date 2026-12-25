@@ -1636,6 +1636,9 @@ TEST_CASE(
     REQUIRE(auth_res.has_value());
     ws::details::transport::ApiDispatcherConfig disp_cfg;
     disp_cfg.node_id = "nonblock-node";
+    // More captures than io_context threads, beyond the default limit.
+    constexpr int kSlowCaptures = 6;
+    disp_cfg.max_waiting_captures = kSlowCaptures;
     ws::details::transport::ApiDispatcher dispatcher(bus, *auth_res, disp_cfg);
 
     ws::details::transport::BeastServerConfig srv_cfg;
@@ -1658,7 +1661,6 @@ TEST_CASE(
     ws.read(ws_buf);
     ws_buf.consume(ws_buf.size());
 
-    constexpr int kSlowCaptures = 6;
     std::vector<std::thread> slow_clients;
     std::atomic<int> completed_captures{0};
     slow_clients.reserve(kSlowCaptures);

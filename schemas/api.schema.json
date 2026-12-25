@@ -12,6 +12,8 @@
     "update_hardware_config_request": { "$ref": "#/definitions/UpdateHardwareConfigRequest" },
     "update_hardware_config_response": { "$ref": "#/definitions/UpdateHardwareConfigResponse" },
     "capture_request": { "$ref": "#/definitions/CaptureRequest" },
+    "cancel_capture_request": { "$ref": "#/definitions/CancelCaptureRequest" },
+    "cancel_capture_response": { "$ref": "#/definitions/CancelCaptureResponse" },
     "capture_response": { "$ref": "#/definitions/CaptureResponse" },
     "capture_list_response": { "$ref": "#/definitions/CaptureListResponse" },
     "capture_metadata_response": { "$ref": "#/definitions/CaptureMetadataResponse" },
@@ -233,6 +235,28 @@
         "holder_id": { "type": "string", "minLength": 1 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "persist": { "type": "boolean" }
+      }
+    },
+    "CancelCaptureRequest": {
+      "title": "CancelCaptureRequest",
+      "description": "Request payload for POST /api/v1/capture/cancel. holder_id must match the capture's holder_id when it has one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id"],
+      "properties": {
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "holder_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "CancelCaptureResponse": {
+      "title": "CancelCaptureResponse",
+      "description": "Response payload for POST /api/v1/capture/cancel. The outcome is reported on the capture request itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_id", "accepted"],
+      "properties": {
+        "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accepted": { "type": "boolean", "enum": [true] }
       }
     },
     "CaptureResponse": {

@@ -657,11 +657,15 @@ struct HardwareSystem::Impl {
           correlation_id);
     };
 
+    set_active_request_id(req.request_id);
     auto cap_res = worker_ref->execute_block_capture(
         req.target, req.config_override, effective_timeout,
         std::move(on_override_applied));
+    set_active_request_id({});
     if (!cap_res.has_value()) {
-      record_recoverable_error(cap_res.error());
+      if (cap_res.error().code != HardwareErrorCode::CaptureAborted) {
+        record_recoverable_error(cap_res.error());
+      }
       return fail(std::move(cap_res.error()));
     }
 
@@ -738,15 +742,26 @@ struct HardwareSystem::Impl {
     return *cap_res;
   }
 
-  void handle_abort_capture(const AbortCapture& /*cmd*/) const {
+  void set_active_request_id(std::string_view request_id) {
+    std::scoped_lock lk(active_request_mutex);
+    active_request_id = request_id;
+  }
+
+  void handle_abort_capture(const AbortCapture& cmd) const {
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     {
       std::scoped_lock lk(state_mutex);
       worker_ref = worker;
     }
-    if (worker_ref) {
-      worker_ref->request_abort_active_capture();
+    if (!worker_ref) {
+      return;
     }
+    // Held across the abort so a targeted abort cannot reach the next capture.
+    std::scoped_lock lk(active_request_mutex);
+    if (cmd.request_id.has_value() && *cmd.request_id != active_request_id) {
+      return;
+    }
+    worker_ref->request_abort_active_capture();
   }
 
   [[nodiscard]] HardwareResult<void> handle_start_preview(
@@ -1313,6 +1328,9 @@ struct HardwareSystem::Impl {
   ws::ConfigSchema schema;
 
   mutable std::mutex state_mutex;
+  // request_id of the block capture currently inside the worker.
+  mutable std::mutex active_request_mutex;
+  std::string active_request_id;
   bool initialized = false;
   bool started = false;
   bool stopping = false;

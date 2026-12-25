@@ -57,6 +57,9 @@ class BeastServer {
   BeastServer& operator=(BeastServer&&) = delete;
 
   [[nodiscard]] ws::systems::transport::TransportResult<void> start();
+  // Makes every response from now on the last one of its connection. Call this
+  // before releasing blocked handlers, so their responses survive stop().
+  void begin_stop() noexcept;
   void stop();
 
   [[nodiscard]] bool is_running() const noexcept;
