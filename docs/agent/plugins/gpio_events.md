@@ -76,7 +76,7 @@ auto res = ws::systems::analysis::run_analysis_sync(bus, ws::systems::analysis::
 // Or direct plugin execution: auto ctx = ws::systems::analysis::PluginExecutionContext::for_full_capture(view);
 ```
 
-### `scope-cli analyze` *(Planned CLI Syntax)*
+### `scope-cli analyze`
 
 ```bash
 # Hardware MSO pins D0, D3, D8
@@ -86,7 +86,7 @@ scope-cli analyze gpio_burst --plugin gpio_events --params '{"source":"digital",
 scope-cli analyze gpio_burst --plugin gpio_events --params '{"source":"analog","channel":"A","v_low":1.0,"v_high":2.0}'
 ```
 
-### `POST /api/v1/analyze` *(Planned / Upcoming Wire Contract — not yet live on `127.0.0.1:20700`; `schemas/api.schema.json#/definitions/AnalyzeRequest`)*
+### `POST /api/v1/analyze` (`schemas/api.schema.json#/definitions/AnalyzeRequest`)
 
 Digital MSO mode:
 

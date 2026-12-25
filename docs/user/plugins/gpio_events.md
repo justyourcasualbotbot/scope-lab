@@ -53,7 +53,7 @@ Pass a JSON object in `params`. Unknown keys and mismatched mode parameters (suc
 
 ## Example Usage
 
-> **Note:** HTTP and CLI endpoints below reflect the [API Projection](../../api_projection.md); the `scoped` HTTP server and `scope-cli` executable are coming soon.
+> See the [Command-Line Guide](../operation/cli-guide.md) and the [API Projection](../../api_projection.md) for all options.
 
 ### Hardware MSO Pins (`POST /api/v1/analyze`)
 
@@ -88,7 +88,7 @@ Extract noise-immune logic events from analog channel `A` with `1.0 V` / `2.0 V`
 }
 ```
 
-### CLI *(Upcoming Syntax)*
+### CLI
 
 ```bash
 # Inspect specific MSO pins

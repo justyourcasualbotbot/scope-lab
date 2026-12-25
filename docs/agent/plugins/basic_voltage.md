@@ -43,13 +43,13 @@ auto res = ws::systems::analysis::run_analysis_sync(bus, ws::systems::analysis::
 // Or direct plugin execution: auto ctx = ws::systems::analysis::PluginExecutionContext::for_full_capture(view);
 ```
 
-### `scope-cli analyze` *(Planned CLI Syntax)*
+### `scope-cli analyze`
 
 ```bash
 scope-cli analyze <capture_id> --plugin basic_voltage --params '{"channel":"A"}'
 ```
 
-### `POST /api/v1/analyze` *(Planned / Upcoming Wire Contract — not yet live on `127.0.0.1:20700`; `schemas/api.schema.json#/definitions/AnalyzeRequest`)*
+### `POST /api/v1/analyze` (`schemas/api.schema.json#/definitions/AnalyzeRequest`)
 
 ```json
 {"capture_id":"analog_sine_clipped","plugin":"basic_voltage","params":{"channel":"A"}}

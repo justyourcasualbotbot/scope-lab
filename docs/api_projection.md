@@ -69,6 +69,25 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 - `GET /api/v1/captures/{id}/envelope` returns min/max envelopes only. Add `transitions=true` for `digital_rle`, the list of digital level changes. It holds at most 16,384 entries; `digital_rle_truncated: true` means it covers only the start of the window, so request a shorter window for the rest.
 - `POST /api/v1/analyze` and `GET /api/v1/captures/{id}/envelope`: client timeout `15 s` (cancellable via `AbortController` on browser zoom/pan).
 
+### Raw Capture File (`.bin`)
+`GET /api/v1/captures/{id}/raw?part=bin` returns the file that `scoped` saves as `<capture_id>.bin` (`bin_format: "soa_int16_le_v1"`). All fields are little-endian.
+
+| Offset | Type | Field | Description |
+|---|---|---|---|
+| `0` | `char[8]` | `magic` | `SCOPBIN1` |
+| `8` | `uint32` | `version` | `1` |
+| `12` | `uint32` | `header_size` | `64` |
+| `16` | `uint64` | `num_samples` | Samples per channel |
+| `24` | `uint64` | `plane_stride_bytes` | Distance between channel blocks (`2 * num_samples`, rounded up to a multiple of 64) |
+| `32` | `uint32` | `analog_channel_mask` | Bit 0 = `A` … bit 3 = `D` |
+| `36` | `uint32` | `digital_port_mask` | Bit 0 = `PORT0`, bit 1 = `PORT1` |
+| `40` | `uint8` | `resolution_bits` | ADC resolution |
+| `48` | `uint64` | `trigger_index` | Sample index of the trigger (`t = 0`) |
+
+- After the header comes one block of `num_samples` `int16` values per enabled channel: analog `A`–`D`, then `PORT0` and `PORT1`. Each block starts at `64 + n * plane_stride_bytes`.
+- Analog volts: `raw * volts_per_count + offset_volts`, with the `ChannelScale` from the JSON sidecar.
+- Digital samples hold the port's 8 pins in bits 0–7, lowest pin first.
+
 ---
 
 ## 3. Idempotency, Revision Safety & Control Arbitration

@@ -51,7 +51,7 @@ Pass a JSON object in `params` (all fields are optional; defaults measure channe
 
 ## Example Usage
 
-> **Note:** HTTP and CLI endpoints below reflect the [API Projection](../../api_projection.md); the `scoped` HTTP server and `scope-cli` executable are coming soon.
+> See the [Command-Line Guide](../operation/cli-guide.md) and the [API Projection](../../api_projection.md) for all options.
 
 ### Single-Channel PWM Measurement (`POST /api/v1/analyze`)
 
@@ -82,7 +82,7 @@ Measure how much channel `B` lags channel `A`:
 }
 ```
 
-### CLI *(Upcoming Syntax)*
+### CLI
 
 ```bash
 # Single-channel 20%-80% rise/fall timing

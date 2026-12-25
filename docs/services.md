@@ -1,7 +1,7 @@
 # scope-lab — Services & Resources Register
 
 **Status:** finalized for Doc 2 (`docs/project_understanding.md`) — update as new services/hardware are added.
-**Current state on `dev`:** `scoped` (`scope-lab-api`) builds and serves the API with the mock driver: `build/debug/scoped --driver mock`. The browser UI is still a placeholder (`scripts/dev_ui.sh`, `scope-lab-dev-ui` on `127.0.0.1:20710`). `scope-cli` (`scope-lab-cli`) arrives in Task `2.2.2`.
+**Current state on `dev`:** `scoped` (`scope-lab-api`) builds and serves the API with the mock driver: `build/debug/scoped --driver mock`. The browser UI is still a placeholder (`scripts/dev_ui.sh`, `scope-lab-dev-ui` on `127.0.0.1:20710`). `scope-cli` (`scope-lab-cli`) is built next to it: `build/debug/scope-cli status`.
 **Scope:** single source of truth for services, network bindings, and hardware/device resource allocations.
 **Port manager:** `portmap` (`justyourcasualbotbot/ops-toolkit`) — mandatory for all host/Docker-published/tunnel TCP ports; wrapper at `scripts/portmap.sh` (never vendored).
 **Secrets rule:** never record passwords, API keys, or tokens here — name the env var or secret key only.
@@ -11,7 +11,7 @@
 | Service | Kind | Runtime / Host | Purpose | Depends on | Status |
 |---|---|---|---|---|---|
 | `scope-lab-api` (`scoped`) | C++23 daemon (Boost.Asio/Beast HTTP/HTTPS + binary WS + UDS) | Always on USB scope host (Host Linux for Phase 4 hardware; `$WS_ROOT/ws-workspaces/cpp23-web` for offline/CI `MockDriver`) | Owns exclusive USB oscilloscope access, capture/decimation engine, plugin execution, transport-agnostic `ApiDispatcher`, `AuthMiddleware`, static browser UI serving | `picoscope-hw` (when `PicoDriver` enabled) | implemented with `MockDriver` (real hardware in Phase 4) |
-| `scope-lab-cli` (`scope-cli`, alias `scope`) | C++23 CLI executable | Scope host OR remote agent server / `cpp23-web` | Token-efficient agent/human CLI via `--unix` (`SCOPED_UNIX`), `--url` (`SCOPED_URL`), or `~/.config/scoped/cli.json` profiles | `scope-lab-api` | planned |
+| `scope-lab-cli` (`scope-cli`, alias `scope`) | C++23 CLI executable | Scope host OR remote agent server / `cpp23-web` | Token-efficient agent/human CLI via `--unix` (`SCOPED_UNIX`), `--url` (`SCOPED_URL`), or `~/.config/scoped/cli.json` profiles | `scope-lab-api` | implemented |
 | `scope-lab-dev-ui` | Vite + TypeScript + SolidJS dev server | `$WS_ROOT/ws-workspaces/cpp23-web` | Hot-reload browser UI development server (production UI is built to static assets served directly by `scope-lab-api`) | `scope-lab-api` | scaffold (`scripts/dev_ui.sh`; placeholder UI only) |
 | `picoscope-hw` | USB hardware instrument | Host USB (`/dev/bus/usb`, `/opt/picoscope/lib/libps5000a`) | PicoScope 5444D MSO (4 analog FlexRes ch + 16 MSO digital ch + AWG) | Host USB + `/opt/picoscope/lib` + udev rule | planned (Phase 4) |
 

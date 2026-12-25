@@ -38,7 +38,7 @@ Pass a JSON object in `params` (or omit / pass `{}` to measure channel `A`). Unk
 
 ## Example Usage
 
-> **Note:** HTTP and CLI endpoints below reflect the [API Projection](../../api_projection.md); the `scoped` HTTP server and `scope-cli` executable are coming soon.
+> See the [Command-Line Guide](../operation/cli-guide.md) and the [API Projection](../../api_projection.md) for all options.
 
 ### REST API (`POST /api/v1/analyze`)
 
@@ -68,7 +68,7 @@ Restricting the measurement to a specific time window (`0` to `2 ms` after trigg
 }
 ```
 
-### CLI *(Upcoming Syntax)*
+### CLI
 
 ```bash
 scope-cli analyze cap-20261218-0001 --plugin basic_voltage --params '{"channel":"A"}'

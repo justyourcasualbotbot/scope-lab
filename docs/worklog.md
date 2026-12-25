@@ -652,3 +652,26 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Also fixed:** starting `scoped` twice made the second process take over and then delete the first one's `portmap` claim. The port is now checked before the registry is touched.
 - **Schemas:** `AppErrorCode` gained `InvalidArgument`, `SystemStartFailed`, and `SystemStopFailed`. The wire shapes needed no change: 33 live responses covering every JSON route and the 12 WebSocket event types seen match `schemas/`.
 - **Review:** Neon found 9 issues, all fixed. The main ones: `stop()` did not wake a thread in `wait_for_shutdown()`; the three new error codes were missing from the schemas; and `/api/v1/status` could briefly report `degraded` during startup.
+
+---
+
+## Task `2.2.2` — `scope-cli` & Daemon End-to-End Tests (`2026-12-26`)
+
+- **`cli/`:** `cli_profile` picks the daemon and the token, `cli_client` speaks HTTP over a Unix socket, TCP, or TLS, `cli_commands` maps commands to API calls. The client uses only the wire API and shares no code with the systems.
+- **Exit codes:** `0` success, `1` request failed, `2` bad arguments or connection settings, `3` daemon unreachable or connection lost. Errors have the same fields as API errors.
+- **Added beyond the plan:** `cancel` and `captures`, because the API has them and agents need them; `--set` on `capture`, because `config` must otherwise be complete; `--ca-cert`.
+- **Lost connections:** `capture` always sends a `request_id` and prints it when the reply is lost. Repeating the command with it returns the same capture.
+- **Concurrency:** `config --set` reads the configuration, changes it, and sends the revision it read, so it never overwrites someone else's change.
+- **Tokens:** a profile's token is used only with that profile's address, and no token is sent over plain HTTP to another machine.
+- **Tests:** `daemon_cli_e2e_test.cpp` runs the real binaries over a Unix socket, loopback HTTP, a relay that stands in for `ssh -R`, and LAN HTTPS. Every reply type is checked against `schemas/`; the checker fails on schema keywords it does not know.
+- **Documented:** the layout of the raw `.bin` file, which clients receive but no document described.
+
+## Task `2.2.3` — Packaging, Guides & Skills (`2026-12-26`)
+
+- **Package:** `scripts/package_release.sh` builds the new `release` preset (static C++ runtime) into a 3.7 MB archive that needs glibc 2.38 and OpenSSL 3. `scripts/install.sh` supports `--user`, `--system`, and `--cli-only`. Upgrades keep `user.config.json` and captures; `install_test.sh` checks this.
+- **Service:** one systemd unit; the installer adapts it for user services.
+- **Port registry:** `scoped` no longer warns about `portmap` when its wrapper script is absent, as in every installed package.
+- **Browser UI:** not in the package until `v0.2.0`, because it is still a placeholder.
+- **Guides and skills:** installation, overview, remote access, command line, agent workflow, `scope-ops`, `scope-plugin-author`.
+- **Rehearsed** with the installed package: a real SSH tunnel broken during a capture and recovered with `--request-id`, LAN mode, and each refusal in the troubleshooting table.
+- **Review (2.2.2 and 2.2.3):** Neon found 14 issues, all fixed. The main ones: `export` relied on the daemon alone to reject IDs that are paths; `--profile` could fall back to a `SCOPED_TOKEN` meant for another daemon; a failed export could leave files behind; the user service kept sandbox settings that need privileges; the installer depended on the caller's `umask`; and the test for a certificate with the wrong name never reached TLS.

@@ -9,9 +9,10 @@ For end-user documentation, see [User Documentation](../user/README.md). For AI 
 - **What builds today:**
   - C++23 system libraries: `ws::sys::config`, `ws::sys::hardware` (`MockDriver` only), `ws::sys::acquisition`, `ws::sys::analysis`, and `ws::sys::transport` (HTTP/HTTPS/WebSocket + `0660` UDS) plus the 3 Tier-1 measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`).
   - The `scoped` daemon at `build/<preset>/scoped`: `app/main.cpp` uses only `ws::App` from `include/user/user_api.h`, implemented in `src/app/`. After `scripts/build.sh debug`, run `build/debug/scoped --driver mock` from the project root (`--help` lists the flags).
+  - The command-line client `build/<preset>/scope-cli` (alias `scope`) from `cli/`. It uses only the wire API and shares no code with the systems. `tests/integration/daemon_cli_e2e_test.cpp` runs both real binaries and checks every reply against `schemas/`.
   - Benchmark binaries: `acquisition_bench` and `ws_encode_bench` (`build/<preset>/bench/`).
   - Phase 0 `ui/` SolidJS/Vite placeholder scaffold at [`ui/src/shell/bootstrap.tsx`](../../ui/src/shell/bootstrap.tsx).
-- **Not yet implemented:** `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
 - **Minimal 5-system wiring pattern on `ws::Bus`** (what `src/app/app_api.cpp` does; use it directly only in tests and harnesses):
   1. **Startup order:** Construct and initialize/start systems in order: `ConfigSystem` -> `HardwareSystem` -> `AcquisitionSystem` -> `AnalysisSystem` -> `TransportSystem`.
   2. **Tier-1 vs. Tier-2 overrides:** Load `config/app.config.json` (or `config/ci.config.json`) via `ConfigSystem::load_app_config(...)`. Pass Tier-1 system overrides via `*SystemOptions::tier1_overrides_json = config_sys.extract_tier1_overrides("<system>")` at construction, and pass Tier-2 user overrides via `sys.initialize(manifest->systems.at("<system>").config_path, config_sys.extract_system_overrides("<system>"))`.
@@ -114,6 +115,7 @@ All presets output to gitignored `build/<preset>/`:
 | `dev-tsan` | GCC 15.2.0, TSan (`-O1`, strictly separate from ASan) | All 7 MVP plugins `ON` (3 Tier-1 implemented) | `cpp23-web` |
 | `clang-tidy` | Clang 21.1.8 + `clang-tidy` warnings-as-errors | All 7 MVP plugins `ON` (3 Tier-1 implemented) | `cpp23-web` |
 | `bench-release` | GCC 15.2.0, `-O3 -flto=auto -DNDEBUG` | All 7 MVP plugins `ON` (3 Tier-1 implemented) + benchmarks | `cpp23-web` |
+| `release` | GCC 15.2.0, `-O3 -flto=auto -DNDEBUG`, static C++ runtime, stripped, no tests | All 7 MVP plugins `ON` (3 Tier-1 implemented); used by `scripts/package_release.sh` | `cpp23-web` |
 | `pico-release` | Host GCC/C++23, `-O3 -flto=auto -DNDEBUG` | `SCOPED_DRIVER_PICO=ON` (`/opt/picoscope`; **`PicoDriver` not yet implemented on `dev`** — `"driver": "pico"` fails `initialize()`) | Host-native Linux |
 
 ## Canonical Command Set
@@ -122,10 +124,11 @@ Invoke only these canonical wrappers (never raw `cmake`, `ctest`, `vite`, or `bi
 
 ```bash
 # C++23 daemon, CLI & benchmarks (offline presets auto-delegate into cpp23-web)
-scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | pico-release
+scripts/build.sh <preset>                           # debug | minimal | dev-asan | dev-tsan | clang-tidy | bench-release | release | pico-release
 scripts/test.sh <preset> [ctest-args...]            # incremental build, then CTest / Catch2 suites for <preset>
 scripts/lint.sh                                     # deps.json & path hygiene + clang-format --dry-run --Werror + clang-tidy preset
 scripts/bench.sh                                    # builds bench-release and runs tests/bench/
+scripts/package_release.sh                          # end-user archive -> build/package/ (preset release)
 scripts/clean.sh [preset]                           # removes build/<preset>/ (or all build/)
 scripts/portmap.sh <claim|release|list|get|check>   # host portmap 1.2+ wrapper
 
