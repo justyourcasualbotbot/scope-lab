@@ -13,6 +13,7 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/stream.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/asio/strand.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
@@ -754,8 +755,26 @@ struct BeastServer::Impl {
               }
             }
           }
-          if (!stopping.load(std::memory_order_acquire) &&
-              ec != asio::error::operation_aborted) {
+          if (stopping.load(std::memory_order_acquire) ||
+              ec == asio::error::operation_aborted) {
+            return;
+          }
+          if (ec && ec != asio::error::connection_aborted) {
+            schedule_accept_retry();
+            return;
+          }
+          start_accept();
+        }));
+  }
+
+  void schedule_accept_retry() {
+    if (!acceptor_strand.has_value()) {
+      return;
+    }
+    accept_retry_timer.expires_after(kAcceptRetryDelay);
+    accept_retry_timer.async_wait(
+        asio::bind_executor(*acceptor_strand, [this](beast::error_code ec) {
+          if (!ec) {
             start_accept();
           }
         }));
@@ -770,6 +789,7 @@ struct BeastServer::Impl {
   std::optional<asio::executor_work_guard<asio::io_context::executor_type>>
       work_guard;
   std::optional<asio::strand<asio::io_context::executor_type>> acceptor_strand;
+  asio::steady_timer accept_retry_timer{ioc};
   std::unique_ptr<ssl::context> tls_ctx;
   std::unique_ptr<tcp::acceptor> acceptor;
   std::vector<std::thread> workers;
@@ -881,7 +901,8 @@ TransportResult<void> BeastServer::start() {
 
   impl_->workers.reserve(kIoWorkerThreads);
   for (std::size_t i = 0; i < kIoWorkerThreads; ++i) {
-    impl_->workers.emplace_back([this]() { impl_->ioc.run(); });
+    impl_->workers.emplace_back(
+        [this]() { run_io_context_guarded(impl_->ioc); });
   }
   return {};
 }
@@ -894,7 +915,8 @@ void BeastServer::stop() {
 
   if (impl_->acceptor != nullptr && impl_->acceptor_strand.has_value()) {
     auto* acc_ptr = impl_->acceptor.get();
-    asio::post(*impl_->acceptor_strand, [acc_ptr]() {
+    asio::post(*impl_->acceptor_strand, [this, acc_ptr]() {
+      impl_->accept_retry_timer.cancel();
       boost::system::error_code ec;
       ec = acc_ptr->cancel(ec);
       ec = acc_ptr->close(ec);

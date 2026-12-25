@@ -7,6 +7,7 @@
 #include <boost/asio/any_io_executor.hpp>
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/buffer.hpp>
+#include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/beast/core.hpp>
@@ -14,6 +15,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/json_helpers.h"
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/api_error_mapper.h"
 #include "details/systems/transport/dispatch_worker_pool.h"
@@ -29,6 +33,26 @@ namespace ws::details::transport {
 
 inline constexpr std::size_t kRawStreamChunkBytes = 65536U;
 inline constexpr std::uint16_t kHttpStatusClientClosedRequest = 499U;
+// Pause before accepting again after a listener error such as EMFILE. The
+// pending connection stays in the backlog, so retrying at once would spin.
+inline constexpr std::chrono::milliseconds kAcceptRetryDelay{100};
+
+// Runs an io_context worker until it is out of work. A handler exception drops
+// that one operation instead of escaping the thread and terminating the
+// process.
+inline void run_io_context_guarded(boost::asio::io_context& ioc) {
+  while (true) {
+    try {
+      ioc.run();
+      return;
+    } catch (const std::exception& ex) {
+      std::cerr << "[transport] io worker caught exception: " << ex.what()
+                << '\n';
+    } catch (...) {
+      std::cerr << "[transport] io worker caught unknown exception\n";
+    }
+  }
+}
 
 template <typename Body>
 inline void set_beast_response_status(boost::beast::http::response<Body>& res,
@@ -101,7 +125,8 @@ make_beast_api_error_response(const MappedApiError& err,
   res.set(http::field::cache_control, "no-store");
   res.set("X-Correlation-Id", corr);
   res.keep_alive(keep_alive);
-  res.body() = serialize_api_error(err, corr).dump();
+  res.body() =
+      ws::details::common::dump_json_utf8_safe(serialize_api_error(err, corr));
   res.prepare_payload();
   return res;
 }

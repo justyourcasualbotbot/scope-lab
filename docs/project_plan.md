@@ -395,6 +395,7 @@
 - **Delivers:** `scoped` binary, `scope-cli` (+ `scope` symlink), full daemon+CLI integration suite, `.agents/skills/`, `docs/user/getting-started/`, `docs/user/operation/cli-guide.md`, `docs/agent/operation/`, and `tests/stage_2_2_user_test.md`.
 - **Depends on:** `2.1`.
 - **Stage context:**
+  - **Settle first:** Backlog items 5–12 under [Tech Debt & Follow-Up Backlog](#tech-debt--follow-up-backlog) change wire contracts or defaults that `scope-cli`, the skills, and the guides build on. Agree their outcome with the lead before Task `2.2.1` finalizes the schemas.
   - **4-artifact & 3-root include isolation:** `app/main.cpp` (~15–30 lines) includes **only** `<user_api.h>` and compiles with strictly 3 include roots (`include/user/`, `<build>/generated/include/user/`, and `ws::error` only) — zero `include/system/`, `ws::config`, or `ws::bus` headers may resolve (enforced by CMake include scoping and `cmake/generate_user_types.cmake`). `src/app/app_api.cpp` wires the 5 systems in initialization order (`config` -> `hardware` -> `acquisition` -> `analysis` -> `transport`) and stops them in reverse order after message-loop drain.
   - **`scope-cli` connection precedence:** CLI flags (`--unix`, `--url`, `--token`, `--token-file`, `--profile`) > env vars (`SCOPED_UNIX`, `SCOPED_URL`, `SCOPED_TOKEN`) > `~/.config/scoped/cli.json` named profiles > default local UDS fallback chain. Compact JSON on stdout (`--pretty` optional); structured JSON error on stderr + non-zero exit.
   - All SSH reverse-tunnel documentation uses `scope-lab`'s reserved `portmap` port **`20700`** and `/run/scoped/scoped.sock`.
@@ -728,7 +729,8 @@
 ### Open
 
 3. **Monolithic Phase 1 source & header files (>1,000 lines)**
-   - **Location:** `src/systems/acquisition/acquisition_system.cpp` (~3,390 L), `src/details/systems/acquisition/capture_store.cpp` (~2,109 L), `src/systems/config/config_system.cpp` (~1,923 L), `src/systems/hardware/hardware_system.cpp` (~1,816 L), `src/details/systems/hardware/device_profile.cpp` (~1,342 L), `src/details/systems/hardware/hardware_worker.cpp` (~1,171 L), `src/systems/analysis/analysis_system.cpp` (~1,113 L), `include/system/systems/acquisition/acquisition_types.h` (~1,011 L).
+   - **Location:** `src/systems/acquisition/acquisition_system.cpp` (~3,300 L), `src/details/systems/acquisition/capture_store.cpp` (~2,100 L), `src/systems/config/config_system.cpp` (~1,850 L), `src/systems/hardware/hardware_system.cpp` (~1,700 L), `src/details/systems/hardware/device_profile.cpp` (~1,340 L), `src/details/systems/hardware/hardware_worker.cpp` (~1,180 L), `src/details/systems/transport/beast_server.cpp` (~1,070 L), `include/system/systems/acquisition/acquisition_types.h` (~1,020 L), `tests/security/transport_security_fuzz_test.cpp` (~1,950 L).
+   - **Order:** Do items 8 and 13–15 first; they delete code these splits would otherwise move.
    - **Starting-Point Ideas:** Split by cohesive responsibility (e.g., config/hot-reload glue, `ws::Bus` handler registration, sidecar/binary I/O, driver lifecycle) to improve `clang-tidy`/LTO build times and narrow `CODEOWNERS` diffs.
    - **Trigger:** Opportunistic — only when a later phase needs substantial edits to that subsystem (e.g., `hardware` during Phase 4 `PicoDriver`).
 
@@ -736,3 +738,69 @@
    - **Location:** `tests/unit/`, `tests/integration/`, `tests/stage_*_user_test.md`.
    - **Starting-Point Ideas:** Audit for duplicated assertions across unit/integration suites and prune low-value or superseded tests whenever a subsystem is refactored, keeping edge-case, concurrency (TSan/ASan), and contract coverage intact.
    - **Trigger:** During any major subsystem split or Phase 2/3 milestone review.
+
+#### Added by the Pre-Gate-4B Audit (`2026-12-25`)
+
+Line savings are estimates from reading the code.
+
+**Settle in Task `2.2.1`, before `scope-cli` depends on them**
+
+5. **Envelope responses are dominated by digital transitions**
+   - **Evidence:** A 4 MS, 4A + 16D capture at 1,200 bins returned 839 KB of JSON, 701 KB of it `digital_rle`. The list is cut at `kMaxEnvelopeRleTransitions` (16,384) with no indication, so it can cover only the start of the window.
+   - **Starting-Point Ideas:** Make `digital_rle` opt-in on `/envelope` and add a truncation flag (`digital_compressor.h` already reports one).
+6. **Live preview has no owner**
+   - **Evidence:** Only tests and the Stage 2.1 harness send `StartPreviewStream`, so a daemon would never stream. The WS `subscribe` fields `preview_bins` and `channels` are accepted and ignored.
+   - **Starting-Point Ideas:** Start the stream with the first subscribed WS client and stop it with the last; implement the two fields or remove them from the schema.
+7. **`num_samples` on a capture permanently changes the active config**
+   - **Evidence:** `POST /capture {"num_samples":777}` left `GET /config` at 777 with `config_revision` bumped, which invalidates other clients' `expected_config_revision`.
+   - **Starting-Point Ideas:** Apply it to that capture only, or document it as a config change. Return `config_revision` in `CapturedBlockMetadata` instead of querying it separately.
+8. **Superseded hardware preview loop** (~300 L)
+   - **Location:** `StartPreview`/`StopPreview`/`PreviewFrameReady`, `HardwareWorker::run_preview_frame`, and their tests.
+   - **Evidence:** Nothing outside tests uses it. `preview_target_fps` controls only this loop, while the real stream uses a constant 30 fps.
+   - **Starting-Point Ideas:** Remove it together with item 6 and point the setting at the real stream.
+9. **Slow captures occupy the shared API workers**
+   - **Evidence:** 12 concurrent captures delayed `GET /status` by 2.5 s. In the Gate 4A rerun, 24 waiting captures delayed it by 5.8 s over TCP and 11.2 s over UDS, and one capture succeeded after 16 s, later than the documented client timeout. The 5 s start limit begins only once a worker picks up the request. No route cancels a running capture.
+   - **Starting-Point Ideas:** Give capture waits their own limit and reject the excess at once, count the start limit from request arrival, and add a cancel route on top of `CancelQueuedCapture` and `AbortCapture`.
+10. **Captures accumulate without limit, and idle memory is high**
+    - **Evidence:** A full capture is 48 MB, persisted by default, with no retention setting. The daemon holds 467 MB when idle because `SlabPool` zero-fills every slab at startup.
+    - **Starting-Point Ideas:** Add a size or count cap with oldest-first deletion; let the OS commit slab pages on first use.
+11. **Mock captures carry 2023 timestamps**
+    - **Evidence:** `MockDriverConfig::base_timestamp_ns` defaults to a fixed value, so after a restart new captures sort below older ones in `GET /captures`.
+    - **Starting-Point Ideas:** Default to the system clock and set the fixed base only in tests.
+12. **`scripts/test.sh` can run stale binaries**
+    - **Evidence:** It builds only when the preset has never been configured.
+    - **Starting-Point Ideas:** Always run the incremental build first.
+
+**Code reduction**
+
+13. **Capture config is parsed twice** (~500 L)
+    - **Location:** `api_wire_parse.cpp` parses and re-serializes the config; `acquisition_system.cpp` parses it again. `device_profile.cpp` holds a third copy of the enum parsers.
+    - **Trigger:** Task `2.2.1`, before the CLI adds another copy. Confirm it fits the self-contained header rule for `acquisition_types.h`.
+14. **TCP and UDS servers duplicate connection handling** (~200 L)
+    - **Location:** `HttpConnection` in `beast_server.cpp` and `UdsConnection` in `uds_server.cpp`, plus their accept and stop logic.
+    - **Trigger:** The next change to either server.
+15. **Repeated system lifecycle code** (~400 L)
+    - **Location:** `publish_event`, `HotConfigRejection`, start rollback, `infer_project_root_from_system_config`, and viewport slicing, copied across up to 5 systems.
+    - **Trigger:** With item 3.
+
+**Later phases**
+
+16. **Static UI serving** — Missing assets return `index.html` with `200`, and hashed assets are sent with `no-store`. **Trigger:** Phase 3.
+17. **Oversized uploads can drop the connection** — The server closes with unread data, so some clients see a reset instead of the documented `400`. **Trigger:** Phase 3.
+18. **Capture buffer lifetime** — `CaptureBufferTarget` holds raw spans. After a bus timeout the driver could still write to a slab that was already released. Found by reading; not reproduced. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
+19. **Error code derived from message text** — `translate_hardware_error()` in `acquisition_system.cpp` searches the message for `timeout_ms`, which `AGENTS.md` forbids. **Trigger:** With item 13.
+
+**From the Stage `2.1` Gate 4A report**
+
+20. **Linking outside the main build needs internal archive paths** — Export CMake targets. **Trigger:** Task `2.2.3` packaging.
+21. **`force-release` 401 could mention the local socket** — Add "or use the local Unix socket" to the message. **Trigger:** Any transport change.
+
+**From the Stage `2.1` Gate 4A rerun (`2026-12-25`)**
+
+22. **Clients waiting on a capture at shutdown get no useful answer** — TCP clients are disconnected without a response, and UDS clients get `503 QueueFull` ("retry shortly") instead of the documented `499 CaptureAborted`. **Trigger:** With item 9.
+23. **Smaller documentation and checklist gaps** — **Trigger:** Task `2.2.3` guides.
+    - `docs/services.md` and `docs/project_understanding.md` promise `SCOPED_DATA_DIR`, which nothing reads yet.
+    - A relative `data_dir` resolves from the parent of the config directory, so the Stage 2.1 harness reports the wrong path in `endpoints.json`.
+    - `docs/api_projection.md` does not say that UDS has no `/ws/stream`, static UI, or `Host`/`Origin` checks.
+    - Lease errors send `source: "hardware.lease_lock"`, but the error catalog documents `"hardware"`.
+    - The Stage 2.1 harness skips the documented final `bus.stop_and_drain()` and hides certificate generation failures.

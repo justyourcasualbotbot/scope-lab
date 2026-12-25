@@ -1,6 +1,6 @@
 # scope-lab — API Projection (`scoped` Wire Contract)
 
-**Contract Version:** `0.1.0` (Phase 1 complete — `TransportSystem` HTTP/WS/UDS routes not yet live on `dev`; updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
+**Contract Version:** `0.1.0` (all routes below are implemented by `TransportSystem`; the `scoped` executable that hosts them arrives in Stage 2.2. Updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
 **Machine-Readable Schemas:**
 - `schemas/common.schema.json` — shared enums, error payload, hardware config, sample metadata, plugin & diff types
 - `schemas/api.schema.json` — REST `/api/v1/*` request and response DTOs
@@ -61,7 +61,8 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 
 ### Timeout Guidance
 - Fast metadata/status/lock/config routes: client timeout `5 s`.
-- `POST /api/v1/capture`: set client HTTP timeout to `timeout_ms + 5000 ms` (server enforces `0 < timeout_ms <= capture_timeout_max_ms`, defaulting to `capture_timeout_default_ms = 5000 ms`).
+- `POST /api/v1/capture`: set client HTTP timeout to `timeout_ms + 10000 ms` (server enforces `0 < timeout_ms <= capture_timeout_max_ms`, defaulting to `capture_timeout_default_ms = 5000 ms`). Captures run one at a time: a capture that cannot start within `5 s` is withdrawn and returns `503 QueueFull`, so it never runs after its client was told it failed. The `5 s` begins when an API worker picks up the request; with more than 12 captures waiting over TCP (8 over UDS), later requests queue for a worker first and can take longer.
+- `PUT /api/v1/config` waits up to `5 s` behind a running capture, then returns `504 RequestTimeout` and drops the change. Re-read `GET /api/v1/config` before retrying.
 - `POST /api/v1/analyze` and `GET /api/v1/captures/{id}/envelope`: client timeout `15 s` (cancellable via `AbortController` on browser zoom/pan).
 
 ---
@@ -86,6 +87,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 - Acquiring `manual` via `POST /api/v1/lock` (`action: "acquire"`) grants exclusive write control to `holder_id` (optionally tied to `ws_client_id`).
 - While `manual` is active, foreign mutating `PUT /api/v1/config` or `POST /api/v1/capture` requests fail fast with `409 Conflict` (`HardwareErrorCode::ManualLockActive`).
 - Automatic expiry reverts `manual` → `observe` after `manual_lock_idle_timeout_s` (`300 s`, CI `5 s`) of inactivity, or `ws_disconnect_grace_s` (`15 s`, CI `2 s`) after the lock-holding WS client disconnects.
+- `LeaseStatus.acquired_at_ns` and `expires_at_ns` are Unix time in nanoseconds; use `remaining_s` when the client clock may differ from the daemon's.
 - `POST /api/v1/lock/force-release` allows admin recovery over UDS or with a valid `SCOPED_API_TOKEN`.
 
 ---
@@ -239,7 +241,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `InvalidViewport` | `400` | Recoverable | `t_start_ns >= t_end_ns` or invalid `bins` count | Fix viewport bounds and retry |
 | `InvalidChannel` | `400` | Recoverable | Referenced analog/digital channel is disabled or out of range | Check capture metadata for enabled channels |
 | `PersistenceFailed` | `500` | Degraded | Disk write to `data_dir` failed (RAM copy remains valid) | Check disk space/permissions on `data_dir` |
-| `QueueFull` | `503` | Recoverable | Acquisition command queue saturated | Back off and retry |
+| `QueueFull` | `503` | Recoverable | Acquisition command queue saturated, or the capture could not start within `5 s` because another was running (it was withdrawn) | Back off and retry |
 
 ### 5.4 `AnalysisErrorCode` (`source: "analysis"`)
 | Code | HTTP | Severity | Meaning | Typical Recovery |

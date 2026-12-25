@@ -499,6 +499,14 @@ struct HardwareSystem::Impl {
   [[nodiscard]] HardwareResult<HardwareConfigOperationResult>
   handle_apply_config(const ApplyHardwareConfig& req,
                       ws::CorrelationId correlation_id) {
+    // Checked before the lease so an abandoned command cannot renew it.
+    if (req.not_after.has_value() &&
+        std::chrono::steady_clock::now() >= *req.not_after) {
+      return std::unexpected(make_hw_error(
+          HardwareErrorCode::QueueFull,
+          "Configuration change expired while hardware was busy"));
+    }
+
     std::shared_ptr<detail::LeaseLock> lock_ref;
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     std::uint64_t current_rev = 0;
@@ -535,7 +543,7 @@ struct HardwareSystem::Impl {
                             " but active is " + std::to_string(current_rev)));
     }
 
-    auto apply_res = worker_ref->apply_config(req.config);
+    auto apply_res = worker_ref->apply_config(req.config, req.not_after);
     if (!apply_res.has_value()) {
       record_recoverable_error(apply_res.error());
       return std::unexpected(std::move(apply_res.error()));

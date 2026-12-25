@@ -792,6 +792,9 @@ using CaptureResult = std::expected<CaptureSummary, CaptureError>;
 struct CaptureSubmission {
   std::shared_future<CaptureResult> future;
   bool deduplicated = false;
+  // Identifies the queued capture for CancelQueuedCapture. Zero when this
+  // caller does not own it (deduplicated request_id retries).
+  std::uint64_t submission_id = 0;
 
   [[nodiscard]] bool valid() const noexcept { return future.valid(); }
 
@@ -912,6 +915,17 @@ struct RequestCapture {
   std::optional<bool> persist = std::nullopt;
 
   [[nodiscard]] bool operator==(const RequestCapture&) const = default;
+};
+
+// Withdraws a capture that has not started yet, failing its submission (and any
+// attached request_id retries) with QueueFull. Returns false when the capture
+// already started, finished, or is unknown; it never interrupts hardware.
+struct CancelQueuedCapture {
+  using Response = bool;
+
+  std::uint64_t submission_id = 0;
+
+  [[nodiscard]] bool operator==(const CancelQueuedCapture&) const = default;
 };
 
 struct GetCaptureEnvelope {

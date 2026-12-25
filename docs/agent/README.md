@@ -6,7 +6,7 @@ Concise, token-efficient operational and plugin references for AI coding agents 
 - For workspace bootstrap, CMake presets, and contributor specs, see the [Developer & Contributor Guide](../dev/README.md).
 - For project overview and canonical commands, see the [Project README](../../README.md).
 
-> **Using `scope-lab` Today on `dev`:** `scope-cli` and `scoped` are not yet built. Agents currently interact with the engine in-process via C++23 `ws::Bus` (`ws::sys::{config,hardware,acquisition,analysis}`) and canonical repository wrappers under `scripts/` (see [`docs/dev/README.md`](../dev/README.md) and [`tests/integration/stage_1_3_phase1_pipeline_test.cpp`](../../tests/integration/stage_1_3_phase1_pipeline_test.cpp)).
+> **Using `scope-lab` Today on `dev`:** `scope-cli` and `scoped` are not yet built. Agents currently interact with the engine in-process via C++23 `ws::Bus` (`ws::sys::{config,hardware,acquisition,analysis,transport}`), over the live REST/WebSocket API of the harness in [`tests/stage_2_1_user_test.md`](../../tests/stage_2_1_user_test.md), and canonical repository wrappers under `scripts/` (see [`docs/dev/README.md`](../dev/README.md) and [`tests/integration/stage_1_3_phase1_pipeline_test.cpp`](../../tests/integration/stage_1_3_phase1_pipeline_test.cpp)).
 >
 > **Note:** References marked **Planned — coming soon** below will be published alongside their corresponding features. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 

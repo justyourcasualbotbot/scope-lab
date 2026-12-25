@@ -13,6 +13,14 @@
 
 namespace ws::details::common {
 
+// Serializes JSON that may contain untrusted bytes (request targets, headers,
+// query values). nlohmann::json::dump() throws on invalid UTF-8 by default;
+// this replaces each invalid sequence with U+FFFD instead.
+[[nodiscard]] inline std::string dump_json_utf8_safe(
+    const nlohmann::json& value) {
+  return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
 [[nodiscard]] inline std::optional<std::int64_t> parse_json_int(
     std::string_view raw_json) {
   const nlohmann::json parsed =

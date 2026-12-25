@@ -1770,6 +1770,7 @@ struct AcquisitionSystem::Impl {
   }
 
   struct CaptureJob {
+    std::uint64_t submission_id = 0;
     RequestCapture req;
     AcquisitionSystemSettings settings_snapshot;
     ws::CorrelationId correlation_id = ws::kNoCorrelationId;
@@ -1910,6 +1911,7 @@ struct AcquisitionSystem::Impl {
     const std::size_t max_depth =
         std::max<std::size_t>(1U, options.max_queue_depth);
     std::shared_future<CaptureResult> owner_future;
+    std::uint64_t submission_id = 0;
     {
       std::scoped_lock lk(capture_queue_mutex);
       if (capture_worker_stopping) {
@@ -1932,7 +1934,9 @@ struct AcquisitionSystem::Impl {
         return std::unexpected(std::move(err));
       }
 
+      submission_id = ++last_submission_id;
       CaptureJob job;
+      job.submission_id = submission_id;
       job.req = req;
       job.settings_snapshot = cur_settings;
       job.correlation_id = correlation_id;
@@ -1945,7 +1949,29 @@ struct AcquisitionSystem::Impl {
     return CaptureSubmission{
         .future = std::move(owner_future),
         .deduplicated = false,
+        .submission_id = submission_id,
     };
+  }
+
+  [[nodiscard]] bool handle_cancel_queued_capture(
+      const CancelQueuedCapture& req) {
+    std::optional<CaptureJob> job;
+    {
+      std::scoped_lock lk(capture_queue_mutex);
+      const auto it = std::ranges::find(capture_queue, req.submission_id,
+                                        &CaptureJob::submission_id);
+      if (it == capture_queue.end()) {
+        return false;
+      }
+      job.emplace(std::move(*it));
+      capture_queue.erase(it);
+    }
+    fail_capture_job(*job,
+                     CaptureError::from_acquisition(make_acq_error(
+                         AcquisitionErrorCode::QueueFull,
+                         "Capture was not started because the oscilloscope is "
+                         "busy with another capture; retry shortly")));
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -2661,6 +2687,14 @@ struct AcquisitionSystem::Impl {
         !r.has_value()) {
       return r;
     }
+    if (auto r = add(bus.register_request_handler<CancelQueuedCapture>(
+            wrk_ep,
+            [this](const CancelQueuedCapture& req) -> bool {
+              return handle_cancel_queued_capture(req);
+            }));
+        !r.has_value()) {
+      return r;
+    }
     if (auto r = add(bus.register_request_handler<CapturePreviewFrame>(
             prv_ep,
             [this](const CapturePreviewFrame& req, ws::CorrelationId corr)
@@ -2907,6 +2941,7 @@ struct AcquisitionSystem::Impl {
   std::mutex capture_queue_mutex;
   std::condition_variable capture_queue_cv;
   std::deque<CaptureJob> capture_queue;
+  std::uint64_t last_submission_id = 0;
   bool capture_worker_stopping = false;
   bool capture_worker_exited = true;
   std::jthread capture_worker_thread;

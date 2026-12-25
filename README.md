@@ -2,9 +2,9 @@
 
 Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`scoped`), token-efficient CLI (`scope-cli`), and SolidJS browser UI (`ui/`).
 
-> **Project Status:** The core C++23 mixed-signal engine (configuration, simulated hardware driver, high-throughput acquisition, and analysis pipeline) and built-in measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`) are complete; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and physical PicoScope 5444D MSO driver are arriving next.
+> **Project Status:** The core C++23 mixed-signal engine (configuration, simulated hardware driver, high-throughput acquisition, analysis pipeline, and HTTP/WebSocket/Unix-socket transport) and built-in measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`) are complete; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and physical PicoScope 5444D MSO driver are arriving next.
 >
-> **What You Can Try Today:** No `scoped` or `scope-cli` binary exists yet. Evaluators with the developer workspace configured can exercise the live 4-system engine, simulated 5444D MSO driver, and measurement plugins today via `scripts/test.sh debug -L integration`, `scripts/bench.sh`, or the interactive sandbox walkthrough in [`tests/stage_1_3_user_test.md`](tests/stage_1_3_user_test.md).
+> **What You Can Try Today:** No `scoped` or `scope-cli` binary exists yet. Evaluators with the developer workspace configured can try the engine today: call the live REST and WebSocket API with `curl` by following [`tests/stage_2_1_user_test.md`](tests/stage_2_1_user_test.md), run the measurement plugins interactively with [`tests/stage_1_3_user_test.md`](tests/stage_1_3_user_test.md), or run `scripts/test.sh debug -L integration` and `scripts/bench.sh`.
 
 ## Documentation Map
 

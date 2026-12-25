@@ -181,7 +181,9 @@ void HardwareWorker::request_abort_active_capture() noexcept {
 }
 
 HardwareResult<std::future<HardwareResult<AcquisitionConfig>>>
-HardwareWorker::enqueue_apply_config(AcquisitionConfig config) {
+HardwareWorker::enqueue_apply_config(
+    AcquisitionConfig config,
+    std::optional<std::chrono::steady_clock::time_point> not_after) {
   std::scoped_lock lock(queue_mutex_);
   if (!running_ || stopping_) {
     return std::unexpected(make_worker_error(HardwareErrorCode::CaptureAborted,
@@ -200,6 +202,7 @@ HardwareWorker::enqueue_apply_config(AcquisitionConfig config) {
 
   ApplyConfigTask task;
   task.config = std::move(config);
+  task.not_after = not_after;
   auto future = task.promise.get_future();
   queue_.emplace_back(std::move(task));
   queue_cv_.notify_one();
@@ -293,8 +296,9 @@ HardwareWorker::enqueue_preview_capture(
 }
 
 HardwareResult<AcquisitionConfig> HardwareWorker::apply_config(
-    AcquisitionConfig config) {
-  auto fut = enqueue_apply_config(std::move(config));
+    AcquisitionConfig config,
+    std::optional<std::chrono::steady_clock::time_point> not_after) {
+  auto fut = enqueue_apply_config(std::move(config), not_after);
   if (!fut.has_value()) {
     return std::unexpected(std::move(fut.error()));
   }
@@ -670,6 +674,12 @@ void HardwareWorker::handle_apply_config_task(ApplyConfigTask& task) {
   if (is_aborting) {
     fulfill_error(task.promise, HardwareErrorCode::CaptureAborted,
                   "HardwareWorker is releasing or stopping");
+    return;
+  }
+  if (task.not_after.has_value() &&
+      std::chrono::steady_clock::now() >= *task.not_after) {
+    fulfill_error(task.promise, HardwareErrorCode::QueueFull,
+                  "Configuration change expired while hardware was busy");
     return;
   }
 

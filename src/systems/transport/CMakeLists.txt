@@ -37,36 +37,38 @@ target_link_libraries(ws-sys-transport
 scope_lab_apply_warnings(ws-sys-transport)
 
 if(BUILD_TESTING)
-  add_executable(scope_lab_transport_security_fuzz_test
-    "${CMAKE_SOURCE_DIR}/tests/security/transport_security_fuzz_test.cpp"
-  )
-  target_include_directories(scope_lab_transport_security_fuzz_test
-    PRIVATE
-      "${CMAKE_SOURCE_DIR}/src"
-  )
-  target_link_libraries(scope_lab_transport_security_fuzz_test
-    PRIVATE
-      ws::sys::transport
-      ws::sys::config
-      ws::sys::hardware
-      ws::sys::acquisition
-      ws::sys::analysis
-      scope_lab::transport_core
-      scope_lab::platform
-      Boost::headers
-      OpenSSL::SSL
-      OpenSSL::Crypto
-      nlohmann_json::nlohmann_json
-      Threads::Threads
-      Catch2::Catch2WithMain
-  )
-  scope_lab_apply_warnings(scope_lab_transport_security_fuzz_test)
+  foreach(suite IN ITEMS security_fuzz resilience)
+    add_executable(scope_lab_transport_${suite}_test
+      "${CMAKE_SOURCE_DIR}/tests/security/transport_${suite}_test.cpp"
+    )
+    target_include_directories(scope_lab_transport_${suite}_test
+      PRIVATE
+        "${CMAKE_SOURCE_DIR}/src"
+    )
+    target_link_libraries(scope_lab_transport_${suite}_test
+      PRIVATE
+        ws::sys::transport
+        ws::sys::config
+        ws::sys::hardware
+        ws::sys::acquisition
+        ws::sys::analysis
+        scope_lab::transport_core
+        scope_lab::platform
+        Boost::headers
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        nlohmann_json::nlohmann_json
+        Threads::Threads
+        Catch2::Catch2WithMain
+    )
+    scope_lab_apply_warnings(scope_lab_transport_${suite}_test)
 
-  catch_discover_tests(scope_lab_transport_security_fuzz_test
-    DISCOVERY_MODE PRE_TEST
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    PROPERTIES
-      LABELS "security"
-      TIMEOUT 60
-  )
+    catch_discover_tests(scope_lab_transport_${suite}_test
+      DISCOVERY_MODE PRE_TEST
+      WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+      PROPERTIES
+        LABELS "security"
+        TIMEOUT 60
+    )
+  endforeach()
 endif()

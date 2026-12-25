@@ -388,11 +388,29 @@ struct UdsServer::Impl {
                                                             std::move(sock));
                 conn->start();
               }
-              if (!stopping.load(std::memory_order_acquire) &&
-                  ec != asio::error::operation_aborted) {
-                start_accept();
+              if (stopping.load(std::memory_order_acquire) ||
+                  ec == asio::error::operation_aborted) {
+                return;
               }
+              if (ec && ec != asio::error::connection_aborted) {
+                schedule_accept_retry();
+                return;
+              }
+              start_accept();
             }));
+  }
+
+  void schedule_accept_retry() {
+    if (!acceptor_strand.has_value()) {
+      return;
+    }
+    accept_retry_timer.expires_after(kAcceptRetryDelay);
+    accept_retry_timer.async_wait(
+        asio::bind_executor(*acceptor_strand, [this](beast::error_code ec) {
+          if (!ec) {
+            start_accept();
+          }
+        }));
   }
 
   ApiDispatcher& dispatcher;
@@ -402,6 +420,7 @@ struct UdsServer::Impl {
   std::optional<asio::executor_work_guard<asio::io_context::executor_type>>
       work_guard;
   std::optional<asio::strand<asio::io_context::executor_type>> acceptor_strand;
+  asio::steady_timer accept_retry_timer{ioc};
   std::unique_ptr<local_stream::acceptor> acceptor;
   std::vector<std::thread> workers;
   DispatchWorkerPool dispatch_pool;
@@ -524,7 +543,8 @@ TransportResult<void> UdsServer::start() {
 
   impl_->workers.reserve(kUdsWorkerThreads);
   for (std::size_t i = 0; i < kUdsWorkerThreads; ++i) {
-    impl_->workers.emplace_back([this]() { impl_->ioc.run(); });
+    impl_->workers.emplace_back(
+        [this]() { run_io_context_guarded(impl_->ioc); });
   }
   return {};
 }
@@ -537,7 +557,8 @@ void UdsServer::stop() {
 
   if (impl_->acceptor != nullptr && impl_->acceptor_strand.has_value()) {
     auto* acc_ptr = impl_->acceptor.get();
-    asio::post(*impl_->acceptor_strand, [acc_ptr]() {
+    asio::post(*impl_->acceptor_strand, [this, acc_ptr]() {
+      impl_->accept_retry_timer.cancel();
       boost::system::error_code ec;
       ec = acc_ptr->cancel(ec);
       ec = acc_ptr->close(ec);

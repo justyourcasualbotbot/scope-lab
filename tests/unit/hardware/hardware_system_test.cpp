@@ -444,6 +444,28 @@ TEST_CASE("HardwareSystem lifecycle, config validation & unknown variant",
   REQUIRE(unknown_hw.stop().has_value());
 }
 
+TEST_CASE("LeaseLock reports lease times as Unix time", "[hardware][lease]") {
+  const auto unix_now_ns = []() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+  };
+  LeaseLock lock(60, 10);
+  const std::uint64_t before = unix_now_ns();
+  const auto acquired = lock.acquire("holder");
+  const std::uint64_t after = unix_now_ns();
+  REQUIRE(acquired.has_value());
+  constexpr std::uint64_t kSlackNs = 1'000'000'000ULL;
+  CHECK(acquired->status.acquired_at_ns + kSlackNs >= before);
+  CHECK(acquired->status.acquired_at_ns <= after + kSlackNs);
+  CHECK(acquired->status.expires_at_ns - acquired->status.acquired_at_ns ==
+        60'000'000'000ULL);
+  // Repeated reads must not jitter.
+  CHECK(lock.status().acquired_at_ns == acquired->status.acquired_at_ns);
+  CHECK(lock.force_release().status.expires_at_ns == 0U);
+}
+
 TEST_CASE("LeaseLock injectable clock: Observe, Manual, idle & WS grace expiry",
           "[hardware][lease]") {
   FakeClock clock;

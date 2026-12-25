@@ -410,6 +410,13 @@ print(\"OK raw stream: SCOPBIN1\", len(b), \"bytes; sidecar capture_id=\", j[\"c
   curl -sf --unix-socket "$SOCK" "http://localhost/api/v1/status" | grep -q "\"node_id\":\"stage21-sandbox\"" && echo "OK UDS /api/v1/status"
   curl -sf --unix-socket "$SOCK" -X POST "http://localhost/api/v1/lock" \
     -H "Content-Type: application/json" -d "{\"action\":\"acquire\",\"holder_id\":\"operator-1\"}" | grep -q "\"mode\":\"manual\"" && echo "OK UDS lock acquire"
+  curl -sf --unix-socket "$SOCK" "http://localhost/api/v1/lock" | python3 -c "
+import json, sys, time
+l = json.load(sys.stdin)
+left = l[\"expires_at_ns\"] / 1e9 - time.time()
+assert abs(left - l[\"remaining_s\"]) < 5, (left, l)
+print(\"OK lease expires_at_ns is Unix time: expires in\", round(left), \"s\")
+"
   HTTP_FR_CODE="$(curl -s -o "$RUN_DIR/http_fr.json" -w "%{http_code}" -X POST "http://127.0.0.1:$PORT/api/v1/lock/force-release" \
     -H "Content-Type: application/json" -d "{\"reason\":\"unauth http\"}")"
   test "$HTTP_FR_CODE" = "401" && grep -q "\"code\":\"Unauthorized\"" "$RUN_DIR/http_fr.json" && echo "OK HTTP unauth lock force-release rejected (401)"
@@ -420,9 +427,10 @@ print(\"OK raw stream: SCOPBIN1\", len(b), \"bytes; sidecar capture_id=\", j[\"c
 
 **Expected outcomes:**
 - [ ] `GET /api/v1/status` returns `node_id: "stage21-sandbox"`, `transport_mode: "local"`, `auth_required: false`.
-- [ ] `GET /api/v1/capabilities` returns `5444D MSO` and the 3 Tier-1 plugins (`basic_voltage`, `timing_edges`, `gpio_events`).
+- [ ] `GET /api/v1/capabilities` returns `variant: "5444DMSO"` and the 3 Tier-1 plugins (`basic_voltage`, `timing_edges`, `gpio_events`).
 - [ ] `POST /api/v1/capture` + `POST /api/v1/analyze` (`basic_voltage`) succeed; `GET /api/v1/captures/{id}/raw?part=bin` begins with `SCOPBIN1` and `?part=json` matches `capture_id`.
 - [ ] `stat -c %a` on the bound UDS socket prints `660`; `curl --unix-socket` achieves full parity for `/api/v1/status` and `/api/v1/lock/force-release`.
+- [ ] While the lock is held, `expires_at_ns` is Unix time and agrees with `remaining_s`.
 
 ---
 
@@ -595,9 +603,17 @@ print(\"OK 401 replay rejected:\", e[\"code\"], e[\"severity\"])
   for _ in $(seq 1 50); do [ -f "$RUN_O/endpoints.json" ] && break; sleep 0.1; done
   PORT="$(python3 -c "import json; print(json.load(open(\"$RUN_O/endpoints.json\"))[\"http_port\"])")"
   CODE="$(curl -s -o "$RUN_O/orig.json" -w "%{http_code}" -H "Origin: https://evil.example" "http://127.0.0.1:$PORT/api/v1/status")"
+  BAD_BYTE="$(printf "\377")"
+  CODE_RAW="$(curl -s -o "$RUN_O/raw.json" -w "%{http_code}" -H "Origin: http://$BAD_BYTE" \
+    -H "Connection: Upgrade" -H "Upgrade: websocket" \
+    -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+    "http://127.0.0.1:$PORT/ws/stream")" || true
+  CODE_ALIVE="$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/api/v1/status")" || true
   kill -TERM "$DPID" 2>/dev/null || true; wait "$DPID" 2>/dev/null || true
   test "$CODE" = "403"
   grep -q "\"code\":\"ForbiddenOrigin\"" "$RUN_O/orig.json" && echo "OK 403 ForbiddenOrigin"
+  test "$CODE_RAW" = "403" && python3 -c "import json; json.load(open(\"$RUN_O/raw.json\", encoding=\"utf-8\"))"
+  test "$CODE_ALIVE" = "200" && echo "OK invalid UTF-8 Origin rejected with valid JSON; daemon still serving"
 
   echo "--- 5.2 Disallowed CIDR (allowed_cidrs=[\"10.0.0.0/8\"]) -> 403 ForbiddenCidr ---"
   RUN_C="tmp/sandbox/stage_2_1/run_cidr"
@@ -615,6 +631,7 @@ print(\"OK 401 replay rejected:\", e[\"code\"], e[\"severity\"])
 
 **Expected outcomes:**
 - [ ] Request with `Origin: https://evil.example` returns HTTP `403` (`code: "ForbiddenOrigin"`).
+- [ ] A WebSocket upgrade whose `Origin` contains the invalid byte `0xFF` returns `403` with a valid JSON body, and the daemon keeps serving `/api/v1/status`.
 - [ ] Request from loopback `127.0.0.1` against `allowed_cidrs: ["10.0.0.0/8"]` returns HTTP `403` (`code: "ForbiddenCidr"`).
 
 ---

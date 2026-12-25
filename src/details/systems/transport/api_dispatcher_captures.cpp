@@ -1,5 +1,6 @@
 #include <systems/acquisition/acquisition_types.h>
 #include <systems/analysis/analysis_types.h>
+#include <systems/hardware/hardware_types.h>
 #include <systems/transport/transport_types.h>
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <future>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,8 +37,12 @@ namespace acq = ws::systems::acquisition;
 namespace an = ws::systems::analysis;
 namespace tx = ws::systems::transport;
 
-constexpr std::uint64_t kCaptureWaitSlackMs = 5000U;
-constexpr std::uint64_t kMaxCaptureWaitMs = 3'600'000U;
+// Upper bound when the client omits timeout_ms: the hardware system applies its
+// configured default (at most 60 s) and resolves the capture itself.
+constexpr std::chrono::milliseconds kMaxDefaultCaptureTimeout{60000};
+constexpr std::chrono::milliseconds kCaptureWaitHeadroom{5000};
+constexpr std::chrono::milliseconds kCaptureWaitSlice{25};
+constexpr std::chrono::milliseconds kShutdownAbortGrace{1500};
 
 [[nodiscard]] std::optional<std::int64_t> parse_i64_str(std::string_view sv) {
   if (sv.empty()) {
@@ -191,6 +197,63 @@ parse_envelope_query(std::string_view query) {
 
 }  // namespace
 
+acq::CaptureResult ApiDispatcher::await_capture(
+    const acq::CaptureSubmission& submission,
+    std::optional<std::uint32_t> timeout_ms, ws::CorrelationId bus_corr) {
+  using Clock = std::chrono::steady_clock;
+  if (!submission.valid()) {
+    return submission.get();
+  }
+
+  // Returns true when the capture was withdrawn before it started.
+  auto withdraw = [&]() {
+    if (submission.submission_id == 0U) {
+      return false;
+    }
+    const auto res = bus_.send_request<acq::CancelQueuedCapture::Response>(
+        acq::CancelQueuedCapture{.submission_id = submission.submission_id},
+        make_cmd_options(bus_corr), config_.metadata_timeout);
+    return res.has_value() && *res;
+  };
+
+  const auto start_deadline = Clock::now() + config_.capture_start_timeout;
+  const auto final_deadline =
+      start_deadline + kCaptureWaitHeadroom +
+      (timeout_ms.has_value() ? std::chrono::milliseconds(*timeout_ms)
+                              : kMaxDefaultCaptureTimeout);
+  bool start_checked = false;
+  std::optional<Clock::time_point> shutdown_deadline;
+
+  while (submission.future.wait_for(kCaptureWaitSlice) !=
+         std::future_status::ready) {
+    const auto now_tp = Clock::now();
+    if (shutting_down_.load(std::memory_order_acquire)) {
+      if (!shutdown_deadline.has_value()) {
+        shutdown_deadline = now_tp + kShutdownAbortGrace;
+      }
+      // Repeated each slice: the capture may be between dequeue and arming.
+      if (!withdraw()) {
+        const auto sent = bus_.send_command(
+            ws::systems::hardware::AbortCapture{.reason = "transport stopping"},
+            make_cmd_options(bus_corr));
+        if (!sent.has_value()) {
+          break;  // Hardware is already gone, so nothing will resolve this.
+        }
+      }
+      if (now_tp >= *shutdown_deadline) {
+        break;
+      }
+    } else if (!start_checked && now_tp >= start_deadline) {
+      start_checked = true;
+      (void)withdraw();
+    }
+    if (now_tp >= final_deadline) {
+      break;
+    }
+  }
+  return submission.wait_for(std::chrono::milliseconds::zero());
+}
+
 HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
                                                 std::string_view corr_id,
                                                 ws::CorrelationId bus_corr) {
@@ -199,14 +262,9 @@ HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
     return error_response(map_transport_error(parsed.error()), corr_id);
   }
 
-  const std::uint64_t req_timeout_ms =
-      parsed->timeout_ms.value_or(config_.default_capture_timeout_ms);
-  const std::uint64_t wait_ms = std::min<std::uint64_t>(
-      req_timeout_ms + kCaptureWaitSlackMs, kMaxCaptureWaitMs);
-  const auto wait_timeout = std::chrono::milliseconds(wait_ms);
-
+  const std::optional<std::uint32_t> timeout_ms = parsed->timeout_ms;
   acq::RequestCapture cmd{
-      .timeout_ms = parsed->timeout_ms,
+      .timeout_ms = timeout_ms,
       .num_samples = parsed->num_samples,
       .config_override_json = std::move(parsed->config_override_json),
       .expected_config_revision = parsed->expected_config_revision,
@@ -216,7 +274,7 @@ HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
   };
 
   auto sub_bus = bus_.send_request<acq::RequestCapture::Response>(
-      std::move(cmd), make_cmd_options(bus_corr), wait_timeout);
+      std::move(cmd), make_cmd_options(bus_corr), config_.metadata_timeout);
   if (!sub_bus.has_value()) {
     return error_response(map_bus_error(sub_bus.error(), "acquisition"),
                           corr_id);
@@ -226,7 +284,7 @@ HttpResponse ApiDispatcher::handle_post_capture(std::string_view body,
   }
 
   const acq::CaptureSubmission& submission = **sub_bus;
-  auto cap_res = submission.wait_for(wait_timeout);
+  auto cap_res = await_capture(submission, timeout_ms, bus_corr);
   if (!cap_res.has_value()) {
     return error_response(map_capture_error(cap_res.error()), corr_id);
   }

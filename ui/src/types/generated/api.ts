@@ -119,7 +119,13 @@ export interface LeaseStatus {
   mode: ControlMode;
   holder_id?: string;
   ws_client_id?: string;
+  /**
+   * Unix time in nanoseconds when the lease was acquired.
+   */
   acquired_at_ns?: number;
+  /**
+   * Unix time in nanoseconds when the lease expires unless renewed.
+   */
   expires_at_ns?: number;
   remaining_s?: number;
 }

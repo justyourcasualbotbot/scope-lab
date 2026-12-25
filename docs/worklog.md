@@ -567,3 +567,20 @@
 - **Triage (`tmp/handoff/gate3_5_stage_2_1_recheck_triage.md`):** `ACCEPT=1 [MAJOR] | DEFER=0 | REJECT=1 | SPEC_GAP=0` (`REJECT=1` verified false positive against Boost 1.90.0 `basic_stream.hpp` timer semantics — `expires_after()` does not arm an active `async_wait()` while idle between offloaded dispatches).
 - **Fix (`src/details/systems/transport/auth_middleware.cpp`, `tests/unit/transport/dispatcher_auth_codec_test.cpp`):** Tightened `ip_matches_cidr()` from `if (ip.is_ipv6)` to `if (ip.is_ipv6 && !ip.has_mapped_v4)` so dual-stack IPv4-mapped IPv6 peers (`::ffff:a.b.c.d`) enforce `cidr.prefix_len >= 96U && is_ipv4_mapped_v6(cidr.network)` alongside plain IPv4 peers; extended regression tests to assert `::ffff:127.0.0.1` and `::ffff:192.168.1.10` are rejected by `{"::/64", "::/80", "::/0"}` while `::ffff:192.168.1.10` matches `::ffff:192.168.1.0/120` and `::ffff:127.0.0.1` is rejected.
 - **Verification:** `./scripts/ci.sh fast` + `./scripts/test.sh clang-tidy` **PASS** (`0` warnings; `debug` `112/112`, `minimal` `109/109`, `dev-asan` `112/112`, `dev-tsan` `112/112`, `clang-tidy` `112/112`, UI codegen/Biome/`tsc`/build `4.43 KB / 250 KB` / Vitest `4/4`).
+
+
+---
+
+## Stage `2.1` Pre-Gate-4B Audit Fixes (`2026-12-25`)
+
+- **Scope:** Fixed the 6 findings a full-repository audit marked as required before Gate 4B sign-off. The remaining findings are Backlog items 5–23 in `docs/project_plan.md`.
+  1. **Remote crash on invalid UTF-8 (BLOCKER):** One unauthenticated request with a `0xFF` byte in `Origin` or the target aborted the process, because `nlohmann::json::dump()` threw on an `io_context` thread. All transport output now uses `dump_json_utf8_safe()` (`src/details/common/json_helpers.h`), and `run_io_context_guarded()` keeps handler exceptions from terminating the process.
+  2. **Shutdown blocked by captures:** `TransportSystem::stop()` waited out in-flight captures (19 s measured). `ApiDispatcher::begin_shutdown()` now withdraws queued captures and aborts the running one.
+  3. **Timed-out requests still ran:** Captures not started within 5 s are withdrawn via the new `CancelQueuedCapture` bus request and return `503 QueueFull`. `ApplyHardwareConfig::not_after` stops an expired `PUT /config` from being applied. The capture wait follows the configured default timeout instead of a constant.
+  4. **Accept-loop spin on fd exhaustion:** `BeastServer` and `UdsServer` pause 100 ms before accepting again (138% CPU before, 1.7% after).
+  5. **Lease timestamps:** `acquired_at_ns` and `expires_at_ns` are Unix time instead of monotonic time.
+  6. **Stale docs:** `AGENTS.md`, `README.md`, `docs/{dev,user,agent}/README.md`, `docs/services.md`, and `docs/api_projection.md` describe the implemented transport; the Gate-4 checklist uses `5444DMSO` and covers fixes 1 and 5 on the wire.
+- **Regression tests:** `tests/security/transport_resilience_test.cpp` (4 cases) and a `LeaseLock` case. All 4 resilience cases were confirmed to fail against the previous code.
+- **Verification (Gates 1–3):** `debug` `117/117`, `minimal` `114/114`, `dev-asan` `117/117`, `dev-tsan` `117/117`, `lint.sh` + `clang-tidy` `117/117`, UI lint/build/Vitest, `bench.sh`, and the isolated `PORTMAP_HOME` claim/collision/release check all **PASS**. The new resilience tests also passed 5 repeats under ASan and TSan.
+- **Gate 4A rerun:** **PASS**, `7/7` checklist sections, `0` blockers (`tmp/handoff/gate4_stage_2_1.md`; the earlier report is kept as `gate4_stage_2_1_run1.md`). All 99 measured shutdowns exited `0`, the slowest in 765 ms. Its non-blocking findings are in Backlog items 9, 22, and 23. Shutdown during a real trigger wait is covered only by the `Resilience 2` test, because `MockDriver` never waits for a trigger in the harness.
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-25`); the lead reported every check passing. Stage `2.1` is closed. Next: settle Backlog items 5–12, then Task `2.2.1`.

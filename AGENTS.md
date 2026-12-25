@@ -4,8 +4,8 @@
 
 ## Current State on `dev`
 
-- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`), 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, and the Phase 0 `ui/` SolidJS/Vite scaffold (`ui/src/shell/bootstrap.tsx`).
-- **Not yet implemented:** `scoped` executable (`app/main.cpp`, `src/app/app_api.cpp`, `include/user/user_api.h` — only generated `user_types.h` exists), `ws::sys::transport`, `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`, `ws::sys::transport` — HTTP/HTTPS/WebSocket + `0660` UDS), portable OS shims under `src/details/platform/`, 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, `ws_encode_bench`, and the Phase 0 `ui/` SolidJS/Vite scaffold (`ui/src/shell/bootstrap.tsx`).
+- **Not yet implemented:** `scoped` executable (`app/main.cpp`, `src/app/app_api.cpp`, `include/user/user_api.h` — only generated `user_types.h` exists), `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
 
 ## Build, Test & Lint (Canonical Scripts Only)
 
@@ -45,7 +45,7 @@ All offline C++23 and UI commands run inside the `cpp23-web` workspace container
 
 - [AI Agent Documentation Index](docs/agent/README.md) — operational guides and per-plugin schema references
 - [Plugin Authoring Guide](docs/agent/plugins/authoring-guide.md) — stateless C++23 plugin interfaces, CMake toggles, and golden-fixture checklist
-- [Developer & Contributor Guide](docs/dev/README.md) — workspace bootstrap, 4-system `ws::Bus` wiring pattern, CMake presets, and CI parity
+- [Developer & Contributor Guide](docs/dev/README.md) — workspace bootstrap, 5-system `ws::Bus` wiring pattern, CMake presets, and CI parity
 - [API Projection](docs/api_projection.md) — planned REST `/api/v1/*` routes, binary WS framing, and wire error catalog
 - [Agent Workflow](docs/agent_workflow.md) — multi-agent execution protocol, handoffs, and review gates
 

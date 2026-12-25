@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "details/common/config_helpers.h"
+#include "details/common/json_helpers.h"
 #include "details/platform/platform.h"
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/auth_middleware.h"
@@ -108,7 +109,8 @@ struct TransportSystem::Impl {
       srv = beast_server;
     }
     if (srv != nullptr) {
-      srv->broadcast_text_event(std::make_shared<const std::string>(ev.dump()));
+      srv->broadcast_text_event(std::make_shared<const std::string>(
+          ws::details::common::dump_json_utf8_safe(ev)));
     }
   }
 
@@ -496,6 +498,11 @@ struct TransportSystem::Impl {
     discard_stop_drain(prev_ep);
     discard_stop_drain(ctrl_ep);
 
+    // Release dispatch workers blocked on captures so the servers below drain
+    // promptly instead of waiting out each capture's trigger timeout.
+    if (dispatcher != nullptr) {
+      dispatcher->begin_shutdown();
+    }
     if (srv != nullptr) {
       srv->stop();
     }
@@ -709,6 +716,7 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
     active_settings = impl_->settings;
     node_id = impl_->resolved_node_id;
   }
+  impl_->dispatcher->end_shutdown();
 
   bool portmap_claimed = false;
   std::shared_ptr<BeastServer> srv;

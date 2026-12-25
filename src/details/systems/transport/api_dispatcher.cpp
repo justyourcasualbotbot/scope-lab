@@ -238,6 +238,14 @@ std::chrono::steady_clock::time_point ApiDispatcher::now() const {
                            : std::chrono::steady_clock::now();
 }
 
+void ApiDispatcher::begin_shutdown() noexcept {
+  shutting_down_.store(true, std::memory_order_release);
+}
+
+void ApiDispatcher::end_shutdown() noexcept {
+  shutting_down_.store(false, std::memory_order_release);
+}
+
 void ApiDispatcher::set_max_request_body_bytes(std::uint64_t max_bytes) {
   std::scoped_lock lk(config_mutex_);
   config_.max_request_body_bytes = max_bytes;
@@ -507,15 +515,27 @@ HttpResponse ApiDispatcher::handle_put_config(std::string_view query,
                    corr_id);
   }
 
+  // Expire slightly before our own wait does, so a request answered with a
+  // timeout is not applied once the running capture finishes.
+  const auto not_after =
+      std::chrono::steady_clock::now() + (config_.metadata_timeout * 9 / 10);
   auto bus_res =
       bus_.send_request<hw::HardwareResult<hw::HardwareConfigOperationResult>>(
           hw::ApplyHardwareConfig{
               .config = std::move(req_res->config),
               .expected_config_revision = req_res->expected_config_revision,
               .holder_id = std::move(req_res->holder_id),
+              .not_after = not_after,
           },
           make_cmd_options(bus_corr), config_.metadata_timeout);
   if (!bus_res.has_value()) {
+    if (bus_res.error().code == ws::BusErrorCode::Timeout) {
+      return transport_error_response(
+          tx::TransportErrorCode::RequestTimeout,
+          "Hardware is busy with a capture, so the configuration change was "
+          "dropped; retry after checking GET /api/v1/config",
+          corr_id);
+    }
     return error_response(map_bus_error(bus_res.error(), "hardware"), corr_id);
   }
   if (!bus_res->has_value()) {

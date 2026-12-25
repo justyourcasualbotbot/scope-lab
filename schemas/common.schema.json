@@ -440,8 +440,8 @@
         "mode": { "$ref": "#/definitions/ControlMode" },
         "holder_id": { "type": "string" },
         "ws_client_id": { "type": "string" },
-        "acquired_at_ns": { "type": "integer", "minimum": 0 },
-        "expires_at_ns": { "type": "integer", "minimum": 0 },
+        "acquired_at_ns": { "type": "integer", "minimum": 0, "description": "Unix time in nanoseconds when the lease was acquired." },
+        "expires_at_ns": { "type": "integer", "minimum": 0, "description": "Unix time in nanoseconds when the lease expires unless renewed." },
         "remaining_s": { "type": "number", "minimum": 0 }
       }
     },

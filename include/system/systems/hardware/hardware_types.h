@@ -4,6 +4,7 @@
 #include <ws/error/error.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -546,6 +547,7 @@ struct LeaseStatus {
   ControlMode mode = ControlMode::Observe;
   std::optional<std::string> holder_id = std::nullopt;
   std::optional<std::string> ws_client_id = std::nullopt;
+  // Unix time in nanoseconds (0 in Observe mode).
   std::uint64_t acquired_at_ns = 0;
   std::uint64_t expires_at_ns = 0;
   double remaining_s = 0.0;
@@ -647,6 +649,9 @@ struct ApplyHardwareConfig {
   AcquisitionConfig config;
   std::optional<std::uint64_t> expected_config_revision = std::nullopt;
   std::optional<std::string> holder_id = std::nullopt;
+  // When set, a command still waiting behind a running capture at this time is
+  // rejected with QueueFull instead of being applied after its caller gave up.
+  std::optional<std::chrono::steady_clock::time_point> not_after = std::nullopt;
 
   [[nodiscard]] bool operator==(const ApplyHardwareConfig&) const = default;
 };

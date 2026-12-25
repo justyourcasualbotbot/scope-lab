@@ -1,7 +1,7 @@
 # scope-lab — Services & Resources Register
 
 **Status:** finalized for Doc 2 (`docs/project_understanding.md`) — update as new services/hardware are added.
-**Current state on `dev`:** Only the `ui/` Vite placeholder scaffold is runnable today via `scripts/dev_ui.sh` (`scope-lab-dev-ui` on `127.0.0.1:20710`, with no live backend on `127.0.0.1:20700` yet); `scoped` (`scope-lab-api`) and `scope-cli` (`scope-lab-cli`) arrive in Phase 2.
+**Current state on `dev`:** The transport library behind `scope-lab-api` is implemented, but no `scoped` executable hosts it yet. Only the `ui/` Vite placeholder scaffold is runnable today via `scripts/dev_ui.sh` (`scope-lab-dev-ui` on `127.0.0.1:20710`, with no live backend on `127.0.0.1:20700` yet); `scoped` (`scope-lab-api`) and `scope-cli` (`scope-lab-cli`) arrive in Phase 2.
 **Scope:** single source of truth for services, network bindings, and hardware/device resource allocations.
 **Port manager:** `portmap` (`justyourcasualbotbot/ops-toolkit`) — mandatory for all host/Docker-published/tunnel TCP ports; wrapper at `scripts/portmap.sh` (never vendored).
 **Secrets rule:** never record passwords, API keys, or tokens here — name the env var or secret key only.

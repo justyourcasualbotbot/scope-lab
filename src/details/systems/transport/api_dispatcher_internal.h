@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/json_helpers.h"
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/api_error_mapper.h"
 
@@ -28,7 +29,7 @@ struct QueryParam {
       .status = 200,
       .content_type = "application/json",
       .correlation_id = std::string(corr_id),
-      .body = payload.dump(),
+      .body = ws::details::common::dump_json_utf8_safe(payload),
       .raw_stream = std::nullopt,
   };
 }
@@ -39,7 +40,8 @@ struct QueryParam {
       .status = err.http_status,
       .content_type = "application/json",
       .correlation_id = std::string(corr_id),
-      .body = serialize_api_error(err, corr_id).dump(),
+      .body = ws::details::common::dump_json_utf8_safe(
+          serialize_api_error(err, corr_id)),
       .raw_stream = std::nullopt,
   };
 }

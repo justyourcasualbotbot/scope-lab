@@ -5,6 +5,7 @@
 #include <systems/transport/transport_types.h>
 #include <ws/bus/bus.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -45,7 +46,9 @@ struct ApiDispatcherConfig {
   std::uint64_t max_request_body_bytes = 1048576;
   std::chrono::milliseconds metadata_timeout{5000};
   std::chrono::milliseconds analysis_timeout{15000};
-  std::uint32_t default_capture_timeout_ms = 5000;
+  // A capture that has not started within this time is withdrawn, so a client
+  // that was told it failed never has it run later.
+  std::chrono::milliseconds capture_start_timeout{5000};
   ClockNowFn clock_now;
   std::function<std::string()> app_status_json_provider;
   std::function<std::size_t()> active_ws_clients_provider;
@@ -67,6 +70,12 @@ class ApiDispatcher {
 
   [[nodiscard]] HttpResponse dispatch(const HttpRequest& req);
 
+  // Makes handlers blocked on a capture withdraw or abort it and return, so the
+  // servers can join their workers promptly. end_shutdown() re-arms the
+  // dispatcher for a later restart.
+  void begin_shutdown() noexcept;
+  void end_shutdown() noexcept;
+
   void set_max_request_body_bytes(std::uint64_t max_bytes);
   [[nodiscard]] std::uint64_t max_request_body_bytes() const;
   [[nodiscard]] std::string node_id() const;
@@ -85,6 +94,9 @@ class ApiDispatcher {
   [[nodiscard]] HttpResponse handle_post_capture(std::string_view body,
                                                  std::string_view corr_id,
                                                  ws::CorrelationId bus_corr);
+  [[nodiscard]] ws::systems::acquisition::CaptureResult await_capture(
+      const ws::systems::acquisition::CaptureSubmission& submission,
+      std::optional<std::uint32_t> timeout_ms, ws::CorrelationId bus_corr);
   [[nodiscard]] HttpResponse handle_get_captures(std::string_view corr_id,
                                                  ws::CorrelationId bus_corr);
   [[nodiscard]] HttpResponse handle_get_capture_metadata(
@@ -131,6 +143,7 @@ class ApiDispatcher {
   std::string resolved_node_id_;
   std::chrono::steady_clock::time_point started_at_;
   mutable std::mutex config_mutex_;
+  std::atomic<bool> shutting_down_{false};
 };
 
 }  // namespace ws::details::transport

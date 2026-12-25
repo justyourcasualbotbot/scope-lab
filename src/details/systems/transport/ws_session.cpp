@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/json_helpers.h"
 #include "details/systems/transport/api_error_mapper.h"
 #include "details/systems/transport/ws_event_bridge.h"
 
@@ -229,10 +230,10 @@ class WsSessionImpl final
     const std::uint32_t hb_to =
         heartbeat_timeout_s_.load(std::memory_order_acquire);
     auto hello = std::make_shared<const std::string>(
-        build_ws_hello_event(
+        ws::details::common::dump_json_utf8_safe(build_ws_hello_event(
             config_.ws_client_id, config_.node_id, config_.mode, hb_int, hb_to,
-            format_bus_correlation_id(0U, "hello"), current_wall_timestamp_ns())
-            .dump());
+            format_bus_correlation_id(0U, "hello"),
+            current_wall_timestamp_ns())));
 
     bool should_schedule = false;
     {
@@ -369,9 +370,9 @@ class WsSessionImpl final
         ws::make_error(ws::systems::transport::TransportErrorCode::BadRequest,
                        std::move(message), std::string("transport")));
     auto ev = std::make_shared<const std::string>(
-        build_ws_error_event(err, format_bus_correlation_id(0U, "ws-err"),
-                             current_wall_timestamp_ns())
-            .dump());
+        ws::details::common::dump_json_utf8_safe(
+            build_ws_error_event(err, format_bus_correlation_id(0U, "ws-err"),
+                                 current_wall_timestamp_ns())));
     enqueue_text_event(std::move(ev));
   }
 

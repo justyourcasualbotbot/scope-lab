@@ -88,6 +88,8 @@ class LeaseLock {
 
  private:
   [[nodiscard]] std::uint64_t now_ns() const;
+  // Converts an internal monotonic deadline to Unix time for reporting.
+  [[nodiscard]] std::uint64_t to_wall_ns_locked(std::uint64_t mono_ns) const;
   [[nodiscard]] LeaseStatus build_status_locked(std::uint64_t current_ns) const;
   [[nodiscard]] std::optional<LeaseExpiryResult> evaluate_expiry_locked(
       std::uint64_t current_ns);
@@ -100,8 +102,10 @@ class LeaseLock {
   ControlMode mode_ = ControlMode::Observe;
   std::optional<std::string> holder_id_ = std::nullopt;
   std::optional<std::string> ws_client_id_ = std::nullopt;
+  // Monotonic (clock_now_) values; only LeaseStatus carries Unix time.
   std::uint64_t acquired_at_ns_ = 0;
   std::uint64_t expires_at_ns_ = 0;
+  std::int64_t wall_offset_ns_ = 0;
   bool ws_grace_active_ = false;
 };
 

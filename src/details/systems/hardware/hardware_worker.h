@@ -92,7 +92,9 @@ class HardwareWorker {
   // depth reaches max_queue_depth, HardwareReleased when released, or
   // CaptureAborted when stopped).
   [[nodiscard]] HardwareResult<std::future<HardwareResult<AcquisitionConfig>>>
-  enqueue_apply_config(AcquisitionConfig config);
+  enqueue_apply_config(AcquisitionConfig config,
+                       std::optional<std::chrono::steady_clock::time_point>
+                           not_after = std::nullopt);
 
   [[nodiscard]] HardwareResult<
       std::future<HardwareResult<WorkerBlockCaptureResult>>>
@@ -109,8 +111,12 @@ class HardwareWorker {
                           std::uint32_t timeout_ms);
 
   // Synchronous convenience wrappers over enqueue_*.
+  // An apply_config still queued at not_after fails with QueueFull and never
+  // reaches the driver.
   [[nodiscard]] HardwareResult<AcquisitionConfig> apply_config(
-      AcquisitionConfig config);
+      AcquisitionConfig config,
+      std::optional<std::chrono::steady_clock::time_point> not_after =
+          std::nullopt);
 
   [[nodiscard]] HardwareResult<WorkerBlockCaptureResult> execute_block_capture(
       CaptureBufferTarget target,
@@ -152,6 +158,7 @@ class HardwareWorker {
 
   struct ApplyConfigTask {
     AcquisitionConfig config;
+    std::optional<std::chrono::steady_clock::time_point> not_after;
     std::promise<HardwareResult<AcquisitionConfig>> promise;
   };
 
