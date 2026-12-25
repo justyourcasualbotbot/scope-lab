@@ -66,7 +66,10 @@ export type ControlMode = "observe" | "manual";
 export type ApiErrorCode =
   | "ConfigNotFound"
   | "ConfigInvalid"
+  | "InvalidArgument"
   | "SystemInitFailed"
+  | "SystemStartFailed"
+  | "SystemStopFailed"
   | "AlreadyRunning"
   | "NotRunning"
   | "InitFailed"

@@ -556,18 +556,6 @@ void diff_json_trees_recursive(std::string_view system_name,
   });
 }
 
-[[nodiscard]] std::filesystem::path infer_project_root_from_system_config(
-    const std::filesystem::path& config_path) {
-  const auto systems_dir = config_path.parent_path();
-  if (systems_dir.filename() == "systems") {
-    const auto config_dir = systems_dir.parent_path();
-    if (config_dir.filename() == "config") {
-      return config_dir.parent_path();
-    }
-  }
-  return {};
-}
-
 [[nodiscard]] std::filesystem::path infer_project_root_from_app_config(
     const std::filesystem::path& app_config_path) {
   auto parent = app_config_path.parent_path();
@@ -927,7 +915,7 @@ struct ConfigSystem::Impl {
     }
 
     if (base_dir.empty()) {
-      base_dir = infer_project_root_from_system_config(config_path);
+      base_dir = ws::details::common::project_root_of(config_path);
     }
     const ConfigSystemSettings next_settings = extract_settings(*loaded_self);
     const std::filesystem::path ui_path = resolve_config_path(

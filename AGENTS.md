@@ -4,8 +4,8 @@
 
 ## Current State on `dev`
 
-- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`, `ws::sys::transport` — HTTP/HTTPS/WebSocket + `0660` UDS), portable OS shims under `src/details/platform/`, 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, `ws_encode_bench`, and the Phase 0 `ui/` SolidJS/Vite scaffold (`ui/src/shell/bootstrap.tsx`).
-- **Not yet implemented:** `scoped` executable (`app/main.cpp`, `src/app/app_api.cpp`, `include/user/user_api.h` — only generated `user_types.h` exists), `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`, `ws::sys::transport` — HTTP/HTTPS/WebSocket + `0660` UDS), the `scoped` daemon (`app/main.cpp` on `ws::App` from `include/user/user_api.h`, implemented in `src/app/`; built to `build/<preset>/scoped`), portable OS shims under `src/details/platform/`, 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, `ws_encode_bench`, and the Phase 0 `ui/` SolidJS/Vite scaffold (`ui/src/shell/bootstrap.tsx`).
+- **Not yet implemented:** `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
 
 ## Build, Test & Lint (Canonical Scripts Only)
 
@@ -21,7 +21,7 @@ All offline C++23 and UI commands run inside the `cpp23-web` workspace container
 - `scripts/lint_ui.sh` — check UI pin/path hygiene, Biome formatting/lint/layer rules, and `tsc --noEmit`.
 - `scripts/test_ui.sh [e2e]` — run Vitest L1–L2 unit tests (or Playwright L3 E2E with `e2e`, once specs exist).
 - `scripts/build_ui.sh` — regenerate wire types, typecheck, build `ui/dist/`, and enforce the `<= 250 KB` gzipped JS budget.
-- `scripts/dev_ui.sh` — claim `scope-lab-dev-ui` (`127.0.0.1:20710`) via `portmap` and run the Vite dev server (currently serves the Phase 0 placeholder scaffold; no `scoped` backend on `:20700` yet).
+- `scripts/dev_ui.sh` — claim `scope-lab-dev-ui` (`127.0.0.1:20710`) via `portmap` and run the Vite dev server (currently serves the Phase 0 placeholder scaffold).
 - `scripts/ci.sh [fast|deep]` — local CI parity runner (`fast` = Gates 1–2 default; `deep` = full Gate 3 parity).
 
 ## C++23 Architecture & Rules

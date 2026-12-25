@@ -16,6 +16,29 @@
 
 namespace ws::details::common {
 
+// Project root for <root>/config/systems/<name>.json; empty for other layouts.
+[[nodiscard]] inline std::filesystem::path project_root_of(
+    const std::filesystem::path& system_config_path) {
+  const auto systems_dir = system_config_path.parent_path();
+  const auto config_dir = systems_dir.parent_path();
+  if (systems_dir.filename() == "systems" &&
+      config_dir.filename() == "config") {
+    return config_dir.parent_path();
+  }
+  return {};
+}
+
+// Resolves a relative path from a system config against the project root, so it
+// does not depend on the directory the daemon was started from.
+[[nodiscard]] inline std::filesystem::path resolve_from_project_root(
+    const std::filesystem::path& system_config_path,
+    const std::filesystem::path& target) {
+  if (target.empty() || target.is_absolute()) {
+    return target.lexically_normal();
+  }
+  return (project_root_of(system_config_path) / target).lexically_normal();
+}
+
 [[nodiscard]] inline ws::ConfigResult<nlohmann::json> parse_json_object_string(
     std::string_view text, std::string_view source) {
   const std::string_view trimmed = trim_ascii(text);

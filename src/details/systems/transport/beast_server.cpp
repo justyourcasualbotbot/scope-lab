@@ -121,6 +121,36 @@ struct StaticRequestParams {
   return addr;
 }
 
+[[nodiscard]] TransportResult<std::unique_ptr<tcp::acceptor>> bind_acceptor(
+    asio::io_context& ioc, const std::string& bind_host, std::uint16_t port) {
+  const auto address = resolve_bind_address(bind_host);
+  if (!address.has_value()) {
+    return std::unexpected(address.error());
+  }
+  const tcp::endpoint endpoint(*address, port);
+  auto acceptor = std::make_unique<tcp::acceptor>(ioc);
+  boost::system::error_code ec;
+  const auto fail = [&](std::string_view action) {
+    return std::unexpected(make_server_error(
+        TransportErrorCode::BindFailed,
+        "Failed to " + std::string(action) + " TCP listener on " + bind_host +
+            ":" + std::to_string(port) + ": " + ec.message()));
+  };
+  ec = acceptor->open(endpoint.protocol(), ec);
+  if (ec) {
+    return fail("open");
+  }
+  ec = acceptor->set_option(asio::socket_base::reuse_address(true), ec);
+  if (ec) {
+    return fail("set SO_REUSEADDR on");
+  }
+  ec = acceptor->bind(endpoint, ec);
+  if (ec) {
+    return fail("bind");
+  }
+  return acceptor;
+}
+
 [[nodiscard]] TransportResult<std::unique_ptr<ssl::context>> create_tls_context(
     const std::string& cert_path, const std::string& key_path) {
   auto ctx = std::make_unique<ssl::context>(ssl::context::tls_server);
@@ -863,15 +893,21 @@ BeastServer::~BeastServer() {
   }
 }
 
+TransportResult<void> BeastServer::check_port_free(const std::string& bind_host,
+                                                   std::uint16_t port) {
+  // Binding alone detects a listener and never accepts a client by accident.
+  asio::io_context ioc;
+  const auto bound = bind_acceptor(ioc, bind_host, port);
+  if (!bound.has_value()) {
+    return std::unexpected(bound.error());
+  }
+  return {};
+}
+
 TransportResult<void> BeastServer::start() {
   if (impl_->running.load(std::memory_order_acquire)) {
     return std::unexpected(make_server_error(TransportErrorCode::BindFailed,
                                              "BeastServer is already running"));
-  }
-
-  auto addr_res = resolve_bind_address(impl_->config.bind_host);
-  if (!addr_res.has_value()) {
-    return std::unexpected(std::move(addr_res.error()));
   }
 
   if (impl_->config.tls_enabled) {
@@ -892,35 +928,19 @@ TransportResult<void> BeastServer::start() {
     impl_->stopping_sessions = false;
   }
 
-  const tcp::endpoint endpoint(*addr_res, impl_->config.http_port);
-  auto acc = std::make_unique<tcp::acceptor>(impl_->ioc);
+  auto bound = bind_acceptor(impl_->ioc, impl_->config.bind_host,
+                             impl_->config.http_port);
+  if (!bound.has_value()) {
+    return std::unexpected(std::move(bound.error()));
+  }
+  auto acc = std::move(*bound);
   boost::system::error_code ec;
-  ec = acc->open(endpoint.protocol(), ec);
-  if (ec) {
-    return std::unexpected(
-        make_server_error(TransportErrorCode::BindFailed,
-                          "Failed to open TCP acceptor: " + ec.message()));
-  }
-  ec = acc->set_option(asio::socket_base::reuse_address(true), ec);
-  if (ec) {
-    return std::unexpected(make_server_error(
-        TransportErrorCode::BindFailed,
-        "Failed to set SO_REUSEADDR on TCP acceptor: " + ec.message()));
-  }
-  ec = acc->bind(endpoint, ec);
-  if (ec) {
-    return std::unexpected(make_server_error(
-        TransportErrorCode::BindFailed,
-        "Failed to bind TCP listener on " + impl_->config.bind_host + ":" +
-            std::to_string(impl_->config.http_port) + ": " + ec.message()));
-  }
   ec = acc->listen(asio::socket_base::max_listen_connections, ec);
   if (ec) {
     return std::unexpected(
         make_server_error(TransportErrorCode::BindFailed,
                           "Failed to listen on TCP acceptor: " + ec.message()));
   }
-
   const auto local_ep = acc->local_endpoint(ec);
   if (ec) {
     return std::unexpected(

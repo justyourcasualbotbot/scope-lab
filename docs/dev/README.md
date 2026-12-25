@@ -8,10 +8,11 @@ For end-user documentation, see [User Documentation](../user/README.md). For AI 
 
 - **What builds today:**
   - C++23 system libraries: `ws::sys::config`, `ws::sys::hardware` (`MockDriver` only), `ws::sys::acquisition`, `ws::sys::analysis`, and `ws::sys::transport` (HTTP/HTTPS/WebSocket + `0660` UDS) plus the 3 Tier-1 measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`).
+  - The `scoped` daemon at `build/<preset>/scoped`: `app/main.cpp` uses only `ws::App` from `include/user/user_api.h`, implemented in `src/app/`. After `scripts/build.sh debug`, run `build/debug/scoped --driver mock` from the project root (`--help` lists the flags).
   - Benchmark binaries: `acquisition_bench` and `ws_encode_bench` (`build/<preset>/bench/`).
   - Phase 0 `ui/` SolidJS/Vite placeholder scaffold at [`ui/src/shell/bootstrap.tsx`](../../ui/src/shell/bootstrap.tsx).
-- **Not yet implemented:** `include/user/user_api.h` (only generated `user_types.h` exists), `app/main.cpp`, `src/app/app_api.cpp`, `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
-- **Minimal 5-system wiring pattern on `ws::Bus`:**
+- **Not yet implemented:** `cli/` (`scope-cli`), `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+- **Minimal 5-system wiring pattern on `ws::Bus`** (what `src/app/app_api.cpp` does; use it directly only in tests and harnesses):
   1. **Startup order:** Construct and initialize/start systems in order: `ConfigSystem` -> `HardwareSystem` -> `AcquisitionSystem` -> `AnalysisSystem` -> `TransportSystem`.
   2. **Tier-1 vs. Tier-2 overrides:** Load `config/app.config.json` (or `config/ci.config.json`) via `ConfigSystem::load_app_config(...)`. Pass Tier-1 system overrides via `*SystemOptions::tier1_overrides_json = config_sys.extract_tier1_overrides("<system>")` at construction, and pass Tier-2 user overrides via `sys.initialize(manifest->systems.at("<system>").config_path, config_sys.extract_system_overrides("<system>"))`.
   3. **In-process capture & analysis helpers:** Use `ws::systems::acquisition::request_capture_sync(bus, RequestCapture{...})` and `ws::systems::analysis::run_analysis_sync(bus, RunAnalysis{...})` (preserves structured upstream error domains/codes via `is_upstream_error()`, `wire_domain()`, `wire_code()`).

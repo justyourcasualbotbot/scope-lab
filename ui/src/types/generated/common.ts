@@ -17,9 +17,12 @@ export type ErrorDomain =
  * via the `definition` "AppErrorCode".
  */
 export type AppErrorCode =
+  | "InvalidArgument"
   | "ConfigNotFound"
   | "ConfigInvalid"
   | "SystemInitFailed"
+  | "SystemStartFailed"
+  | "SystemStopFailed"
   | "AlreadyRunning"
   | "NotRunning";
 /**
@@ -109,7 +112,10 @@ export type TransportErrorCode =
 export type ApiErrorCode =
   | "ConfigNotFound"
   | "ConfigInvalid"
+  | "InvalidArgument"
   | "SystemInitFailed"
+  | "SystemStartFailed"
+  | "SystemStopFailed"
   | "AlreadyRunning"
   | "NotRunning"
   | "InitFailed"

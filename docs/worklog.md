@@ -637,3 +637,18 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 
 - **Review:** Neon reviewed the whole series and found no data loss, deadlock, or auth bypass. Six of its seven findings are fixed: a deleted capture could reappear in the list during a concurrent lookup; a client that subscribed while the server was starting got no preview; three tests relied on fixed sleeps; plus three smaller points. Declined: `flush_persistence()` waits for writes, not for clean-up, as documented.
 - **Measured on the live harness** (4 MS, 4 analog + 16 digital channels; earlier figures from the pre-Gate-4B audit): idle memory 467 MB → 13 MB; `GET /status` during 24 concurrent captures 5.8 s → 2 ms; default envelope response 839 KB → 137 KB.
+
+---
+
+## Task `2.2.1` — App Layer & `scoped` Daemon (`2026-12-26`)
+
+- **`include/user/user_api.h`:** `ws::App` (`start`, `wait_for_shutdown`, `request_shutdown`, `stop`, `status`, `endpoint`, `ready_line`), `AppConfig`, `AppStatus`, `AppErrorCode`, and command-line parsing.
+- **`src/app/`:** `app_api.cpp` starts the five systems in order, stops them in reverse order, and undoes a partial start. `app_options.cpp` handles flags, the config search path, and `SCOPED_DATA_DIR`. Flags win over every config file.
+- **`app/main.cpp`** includes only `<user_api.h>`. It links only `scope_lab::app_api`, which exposes the three allowed include roots; `app_api_test.cpp` fails to compile if an internal header becomes reachable.
+- **Exit codes:** `0` clean shutdown, `1` a system failed, `2` bad arguments or configuration.
+- **Signals:** handlers are installed before startup, so an early `SIGTERM` still shuts down cleanly. They are removed when shutdown begins, so a second signal ends a stuck process.
+- **Status:** `GET /api/v1/status` now reports the real health of all five systems. `App` reads it through `ISystem::health()`, because no health events exist on the bus.
+- **Fixed on the way:** relative `ui_dist_dir` and TLS paths were resolved from the working directory. They now resolve from the project root of the config file, like `data_dir`. One shared helper replaces three copies.
+- **Also fixed:** starting `scoped` twice made the second process take over and then delete the first one's `portmap` claim. The port is now checked before the registry is touched.
+- **Schemas:** `AppErrorCode` gained `InvalidArgument`, `SystemStartFailed`, and `SystemStopFailed`. The wire shapes needed no change: 33 live responses covering every JSON route and the 12 WebSocket event types seen match `schemas/`.
+- **Review:** Neon found 9 issues, all fixed. The main ones: `stop()` did not wake a thread in `wait_for_shutdown()`; the three new error codes were missing from the schemas; and `/api/v1/status` could briefly report `degraded` during startup.

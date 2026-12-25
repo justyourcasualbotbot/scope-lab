@@ -264,31 +264,6 @@ constexpr std::chrono::milliseconds kStopAbortRetryInterval{50};
   return out;
 }
 
-[[nodiscard]] std::filesystem::path infer_project_root_from_system_config(
-    const std::filesystem::path& config_path) {
-  const auto systems_dir = config_path.parent_path();
-  if (systems_dir.filename() == "systems") {
-    const auto config_dir = systems_dir.parent_path();
-    if (config_dir.filename() == "config") {
-      return config_dir.parent_path();
-    }
-  }
-  return {};
-}
-
-[[nodiscard]] std::filesystem::path resolve_data_dir(
-    const std::filesystem::path& config_path, const std::string& raw_data_dir) {
-  const std::filesystem::path target(raw_data_dir);
-  if (target.empty() || target.is_absolute()) {
-    return target.lexically_normal();
-  }
-  const auto project_root = infer_project_root_from_system_config(config_path);
-  if (!project_root.empty()) {
-    return (project_root / target).lexically_normal();
-  }
-  return target.lexically_normal();
-}
-
 void discard_stop_drain(const std::shared_ptr<ws::Endpoint>& endpoint) {
   if (!endpoint) {
     return;
@@ -2670,7 +2645,8 @@ auto AcquisitionSystem::initialize(std::filesystem::path const& config_path,
 
       const AcquisitionSystemSettings next_settings = extract_settings(*loaded);
       const std::filesystem::path resolved_dir =
-          resolve_data_dir(config_path, next_settings.data_dir);
+          ws::details::common::resolve_from_project_root(
+              config_path, next_settings.data_dir);
 
       auto new_pool_res = detail::SlabPool::create(detail::SlabPoolConfig{
           .max_samples_per_capture =

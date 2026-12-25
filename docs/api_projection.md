@@ -1,6 +1,6 @@
 # scope-lab — API Projection (`scoped` Wire Contract)
 
-**Contract Version:** `0.1.0` (all routes below are implemented by `TransportSystem`; the `scoped` executable that hosts them arrives in Stage 2.2. Updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
+**Contract Version:** `0.1.0` (all routes below are implemented by `TransportSystem` and served by the `scoped` daemon. Updated under the same-change rule whenever `TransportSystem` routes, wire schemas, or error codes change)  
 **Machine-Readable Schemas:**
 - `schemas/common.schema.json` — shared enums, error payload, hardware config, sample metadata, plugin & diff types
 - `schemas/api.schema.json` — REST `/api/v1/*` request and response DTOs
@@ -219,6 +219,8 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `ConfigNotFound` | — | Fatal | `config/app.config.json` missing | Fix `--config` path or restore default config |
 | `ConfigInvalid` (`app`) | — | Fatal | Top-level app config malformed | Fix JSON syntax/schema and restart `scoped` |
 | `SystemInitFailed` | — | Fatal | One or more systems failed `initialize()` | Inspect startup log `message`/`source`; fix offending system config |
+| `InvalidArgument` | — | Fatal | Unknown, repeated, or incomplete command-line flag | See `scoped --help` |
+| `SystemStartFailed` / `SystemStopFailed` | — | Fatal | A system failed `start()` or `stop()` (for example, port or socket in use) | Inspect the named system in `message` |
 | `AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Caller lifecycle check |
 | `InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and daemon log |
 | `FileNotFound` / `ParseError` / `InvalidSchema` / `UnknownKey` / `NotWhitelisted` / `TypeMismatch` / `ValidationFailed` / `IoError` / `MissingRequired` / `EnumViolation` | `400` / `422` | Recoverable / Fatal | `ws-config-cpp23` validation or Tier-2 whitelist failure | Fix offending field named in `message`/`source` |

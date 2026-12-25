@@ -62,9 +62,12 @@
       "title": "AppErrorCode",
       "type": "string",
       "enum": [
+        "InvalidArgument",
         "ConfigNotFound",
         "ConfigInvalid",
         "SystemInitFailed",
+        "SystemStartFailed",
+        "SystemStopFailed",
         "AlreadyRunning",
         "NotRunning"
       ]
@@ -164,7 +167,10 @@
       "enum": [
         "ConfigNotFound",
         "ConfigInvalid",
+        "InvalidArgument",
         "SystemInitFailed",
+        "SystemStartFailed",
+        "SystemStopFailed",
         "AlreadyRunning",
         "NotRunning",
         "InitFailed",

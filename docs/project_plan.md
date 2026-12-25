@@ -780,7 +780,7 @@ Line savings are estimates from reading the code.
 
 22. ~~**Clients waiting on a capture at shutdown get no useful answer**~~ — **Resolved (`2026-12-25`):** TCP and UDS clients receive `499 CaptureAborted` before the connection closes.
 23. **Smaller documentation and checklist gaps** — **Trigger:** Task `2.2.3` guides.
-    - `docs/services.md` and `docs/project_understanding.md` promise `SCOPED_DATA_DIR`, which nothing reads yet.
+    - `app.log_level` and `app.data_dir` in `app.config.json` are read but have no effect.
     - A relative `data_dir` resolves from the parent of the config directory, so the Stage 2.1 harness reports the wrong path in `endpoints.json`.
     - `docs/api_projection.md` does not say that UDS has no `/ws/stream`, static UI, or `Host`/`Origin` checks.
     - Lease errors send `source: "hardware.lease_lock"`, but the error catalog documents `"hardware"`.

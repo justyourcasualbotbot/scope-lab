@@ -241,15 +241,17 @@ Answers `system_architecture_spec.md` §2.5, §5.7, and §5.8:
 
 ## 5. Error-Code Catalog
 
-Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Every code lives in its owning system's `<name>_types.h` (or base lib) alongside its `Error<Code>` alias and is projected to the wire as `{ "code", "message", "source", "correlation_id", "recoverable" }`.
+Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Every code lives in its owning system's `<name>_types.h` (or base lib) alongside its `Error<Code>` alias and is projected to the wire as `{ "code", "message", "source", "correlation_id", "severity" }`.
 
 ### 5.1 Lifecycle & App Errors (`AppErrorCode`, `SystemErrorCode`, `ConfigErrorCode`)
 
 | Code Set & Value | HTTP | Severity | Meaning | Typical Recovery |
 |---|---|---|---|---|
+| `AppErrorCode::InvalidArgument` | — | Fatal | Unknown, repeated, or incomplete command-line flag | See `scoped --help` |
 | `AppErrorCode::ConfigNotFound` | — | Fatal | `config/app.config.json` missing | Fix config path argument or restore default config |
 | `AppErrorCode::ConfigInvalid` | — | Fatal | Top-level app config malformed | Fix JSON syntax/schema and restart `scoped` |
 | `AppErrorCode::SystemInitFailed` | — | Fatal | One or more systems failed `initialize()` | Inspect `message`/`source` in startup log; fix offending system config |
+| `AppErrorCode::SystemStartFailed` / `SystemStopFailed` | — | Fatal | A system failed `start()` or `stop()` (for example, port or socket in use) | Inspect the named system in `message` |
 | `AppErrorCode::AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Programmer/caller lifecycle check |
 | `SystemErrorCode::InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and system log |
 | `ConfigErrorCode::*` *(aliased from `ws-config-cpp23`)* | `400` / `422` | Recoverable / Fatal | Missing file, schema mismatch, or non-whitelisted `user_override` field | Fix offending field named in `message` |

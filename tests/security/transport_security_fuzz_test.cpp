@@ -1292,6 +1292,15 @@ TEST_CASE("Security 10: Isolated PORTMAP_HOME claim, collision & release",
   opts2.portmap_script_path = fake_pm;
   TransportSystem sys2(bus2, std::move(opts2));
   REQUIRE(sys2.initialize(tmp.transport_cfg(), "{}").has_value());
+  // A second daemon on a running one's port must leave its claim alone.
+  REQUIRE(!sys2.start().has_value());
+  REQUIRE(sys2.health().detail.value_or("").contains("BindFailed"));
+  REQUIRE(std::filesystem::exists(pm_home / "claims.txt"));
+
+  // A free port claimed by another application is a collision.
+  REQUIRE(sys1.stop().has_value());
+  REQUIRE(!std::filesystem::exists(pm_home / "claims.txt"));
+  std::ofstream(pm_home / "claims.txt") << "owner-app";
   auto col_res = sys2.start();
   REQUIRE(!col_res.has_value());
   REQUIRE(sys2.health().state == Health::Failed);
@@ -1300,8 +1309,7 @@ TEST_CASE("Security 10: Isolated PORTMAP_HOME claim, collision & release",
   REQUIRE(sys2.health().detail.value_or("").find("owner-app") !=
           std::string::npos);
 
-  REQUIRE(sys1.stop().has_value());
-  REQUIRE(!std::filesystem::exists(pm_home / "claims.txt"));
+  REQUIRE(std::filesystem::exists(pm_home / "claims.txt"));
 
   // 10b. Real scripts/portmap.sh wrapper with isolated PORTMAP_HOME (handles
   // both installed exit 0 and container-uninstalled exit 3 non-fatally)

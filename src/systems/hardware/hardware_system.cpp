@@ -179,18 +179,6 @@ constexpr std::int64_t kMaxWsGraceS = 300;
   return out;
 }
 
-[[nodiscard]] std::filesystem::path infer_project_root_from_system_config(
-    const std::filesystem::path& config_path) {
-  const auto systems_dir = config_path.parent_path();
-  if (systems_dir.filename() == "systems") {
-    const auto config_dir = systems_dir.parent_path();
-    if (config_dir.filename() == "config") {
-      return config_dir.parent_path();
-    }
-  }
-  return {};
-}
-
 [[nodiscard]] std::filesystem::path resolve_profiles_dir(
     const std::filesystem::path& config_path,
     const std::string& raw_profiles_dir) {
@@ -200,7 +188,7 @@ constexpr std::int64_t kMaxWsGraceS = 300;
   }
 
   std::error_code ec;
-  const auto project_root = infer_project_root_from_system_config(config_path);
+  const auto project_root = ws::details::common::project_root_of(config_path);
   if (!project_root.empty()) {
     const auto candidate = (project_root / target).lexically_normal();
     if (std::filesystem::exists(candidate, ec)) {

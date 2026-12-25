@@ -452,9 +452,16 @@ struct TransportSystem::Impl {
   }
 
   [[nodiscard]] std::expected<bool, std::string> claim_portmap_if_enabled(
-      std::uint16_t http_port) const {
+      const std::string& bind_host, std::uint16_t http_port) const {
     if (!options.enable_portmap || !options.enable_tcp || http_port == 0U) {
       return false;
+    }
+    // portmap lets a second scoped take over the claim of a running one and
+    // then delete it, so a taken port must fail before the registry is touched.
+    if (const auto port_free =
+            BeastServer::check_port_free(bind_host, http_port);
+        !port_free.has_value()) {
+      return std::unexpected(format_transport_error(port_free.error()));
     }
     const auto pm =
         run_portmap_execv(options.portmap_script_path,
@@ -504,7 +511,8 @@ struct TransportSystem::Impl {
 
     {
       std::scoped_lock lk(state_mutex);
-      if (!started) {
+      // start() can throw after it published the servers; stop those as well.
+      if (!started && beast_server == nullptr && uds_server == nullptr) {
         health = ws::systems::HealthStatus{
             .state = ws::systems::Health::Stopped,
             .detail = std::nullopt,
@@ -657,6 +665,12 @@ auto TransportSystem::initialize(std::filesystem::path const& config_path,
       }
 
       TransportSettings next = extract_transport_settings(*loaded);
+      for (std::string* path :
+           {&next.ui_dist_dir, &next.tls_cert_path, &next.tls_key_path}) {
+        *path =
+            ws::details::common::resolve_from_project_root(config_path, *path)
+                .string();
+      }
       const std::string node_id = next.node_id.empty()
                                       ? ws::details::platform::default_node_id()
                                       : next.node_id;
@@ -804,11 +818,21 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
                                 std::move(msg), "TransportSystem::start");
   };
 
-  auto pm_res = impl_->claim_portmap_if_enabled(active_settings.http_port);
+  auto pm_res = impl_->claim_portmap_if_enabled(active_settings.bind_host,
+                                                active_settings.http_port);
   if (!pm_res.has_value()) {
     return fail_start(std::move(pm_res.error()));
   }
   portmap_claimed = *pm_res;
+
+  // Set before listening: the first request may already ask for the status.
+  {
+    std::scoped_lock lk(impl_->state_mutex);
+    impl_->health = ws::systems::HealthStatus{
+        .state = ws::systems::Health::Healthy,
+        .detail = std::nullopt,
+    };
+  }
 
   std::uint16_t bound_port = 0U;
   if (impl_->options.enable_tcp) {
@@ -921,10 +945,6 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
     impl_->preview_endpoint = std::move(prev_ep);
     impl_->bus_handles = std::move(handles);
     impl_->started = true;
-    impl_->health = ws::systems::HealthStatus{
-        .state = ws::systems::Health::Healthy,
-        .detail = std::nullopt,
-    };
   }
 
   // Clients may have subscribed before the server was published above.

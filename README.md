@@ -2,9 +2,9 @@
 
 Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`scoped`), token-efficient CLI (`scope-cli`), and SolidJS browser UI (`ui/`).
 
-> **Project Status:** The core C++23 mixed-signal engine (configuration, simulated hardware driver, high-throughput acquisition, analysis pipeline, and HTTP/WebSocket/Unix-socket transport) and built-in measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`) are complete; the `scoped` daemon, `scope-cli`, browser UI, standalone release tarballs, and physical PicoScope 5444D MSO driver are arriving next.
+> **Project Status:** The core C++23 mixed-signal engine (configuration, simulated hardware driver, high-throughput acquisition, analysis pipeline, and HTTP/WebSocket/Unix-socket transport) and built-in measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`) are complete and run in the `scoped` daemon; `scope-cli`, browser UI, standalone release tarballs, and physical PicoScope 5444D MSO driver are arriving next.
 >
-> **What You Can Try Today:** No `scoped` or `scope-cli` binary exists yet. Evaluators with the developer workspace configured can try the engine today: call the live REST and WebSocket API with `curl` by following [`tests/stage_2_1_user_test.md`](tests/stage_2_1_user_test.md), run the measurement plugins interactively with [`tests/stage_1_3_user_test.md`](tests/stage_1_3_user_test.md), or run `scripts/test.sh debug -L integration` and `scripts/bench.sh`.
+> **What You Can Try Today:** `scope-cli` and release packages do not exist yet, but developers can build and run the daemon with simulated hardware: `scripts/build.sh debug`, then `build/debug/scoped --driver mock` serves the API on `127.0.0.1:20700`. Evaluators with the developer workspace configured can try the engine today: call the live REST and WebSocket API with `curl` by following [`tests/stage_2_1_user_test.md`](tests/stage_2_1_user_test.md), run the measurement plugins interactively with [`tests/stage_1_3_user_test.md`](tests/stage_1_3_user_test.md), or run `scripts/test.sh debug -L integration` and `scripts/bench.sh`.
 
 ## Documentation Map
 
@@ -70,7 +70,7 @@ scripts/generate_ui.sh                              # generates TypeScript wire 
 scripts/lint_ui.sh                                  # dependency & path checks + Biome formatting/linting + TypeScript typecheck
 scripts/test_ui.sh [e2e]                            # UI unit/component tests (Vitest); pass `e2e` for browser end-to-end tests (Playwright)
 scripts/build_ui.sh                                 # generates types, typechecks, and builds production UI -> ui/dist/ (<= 250 KB gzipped JS)
-scripts/dev_ui.sh                                   # claims port 20710 via portmap and starts the Vite HMR placeholder scaffold (no live backend on :20700 yet)
+scripts/dev_ui.sh                                   # claims port 20710 via portmap and starts the Vite HMR placeholder scaffold
 
 # Local CI check (matches .github/workflows/ci.yml)
 scripts/ci.sh [fast|deep]                           # fast (quick build/lint/test suite, default) | deep (full cross-compiler, benchmark & E2E suite)

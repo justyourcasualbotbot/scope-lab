@@ -58,6 +58,10 @@ class BeastServer {
   BeastServer(BeastServer&&) = delete;
   BeastServer& operator=(BeastServer&&) = delete;
 
+  // Fails with BindFailed when another process already listens on the port.
+  [[nodiscard]] static ws::systems::transport::TransportResult<void>
+  check_port_free(const std::string& bind_host, std::uint16_t port);
+
   [[nodiscard]] ws::systems::transport::TransportResult<void> start();
   // Makes every response from now on the last one of its connection. Call this
   // before releasing blocked handlers, so their responses survive stop().
