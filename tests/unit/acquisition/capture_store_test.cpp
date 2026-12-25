@@ -1556,3 +1556,57 @@ TEST_CASE("CaptureStore lookups never bring a deleted capture back",
   REQUIRE(listed.size() == 1U);
   CHECK(listed.front().capture_id == "cap-" + std::to_string(kCaptures - 1));
 }
+
+TEST_CASE("CaptureStore hides captures as soon as their deletion starts",
+          "[acquisition][capture_store][retention][concurrency]") {
+  constexpr std::size_t kSamples = 256;
+  constexpr int kCaptures = 200;
+  const ScopedTempDir tmp;
+  auto pool = SlabPool::create({.max_samples_per_capture = kSamples,
+                                .preview_slab_count = 2,
+                                .capture_ring_slabs = 6});
+  REQUIRE(pool.has_value());
+  CaptureStore store({.data_dir = tmp.path(), .max_ram_entries = 1});
+  for (int n = 0; n < kCaptures; ++n) {
+    auto slab = (*pool)->acquire_capture();
+    REQUIRE(slab.has_value());
+    fill_deterministic_slab(*slab, kSamples, static_cast<std::int16_t>(n));
+    REQUIRE(store
+                .store_capture(std::move(*slab),
+                               make_test_summary("cap-" + std::to_string(n),
+                                                 1000U + n, kSamples))
+                .has_value());
+    REQUIRE(store.flush_persistence());
+  }
+
+  // Only the newest survives. The files of the others are deleted one by one
+  // while the store keeps answering.
+  store.set_max_disk_bytes(1U);
+  const std::string last_victim = "cap-" + std::to_string(kCaptures - 2);
+  int ghosts_listed = 0;
+  int ghosts_found = 0;
+  int ghosts_opened = 0;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds{10};
+  std::size_t left = kCaptures;
+  while (left > 1U && std::chrono::steady_clock::now() < deadline) {
+    const auto listed = store.list_captures().captures;
+    ghosts_listed +=
+        static_cast<int>(std::ranges::count_if(listed, [](const auto& item) {
+          return !item.in_ram && !item.persisted;
+        }));
+    // Once the deletion has started, no lookup may still find the capture.
+    left = store.total_entry_count();
+    if (left < static_cast<std::size_t>(kCaptures) || ghosts_listed > 0) {
+      ghosts_found += store.get_metadata(last_victim).has_value() ? 1 : 0;
+      ghosts_opened +=
+          store.open_raw_stream(last_victim, RawCapturePart::Json).has_value()
+              ? 1
+              : 0;
+    }
+  }
+  CHECK(left == 1U);
+  CHECK(ghosts_listed == 0);
+  CHECK(ghosts_found == 0);
+  CHECK(ghosts_opened == 0);
+}

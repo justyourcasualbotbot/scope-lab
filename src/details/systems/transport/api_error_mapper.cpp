@@ -448,40 +448,6 @@ MappedApiError map_transport_error(const TransportError& err) {
   };
 }
 
-MappedApiError map_config_error(const ws::ConfigError& err) {
-  std::uint16_t status = 400;
-  ApiErrorSeverity severity = ApiErrorSeverity::Recoverable;
-  switch (err.code) {
-    case ws::ConfigErrorCode::FileNotFound:
-    case ws::ConfigErrorCode::IoError:
-      status = 500;
-      severity = ApiErrorSeverity::Degraded;
-      break;
-    case ws::ConfigErrorCode::NotWhitelisted:
-    case ws::ConfigErrorCode::ValidationFailed:
-    case ws::ConfigErrorCode::EnumViolation:
-      status = 422;
-      severity = ApiErrorSeverity::Recoverable;
-      break;
-    case ws::ConfigErrorCode::ParseError:
-    case ws::ConfigErrorCode::InvalidSchema:
-    case ws::ConfigErrorCode::UnknownKey:
-    case ws::ConfigErrorCode::TypeMismatch:
-    case ws::ConfigErrorCode::MissingRequired:
-      status = 400;
-      severity = ApiErrorSeverity::Recoverable;
-      break;
-  }
-  const std::string_view code_str = ws::to_string(err.code);
-  return MappedApiError{
-      .http_status = status,
-      .code = std::string(code_str),
-      .message = non_empty_msg(err.message, code_str),
-      .source = non_empty_or(err.source, "config"),
-      .severity = severity,
-  };
-}
-
 MappedApiError map_bus_error(const ws::BusError& err,
                              std::string_view fallback_source) {
   const std::string src = non_empty_or(

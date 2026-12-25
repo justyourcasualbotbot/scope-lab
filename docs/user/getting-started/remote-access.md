@@ -62,10 +62,12 @@ Give the same value to `scope-cli` as `SCOPED_TOKEN`.
 You can also forward the Unix socket, which file permissions protect:
 
 ```bash
-ssh -N -R /home/you/scoped.sock:/run/user/1000/scoped/scoped.sock server.example.com
+ssh -N -R /home/you/scoped.sock:SOCKET server.example.com
 # on the server:
 scope-cli status --unix /home/you/scoped.sock
 ```
+
+Replace `SOCKET` with the path that `scoped` prints after `unix:` when it starts. It is `/run/scoped/scoped.sock` for the system service, otherwise usually `/run/user/<your user ID>/scoped/scoped.sock`, or `/tmp/scoped-<your user ID>/scoped.sock` without a login session.
 
 Two things to know: the server's `sshd_config` needs `StreamLocalBindUnlink yes`, otherwise the old socket file blocks a reconnect. And whoever can open the socket is treated as a local administrator: they need no token and can take away the manual lock.
 
@@ -89,6 +91,15 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
   -keyout server-key.pem -out server-cert.pem -days 825 -subj "/CN=bench.lan" \
   -addext "subjectAltName=DNS:bench.lan,IP:192.168.1.50"
 chmod 600 server-key.pem
+```
+
+The system service cannot read files in `/home`. If you use it, move both files to `/etc/scoped` and use those paths in step 2:
+
+```bash
+sudo mkdir -p /etc/scoped
+sudo install -o root -g scoped -m 644 server-cert.pem /etc/scoped/
+sudo install -o root -g scoped -m 640 server-key.pem /etc/scoped/
+rm server-key.pem
 ```
 
 **2. Configure `scoped`** in `config/user.config.json` ([where is it?](installation.md#settings)):
@@ -118,7 +129,19 @@ export SCOPED_API_TOKEN="$(openssl rand -hex 32)"
 scoped
 ```
 
-For a service, write `SCOPED_API_TOKEN=...` to `~/.config/scoped/scoped.env` (`/etc/scoped/scoped.env` for the system service) and make the file readable by its owner only: `chmod 600`.
+A service reads the token from a file that only its owner can read:
+
+```bash
+# service for you only
+mkdir -p ~/.config/scoped
+(umask 077; echo "SCOPED_API_TOKEN=$(openssl rand -hex 32)" > ~/.config/scoped/scoped.env)
+systemctl --user restart scoped
+
+# system service
+sudo mkdir -p /etc/scoped
+sudo sh -c 'umask 077; echo "SCOPED_API_TOKEN=$(openssl rand -hex 32)" > /etc/scoped/scoped.env'
+sudo systemctl restart scoped
+```
 
 **4. Connect from the other machine.** Copy `server-cert.pem` there (never the key):
 

@@ -254,7 +254,7 @@ Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Ev
 | `AppErrorCode::SystemStartFailed` / `SystemStopFailed` | — | Fatal | A system failed `start()` or `stop()` (for example, port or socket in use) | Inspect the named system in `message` |
 | `AppErrorCode::AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Programmer/caller lifecycle check |
 | `SystemErrorCode::InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and system log |
-| `ConfigErrorCode::*` *(aliased from `ws-config-cpp23`)* | `400` / `422` | Recoverable / Fatal | Missing file, schema mismatch, or non-whitelisted `user_override` field | Fix offending field named in `message` |
+| `ConfigErrorCode::*` *(aliased from `ws-config-cpp23`)* | — | Recoverable / Fatal | Missing file, schema mismatch, or non-whitelisted `user_override` field, at startup (fatal) or on hot reload (`config.rejected` event) | Fix offending field named in `message` |
 
 ### 5.2 `HardwareErrorCode` (`include/system/systems/hardware/hardware_types.h`)
 
@@ -310,7 +310,7 @@ Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Ev
 | `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` upgrade ticket | Request a fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
 | `ForbiddenCidr` | `403` | Recoverable | Peer IP is outside configured `allowed_cidrs` | Connect from an allowed LAN/VPN subnet or update `allowed_cidrs` |
 | `ForbiddenOrigin` | `403` | Recoverable | Non-allowed `Host` or `Origin` header rejected | Access via configured loopback/LAN origin |
-| `BadRequest` | `400` | Recoverable | Malformed JSON body, missing query param, or body too large | Fix request payload per `docs/api_projection.md` |
+| `BadRequest` | `400` / `405` | Recoverable | Malformed JSON body, missing query param, or body too large (`400`); HTTP method not allowed for the route (`405`) | Fix request payload per `docs/api_projection.md` |
 | `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation id (or same `request_id` for capture) |
 | `NotFound` | `404` | Recoverable | Unknown API route | Check `docs/api_projection.md` |
 
@@ -460,21 +460,23 @@ scope-lab/
 
 ### 8.1 `scope-cli` Behavior Contract
 - **Connection resolution (highest to lowest precedence):**
-  1. Explicit CLI flags: `--unix <path>`, `--url <http://...|https://...>`, `--token <tok>` (or `--token-file <path>`).
+  1. Explicit CLI flags: `--unix <path>`, `--url <http://...|https://...>`, or `--profile <name>`; `--token <tok>` or `--token-file <path>`; `--ca-cert <file>`.
   2. Environment variables: `SCOPED_UNIX`, `SCOPED_URL`, `SCOPED_TOKEN`.
-  3. Named connection profile (`--profile <name>` or default profile) from `~/.config/scoped/cli.json` (each profile holds `unix` or `url`, optional `token_env` — never encouraging plaintext secrets in shared files — and optional `tls_ca_cert`).
+  3. The `default_profile` from `~/.config/scoped/cli.json` (each profile holds `unix` or `url`, optional `token_env` — never encouraging plaintext secrets in shared files — and optional `tls_ca_cert`).
   4. Default local UDS fallback chain: `/run/scoped/scoped.sock` → `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`.
-- **Output & exit codes:** Compact single-line JSON on stdout by default (`--pretty` optional). Exit `0` on success; non-zero on error with `{code, message, source, correlation_id, recoverable}` JSON on stderr.
+- **Output & exit codes:** Compact single-line JSON on stdout by default (`--pretty` optional). Exit `0` on success, `1` when the request failed, `2` for bad arguments or connection settings, `3` when the daemon is unreachable or the connection was lost. Errors are `{code, message, source, correlation_id, severity}` JSON on stderr, the fields of `ApiError`; a `capture` whose reply was lost adds its `request_id`.
 - **Subcommands:**
   - `scope-cli status` → `GET /api/v1/status` — prints `node_id`, daemon health, hardware state, active profile (`profile_matched`), active `config_revision`, control mode (`Observe`/`Manual`), lock holder/expiry, and active `transport.mode`.
   - `scope-cli capabilities` → `GET /api/v1/capabilities` — prints `node_id`, supported analog/digital channels, FlexRes bits, voltage ranges, sample rates, AWG presence, compiled & enabled plugins + parameter schemas.
-  - `scope-cli config [--check] [--file <json> | --set k=v ...]` → `GET`/`PUT /api/v1/config` (`?dry_run=true` on `--check`) — validates or applies hardware configuration, returning active `config_revision` or structured `ConfigInvalid` / `ManualLockActive` error.
-  - `scope-cli capture [--timeout-ms N] [--samples N] [--config <json>] [--expect-rev R] [--request-id ID]` → `POST /api/v1/capture` — arms and executes a single mixed-signal capture with idempotent `request_id` retry support; returns `capture_id`, `SampleMetadata`, fused analog stats (`min_v`, `max_v`, `mean_v`, `clipped`), and digital transition summary.
-  - `scope-cli analyze <capture_id> --plugin <id> [--params <json>]` → `POST /api/v1/analyze` — runs a stateless compiled & enabled plugin on `<capture_id>` and returns structured measurements or decoded protocol packets.
-  - `scope-cli slice <capture_id> --from-ns T0 --to-ns T1 [--bins N] [--channels ...]` → `GET /api/v1/captures/<id>/envelope?source=agent` — returns honest min/max downsampled analog bins and digital RLE transitions; triggers `AgentInspectionRecorded` on `/ws/stream` so the browser highlights the inspected region.
+  - `scope-cli config [--check] [--file <json> | --set k=v ...] [--expect-rev R] [--holder-id ID]` → `GET`/`PUT /api/v1/config` (`?dry_run=true` on `--check`) — validates or applies hardware configuration, returning active `config_revision` or structured `ConfigInvalid` / `ManualLockActive` error.
+  - `scope-cli capture [--timeout-ms N] [--samples N] [--config <json> | --set k=v ...] [--expect-rev R] [--request-id ID] [--holder-id ID] [--no-persist]` → `POST /api/v1/capture` — arms and executes a single mixed-signal capture with idempotent `request_id` retry support; returns `capture_id`, `SampleMetadata`, fused analog stats (`min_v`, `max_v`, `mean_v`, `clipped`), and digital transition summary.
+  - `scope-cli cancel <request_id> [--holder-id ID]` → `POST /api/v1/capture/cancel` — stops a queued or running capture.
+  - `scope-cli captures [<capture_id>]` → `GET /api/v1/captures[/<id>]` — lists captures, or shows one.
+  - `scope-cli analyze <capture_id> --plugin <id> [--params <json>] [--from-ns T0 --to-ns T1]` → `POST /api/v1/analyze` — runs a stateless compiled & enabled plugin on `<capture_id>` and returns structured measurements or decoded protocol packets.
+  - `scope-cli slice <capture_id> --from-ns T0 --to-ns T1 [--bins N] [--channels ...] [--transitions]` → `GET /api/v1/captures/<id>/envelope?source=agent` — returns honest min/max downsampled analog bins and digital masks, plus digital RLE transitions with `--transitions`; triggers `AgentInspectionRecorded` on `/ws/stream` so the browser highlights the inspected region.
   - `scope-cli export <capture_id> --out <dir>` → streams `<capture_id>.bin` + `<capture_id>.json` via `GET /api/v1/captures/<id>/raw` (confined to `data_dir`, auth-checked) and writes them locally on the CLI machine — works identically locally, over SSH reverse tunnels, and over LAN without exposing server-side write paths.
-  - `scope-cli lock status | release-admin` → `GET /api/v1/lock` / `POST /api/v1/lock/force-release` (allowed on UDS — note that `ssh -R` socket forwarding delegates UDS privilege to the SSH peer — or authenticated with `SCOPED_API_TOKEN`).
-  - `scope-cli hardware release | acquire` → `POST /api/v1/hardware/release` / `POST /api/v1/hardware/acquire` — hands USB ownership cleanly to/from PicoScope 7.
+  - `scope-cli lock status | release-admin [--reason TEXT]` → `GET /api/v1/lock` / `POST /api/v1/lock/force-release` (allowed on UDS — note that `ssh -R` socket forwarding delegates UDS privilege to the SSH peer — or authenticated with `SCOPED_API_TOKEN`).
+  - `scope-cli hardware release | acquire [--reason TEXT]` → `POST /api/v1/hardware/release` / `POST /api/v1/hardware/acquire` — hands USB ownership cleanly to/from PicoScope 7.
 
 ### 8.2 Repo-Local Agent Artifacts
 - `AGENTS.md` — concise operating rules, protected-core boundaries, canonical scripts, and skill/doc pointers.

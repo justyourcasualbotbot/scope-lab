@@ -534,7 +534,8 @@ struct AuthMiddleware::State {
     if (api_token.empty()) {
       return std::unexpected(make_auth_error(
           TransportErrorCode::Unauthorized,
-          "Bearer authentication required but server token is unavailable"));
+          "This request needs the local Unix socket, or a daemon started "
+          "with SCOPED_API_TOKEN"));
     }
     if (!authorization_header.starts_with(kBearerPrefix)) {
       return std::unexpected(

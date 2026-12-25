@@ -21,8 +21,10 @@ On the **server**: `export SCOPED_URL=http://127.0.0.1:20700`
 With a Unix socket instead (the server's `sshd_config` needs `StreamLocalBindUnlink yes`):
 
 ```text
-    RemoteForward /home/you/scoped.sock /run/user/1000/scoped/scoped.sock
+    RemoteForward /home/you/scoped.sock SOCKET
 ```
+
+`SOCKET` is the path after `unix:` in the line that `scoped` prints when it starts: `/run/scoped/scoped.sock` (system service), `/run/user/<uid>/scoped/scoped.sock`, or `/tmp/scoped-<uid>/scoped.sock`.
 
 On the server: `export SCOPED_UNIX=/home/you/scoped.sock`. Whoever can open this socket counts as a local administrator.
 

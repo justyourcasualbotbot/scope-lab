@@ -134,3 +134,15 @@ rm -f ~/.config/systemd/user/scoped.service
 rm -f ~/.local/bin/scoped ~/.local/bin/scope-cli ~/.local/bin/scope
 rm -r ~/.local/share/scope-lab     # also deletes captures and settings
 ```
+
+For a `--system` installation:
+
+```bash
+sudo systemctl disable --now scoped
+sudo rm -f /etc/systemd/system/scoped.service
+sudo systemctl daemon-reload
+sudo rm -f /usr/local/bin/scoped /usr/local/bin/scope-cli /usr/local/bin/scope
+sudo rm -r /usr/local/share/scope-lab
+sudo rm -rf /var/lib/scoped /etc/scoped    # captures, token and certificate
+sudo userdel scoped
+```

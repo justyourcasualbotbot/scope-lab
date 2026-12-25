@@ -27,6 +27,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -441,6 +442,28 @@ TEST_CASE("scoped runs from any directory and exits cleanly on signals",
 
   // Without --config, ./config is found.
   CHECK(run_scoped({}, installed.root(), SIGTERM, []() {}).exit_code == 0);
+}
+
+TEST_CASE("Every app error has a name, a message and an exit code",
+          "[app][errors]") {
+  using enum ws::AppErrorCode;
+  for (const auto& [code, name, exit_code] :
+       {std::tuple{InvalidArgument, "InvalidArgument", 2},
+        std::tuple{ConfigNotFound, "ConfigNotFound", 2},
+        std::tuple{ConfigInvalid, "ConfigInvalid", 2},
+        std::tuple{SystemInitFailed, "SystemInitFailed", 1},
+        std::tuple{SystemStartFailed, "SystemStartFailed", 1},
+        std::tuple{SystemStopFailed, "SystemStopFailed", 1},
+        std::tuple{AlreadyRunning, "AlreadyRunning", 1},
+        std::tuple{NotRunning, "NotRunning", 1}}) {
+    CAPTURE(name);
+    CHECK(ws::to_string(code) == name);
+    CHECK(ws::exit_code(code) == exit_code);
+    const auto text = ws::format_app_error(
+        ws::make_error(code, std::string("the reason"), std::string("app")));
+    CHECK(text.contains(name));
+    CHECK(text.contains("the reason"));
+  }
 }
 
 TEST_CASE("scoped exit codes separate bad input from failures",

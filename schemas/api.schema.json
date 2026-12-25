@@ -202,7 +202,7 @@
       "properties": {
         "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
         "expected_config_revision": { "type": "integer", "minimum": 0 },
-        "holder_id": { "type": "string", "minLength": 1 }
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
       }
     },
     "UpdateHardwareConfigResponse": {
@@ -232,7 +232,7 @@
         "num_samples": { "type": "integer", "minimum": 1 },
         "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
         "expected_config_revision": { "type": "integer", "minimum": 0 },
-        "holder_id": { "type": "string", "minLength": 1 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "persist": { "type": "boolean" }
       }
@@ -245,7 +245,7 @@
       "required": ["request_id"],
       "properties": {
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "holder_id": { "type": "string", "minLength": 1 }
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
       }
     },
     "CancelCaptureResponse": {
@@ -570,7 +570,7 @@
       "required": ["action", "holder_id"],
       "properties": {
         "action": { "$ref": "#/definitions/LockAction" },
-        "holder_id": { "type": "string", "minLength": 1 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "ws_client_id": { "type": "string", "minLength": 1 }
       }
     },

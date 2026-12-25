@@ -402,6 +402,12 @@ struct OpenedReadonlyFile {
   return chunk;
 }
 
+// For records that stay in the index while their files are being deleted.
+[[nodiscard]] AcquisitionError deleted_capture_error() {
+  return make_store_error(AcquisitionErrorCode::CaptureNotFound,
+                          "Capture was deleted");
+}
+
 struct BinLayout {
   SoaBinHeader header;
   std::uint64_t total_bytes = 0;
@@ -1423,7 +1429,8 @@ std::size_t CaptureStore::ram_entry_count() const {
 
 std::size_t CaptureStore::total_entry_count() const {
   std::scoped_lock lock(mutex_);
-  return records_.size();
+  return static_cast<std::size_t>(std::ranges::count_if(
+      records_, [](const auto& entry) { return !entry.second.is_gone(); }));
 }
 
 AcquisitionResult<CaptureSummary> CaptureStore::store_capture(
@@ -1633,8 +1640,7 @@ AcquisitionResult<CaptureViewRef> CaptureStore::get_capture_view(
                                          it->second.summary.metadata);
       }
       if (it->second.is_gone()) {
-        return std::unexpected(make_store_error(
-            AcquisitionErrorCode::CaptureNotFound, "Capture was deleted"));
+        return std::unexpected(deleted_capture_error());
       }
       known_meta = it->second.summary.metadata;
     }
@@ -1673,6 +1679,9 @@ AcquisitionResult<CaptureSummary> CaptureStore::get_metadata(
   {
     std::scoped_lock lock(mutex_);
     if (auto it = records_.find(capture_id); it != records_.end()) {
+      if (it->second.is_gone()) {
+        return std::unexpected(deleted_capture_error());
+      }
       return it->second.summary;
     }
   }
@@ -1710,6 +1719,9 @@ CaptureListResult CaptureStore::list_captures() const {
     std::scoped_lock lock(mutex_);
     items.reserve(records_.size());
     for (const auto& [id, rec] : records_) {
+      if (rec.is_gone()) {
+        continue;
+      }
       CaptureListItem item;
       item.capture_id = rec.summary.capture_id;
       item.captured_at_ns = rec.summary.metadata.captured_at_ns;
@@ -1783,6 +1795,8 @@ AcquisitionResult<RawCaptureStreamInfo> CaptureStore::open_raw_stream(
         ram_summary = it->second.summary;
         ram_slab = it->second.slab;
         try_disk_first = it->second.summary.persisted;
+      } else if (it->second.is_gone()) {
+        return std::unexpected(deleted_capture_error());
       }
     }
   }

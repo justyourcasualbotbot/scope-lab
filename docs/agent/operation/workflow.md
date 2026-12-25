@@ -25,8 +25,9 @@ How an AI agent uses `scoped` with few tokens and without disturbing other users
 
 | Result | Action |
 |---|---|
-| exit `3` on `capture` | repeat with the `request_id` from the error; it returns the same capture for 5 minutes (`deduplicated: true`) |
-| exit `3` on `config --set` | run `scope-cli config` first: the change may have been applied |
+| `ConnectionLost` or `RequestTimeout` on `capture` | repeat with the `request_id` from the error; it returns the same capture for 5 minutes (`deduplicated: true`) |
+| `ConnectionFailed` or `TlsFailed` | nothing was sent: fix the connection, then repeat the command unchanged |
+| `ConnectionLost` or `RequestTimeout` on `config --set` | run `scope-cli config` first: the change may have been applied |
 | `QueueFull` | wait a second, then repeat |
 | `ConfigRevisionMismatch` | someone changed the configuration: read it again before changing it |
 | `CaptureTimeout` | the trigger never fired: check `trigger`, the probe and the level, or use `trigger.mode=auto` |

@@ -1444,6 +1444,28 @@ TEST_CASE("ApiDispatcher routes all 18 endpoints, errors & golden fixtures",
     REQUIRE(rel_lock.status == 200);
     CHECK(harness.last_lock_action == "release");
 
+    // Every request accepts the same holder_id lengths.
+    const auto active = nlohmann::json::parse(
+        dispatcher.dispatch(make_req("GET", "/api/v1/config")).body)["config"];
+    for (const std::size_t length : {0U, 1024U, 1025U}) {
+      CAPTURE(length);
+      const std::string holder(length, 'h');
+      const bool valid = length == 1024U;
+      const auto status_of = [&](const char* method, const char* path,
+                                 nlohmann::json body) {
+        body["holder_id"] = holder;
+        return dispatcher.dispatch(make_req(method, path, body.dump())).status;
+      };
+      CHECK((status_of("POST", "/api/v1/lock", {{"action", "acquire"}}) ==
+             400) != valid);
+      CHECK((status_of("PUT", "/api/v1/config", {{"config", active}}) == 400) !=
+            valid);
+      CHECK((status_of("POST", "/api/v1/capture", nlohmann::json::object()) ==
+             400) != valid);
+      CHECK((status_of("POST", "/api/v1/capture/cancel",
+                       {{"request_id", "r"}}) == 400) != valid);
+    }
+
     // Unauthenticated HTTP POST /api/v1/lock/force-release must fail with 401
     // Unauthorized even in local mode (spec: UDS or Bearer token only).
     const auto force_rel_http_unauth =

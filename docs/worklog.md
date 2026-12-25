@@ -675,3 +675,12 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Guides and skills:** installation, overview, remote access, command line, agent workflow, `scope-ops`, `scope-plugin-author`.
 - **Rehearsed** with the installed package: a real SSH tunnel broken during a capture and recovered with `--request-id`, LAN mode, and each refusal in the troubleshooting table.
 - **Review (2.2.2 and 2.2.3):** Neon found 14 issues, all fixed. The main ones: `export` relied on the daemon alone to reject IDs that are paths; `--profile` could fall back to a `SCOPED_TOKEN` meant for another daemon; a failed export could leave files behind; the user service kept sandbox settings that need privileges; the installer depended on the caller's `umask`; and the test for a certificate with the wrong name never reached TLS.
+
+### Stage `2.2` Gate 3.5 — External Review (`2026-12-26`)
+
+- **Result:** AI Studio reported 15 findings on `f5e6ae9..ae1b313`, none a blocker. Triage by Neon: 5 accepted, 7 minor ones fixed at once, 1 deferred (backlog item 24), 2 rejected.
+- **Bug fixed:** captures stayed visible while their files were being deleted: in the list, in lookups, and for `.json` downloads. The new test counted 1,990 such entries before the fix and none after.
+- **Contract:** `holder_id` now has one limit, 1024 characters, in every request and in `schemas/`. Before, a client could take the manual lock with a longer ID and then not capture with it. The unused `map_config_error()` is removed, so the error catalog no longer lists HTTP codes for configuration errors.
+- **Tests:** `SystemStopFailed`, `IoError`, and `MissingRequired` were never tested.
+- **Guides:** LAN certificates for the system service, the real socket paths for SSH, removal of a `--system` installation, and which errors mean that a capture may have run.
+- **Rejected:** the shutdown loop in `AcquisitionSystem` cannot run forever, because every call inside it has a time limit; and user installs keep captures below `~/.local/share/scope-lab` on purpose, as documented.

@@ -68,6 +68,12 @@ namespace tx = ws::systems::transport;
   return s;
 }
 
+// One limit for every request, so that a lock holder can use its ID everywhere.
+[[nodiscard]] tx::TransportResult<std::string> parse_holder_id(
+    const nlohmann::json& val) {
+  return parse_bounded_string(val, "holder_id", 1024U);
+}
+
 [[nodiscard]] tx::TransportResult<void> apply_capture_request_field(
     std::string_view key, const nlohmann::json& val,
     ParsedCaptureRequest& out) {
@@ -113,7 +119,7 @@ namespace tx = ws::systems::transport;
     return {};
   }
   if (key == "holder_id") {
-    auto s = parse_bounded_string(val, "holder_id", 1024U);
+    auto s = parse_holder_id(val);
     if (!s.has_value()) {
       return std::unexpected(std::move(s.error()));
     }
@@ -184,12 +190,11 @@ parse_update_hardware_config_request(std::string_view body) {
     out.expected_config_revision = rev;
   }
   if (obj.contains("holder_id")) {
-    if (!obj["holder_id"].is_string() ||
-        obj["holder_id"].get_ref<const std::string&>().empty()) {
-      return std::unexpected(
-          bad_request("holder_id must be a non-empty string"));
+    auto s = parse_holder_id(obj["holder_id"]);
+    if (!s.has_value()) {
+      return std::unexpected(std::move(s.error()));
     }
-    out.holder_id = obj["holder_id"].get<std::string>();
+    out.holder_id = std::move(*s);
   }
   return out;
 }
@@ -294,12 +299,14 @@ tx::TransportResult<ParsedLockRequest> parse_lock_request(
                     "'renew'"));
   }
 
-  if (!obj.contains("holder_id") || !obj["holder_id"].is_string() ||
-      obj["holder_id"].get_ref<const std::string&>().empty()) {
-    return std::unexpected(
-        bad_request("LockRequest requires non-empty string 'holder_id'"));
+  if (!obj.contains("holder_id")) {
+    return std::unexpected(bad_request("LockRequest requires 'holder_id'"));
   }
-  out.holder_id = obj["holder_id"].get<std::string>();
+  auto holder = parse_holder_id(obj["holder_id"]);
+  if (!holder.has_value()) {
+    return std::unexpected(std::move(holder.error()));
+  }
+  out.holder_id = std::move(*holder);
 
   if (obj.contains("ws_client_id")) {
     if (!obj["ws_client_id"].is_string() ||
@@ -324,7 +331,8 @@ tx::TransportResult<acq::CancelCapture> parse_cancel_capture_request(
       return std::unexpected(
           bad_request("Unknown field '" + k + "' in CancelCaptureRequest"));
     }
-    auto s = parse_bounded_string(v, k, (k == "request_id") ? 128U : 1024U);
+    auto s = (k == "request_id") ? parse_bounded_string(v, k, 128U)
+                                 : parse_holder_id(v);
     if (!s.has_value()) {
       return std::unexpected(std::move(s.error()));
     }

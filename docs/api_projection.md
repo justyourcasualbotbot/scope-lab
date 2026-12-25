@@ -20,6 +20,8 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | `lan` | Configurable LAN/VPN bind (`bind_host:http_port`). **Fail-closed startup:** `scoped` refuses to start with `TransportErrorCode::InvalidTransportConfig` unless `SCOPED_API_TOKEN` is set **AND** either native OpenSSL TLS (`tls_enabled: true` + `tls_cert_path` + `tls_key_path`) or `behind_tls_proxy: true` is configured. Optional `allowed_cidrs` peer filtering + `Host`/`Origin` allowlist. | **Mandatory** on all HTTP/WS endpoints (`Authorization: Bearer <token>` via constant-time `CRYPTO_memcmp`). UDS remains local-only `0660`. |
 | `relay_client` | Post-MVP outbound `wss://` relay seam. Returns `TransportErrorCode::UnsupportedTransportMode` during MVP Phases 0–5. | Outbound mTLS/Bearer (post-MVP). |
 
+The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser UI, and it skips the `Host`, `Origin`, and `allowed_cidrs` checks.
+
 ### WebSocket Auth (`ws-ticket`) Rule
 - Long-lived Bearer tokens **must never** appear in URL query strings or browser `localStorage`.
 - When auth is active (`status.auth_required === true`):
@@ -49,7 +51,7 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 | `POST /api/v1/capture/cancel` | Per mode | Yes | `CancelCaptureRequest` | `CancelCaptureResponse` | `CancelCapture` | `capture.failed` (`CaptureAborted`) |
 | `GET /api/v1/captures` | Per mode | Yes | — | `CaptureListResponse` | `ListCaptures` | — |
 | `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
-| `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `transitions=true`, `source=ui\|agent` | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
+| `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `transitions=true`, `source=ui\|agent`, `source_tool` (name shown in `agent.inspection_recorded`) | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
 | `GET /api/v1/captures/{id}/raw` | Per mode | Yes | Query: `part=bin\|json` (`RawDownloadQuery`) | `application/octet-stream` (`part=bin`) or `CaptureRawSidecar` (`part=json`) | `OpenCaptureRawStream` | — |
 | `POST /api/v1/analyze` | Per mode | Yes (pure stateless) | `AnalyzeRequest` | `AnalyzeResponse` *(adds `math_output` in Phase 5 with `diff_channel`)* | `RunAnalysis` | `analysis.completed` |
 | `GET /api/v1/lock` | Per mode | Yes | — | `LeaseStatus` | Query active `LeaseLock` | — |
@@ -242,9 +244,9 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `SystemStartFailed` / `SystemStopFailed` | — | Fatal | A system failed `start()` or `stop()` (for example, port or socket in use) | Inspect the named system in `message` |
 | `AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Caller lifecycle check |
 | `InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and daemon log |
-| `FileNotFound` / `ParseError` / `InvalidSchema` / `UnknownKey` / `NotWhitelisted` / `TypeMismatch` / `ValidationFailed` / `IoError` / `MissingRequired` / `EnumViolation` | `400` / `422` | Recoverable / Fatal | `ws-config-cpp23` validation or Tier-2 whitelist failure | Fix offending field named in `message`/`source` |
+| `FileNotFound` / `ParseError` / `InvalidSchema` / `UnknownKey` / `NotWhitelisted` / `TypeMismatch` / `ValidationFailed` / `IoError` / `MissingRequired` / `EnumViolation` | — | Recoverable / Fatal | `ws-config-cpp23` validation or Tier-2 whitelist failure, at startup (fatal) or on hot reload (`config.rejected` event) | Fix offending field named in `message`/`source` |
 
-### 5.2 `HardwareErrorCode` (`source: "hardware"`)
+### 5.2 `HardwareErrorCode` (`source: "hardware"`, lock errors `"hardware.lease_lock"`)
 | Code | HTTP | Severity | Meaning | Typical Recovery |
 |---|---|---|---|---|
 | `DeviceNotFound` | `503` | Degraded | No matching USB oscilloscope detected | Connect PicoScope 5444D MSO or start with `--driver mock` |
@@ -294,7 +296,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` ticket | Request fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
 | `ForbiddenCidr` | `403` | Recoverable | Peer IP outside configured `allowed_cidrs` | Connect from allowed subnet or update `allowed_cidrs` |
 | `ForbiddenOrigin` | `403` | Recoverable | Disallowed `Host` or `Origin` header | Access via configured loopback/LAN origin |
-| `BadRequest` | `400` | Recoverable | Malformed JSON body, missing query param, or body too large | Fix request payload per `schemas/api.schema.json` |
+| `BadRequest` | `400` / `405` | Recoverable | Malformed JSON body, missing query param, or body too large (`400`); HTTP method not allowed for the route (`405`) | Fix request payload per `schemas/api.schema.json` |
 | `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation ID (or same `request_id` for capture) |
 | `NotFound` | `404` | Recoverable | Unknown API route | Check REST table in Section 2 |
 

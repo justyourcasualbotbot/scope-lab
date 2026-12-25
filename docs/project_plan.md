@@ -773,15 +773,18 @@ Line savings are estimates from reading the code.
 
 **From the Stage `2.1` Gate 4A report**
 
-20. **Linking outside the main build needs internal archive paths** — Export CMake targets. **Trigger:** Task `2.2.3` packaging.
-21. **`force-release` 401 could mention the local socket** — Add "or use the local Unix socket" to the message. **Trigger:** Any transport change.
+20. **Linking outside the main build needs internal archive paths** — Export CMake targets. The Stage `2.2` checklist no longer needs it. **Trigger:** The first consumer that links the libraries from another project.
+21. ~~**`force-release` 401 could mention the local socket**~~ — **Resolved (`2026-12-26`):** Without a daemon token the message names the Unix socket and `SCOPED_API_TOKEN`.
 
 **From the Stage `2.1` Gate 4A rerun (`2026-12-25`)**
 
 22. ~~**Clients waiting on a capture at shutdown get no useful answer**~~ — **Resolved (`2026-12-25`):** TCP and UDS clients receive `499 CaptureAborted` before the connection closes.
-23. **Smaller documentation and checklist gaps** — **Trigger:** Task `2.2.3` guides.
+23. **Smaller configuration and checklist gaps** — **Trigger:** Stage `3.1` (browser UI configuration).
     - `app.log_level` and `app.data_dir` in `app.config.json` are read but have no effect.
     - A relative `data_dir` resolves from the parent of the config directory, so the Stage 2.1 harness reports the wrong path in `endpoints.json`.
-    - `docs/api_projection.md` does not say that UDS has no `/ws/stream`, static UI, or `Host`/`Origin` checks.
-    - Lease errors send `source: "hardware.lease_lock"`, but the error catalog documents `"hardware"`.
     - The Stage 2.1 harness skips the documented final `bus.stop_and_drain()` and hides certificate generation failures.
+
+**From the Stage `2.2` Gate 3.5 review (`2026-12-26`)**
+
+24. **`scope-cli` accepts token files that other users can read** — Decide whether to refuse them, as `ssh` does with private keys. A refusal must still allow secrets mounted for a group. **Trigger:** Before the first release used on shared servers.
+
