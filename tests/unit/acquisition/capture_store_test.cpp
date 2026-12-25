@@ -912,10 +912,13 @@ TEST_CASE(
     for (int i = 0; i < kWaiters; ++i) {
       threads.emplace_back([&, i]() {
         auto r = cache.begin_or_attach("req_concurrent");
-        REQUIRE(std::holds_alternative<RequestIdCache::AttachInFlight>(r));
-        auto fut = std::get<RequestIdCache::AttachInFlight>(r).future;
+        // Catch2 assertions are not thread-safe; a missed attach leaves this
+        // result default-constructed, which the checks after join() reject.
+        const auto* attach = std::get_if<RequestIdCache::AttachInFlight>(&r);
         attached.fetch_add(1, std::memory_order_release);
-        results[static_cast<std::size_t>(i)] = fut.get();
+        if (attach != nullptr) {
+          results[static_cast<std::size_t>(i)] = attach->future.get();
+        }
       });
     }
 

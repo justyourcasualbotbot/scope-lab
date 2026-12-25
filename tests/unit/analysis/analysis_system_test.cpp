@@ -1504,6 +1504,9 @@ TEST_CASE(
 
   std::atomic<bool> stop_flag{false};
   std::atomic<std::size_t> completed_calls{0};
+  // Catch2 assertions are not thread-safe, so threads record failures here.
+  std::atomic<std::size_t> failed_lists{0};
+  std::atomic<std::size_t> unexpected_errors{0};
 
   std::thread reader([&]() {
     while (!stop_flag.load(std::memory_order_acquire)) {
@@ -1511,7 +1514,9 @@ TEST_CASE(
       (void)listed.size();
       auto bus_list = bus.send_request<ListPlugins::Response>(
           ListPlugins{}, {}, std::chrono::milliseconds{2000});
-      REQUIRE(bus_list.has_value());
+      if (!bus_list.has_value()) {
+        failed_lists.fetch_add(1U, std::memory_order_relaxed);
+      }
     }
   });
 
@@ -1555,10 +1560,11 @@ TEST_CASE(
                                                   .plugin = plugin,
                                               }},
                               std::chrono::milliseconds{5000});
-        if (!res.has_value()) {
-          // test_decoder may transiently observe PluginDisabled during reload.
-          REQUIRE(plugin == "test_decoder");
-          REQUIRE(res.error().error.code == AnalysisErrorCode::PluginDisabled);
+        // test_decoder may transiently observe PluginDisabled during reload.
+        if (!res.has_value() &&
+            (plugin != "test_decoder" ||
+             res.error().error.code != AnalysisErrorCode::PluginDisabled)) {
+          unexpected_errors.fetch_add(1U, std::memory_order_relaxed);
         }
         completed_calls.fetch_add(1U, std::memory_order_relaxed);
       }
@@ -1573,6 +1579,8 @@ TEST_CASE(
   reader.join();
 
   REQUIRE(completed_calls.load(std::memory_order_acquire) == 36U);
+  REQUIRE(failed_lists.load(std::memory_order_relaxed) == 0U);
+  REQUIRE(unexpected_errors.load(std::memory_order_relaxed) == 0U);
   REQUIRE(analysis.stop().has_value());
   mock_acq.stop();
   REQUIRE(bus.stop_and_drain().has_value());

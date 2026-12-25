@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -882,6 +883,8 @@ TEST_CASE(
                  ListPlugins{}, {}, std::chrono::milliseconds{2000})
               .has_value());
 
+  // Catch2 assertions are not thread-safe, so threads record failures here.
+  std::atomic<std::size_t> failed_calls{0};
   std::vector<std::thread> threads;
   threads.reserve(3U);
   threads.emplace_back([&]() {
@@ -891,7 +894,9 @@ TEST_CASE(
                                .capture_id = "analog_sine_clipped",
                                .plugin = "basic_voltage",
                            }});
-      REQUIRE(r.has_value());
+      if (!r.has_value()) {
+        failed_calls.fetch_add(1U, std::memory_order_relaxed);
+      }
     }
   });
   threads.emplace_back([&]() {
@@ -903,7 +908,9 @@ TEST_CASE(
                                .params_json =
                                    R"({"channel":"B","reference_channel":"A"})",
                            }});
-      REQUIRE(r.has_value());
+      if (!r.has_value()) {
+        failed_calls.fetch_add(1U, std::memory_order_relaxed);
+      }
     }
   });
   threads.emplace_back([&]() {
@@ -914,12 +921,15 @@ TEST_CASE(
                                .plugin = "gpio_events",
                                .params_json = R"({"pins":[0,3,8]})",
                            }});
-      REQUIRE(r.has_value());
+      if (!r.has_value()) {
+        failed_calls.fetch_add(1U, std::memory_order_relaxed);
+      }
     }
   });
   for (auto& t : threads) {
     t.join();
   }
+  REQUIRE(failed_calls.load(std::memory_order_relaxed) == 0U);
 #else
   // Minimal preset (SCOPED_ENABLE_PLUGINS=OFF): 0 built-in plugins compiled
   REQUIRE(ws::kEnabledPluginCount == 0U);

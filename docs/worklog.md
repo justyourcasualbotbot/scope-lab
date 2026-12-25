@@ -584,3 +584,11 @@
 - **Verification (Gates 1–3):** `debug` `117/117`, `minimal` `114/114`, `dev-asan` `117/117`, `dev-tsan` `117/117`, `lint.sh` + `clang-tidy` `117/117`, UI lint/build/Vitest, `bench.sh`, and the isolated `PORTMAP_HOME` claim/collision/release check all **PASS**. The new resilience tests also passed 5 repeats under ASan and TSan.
 - **Gate 4A rerun:** **PASS**, `7/7` checklist sections, `0` blockers (`tmp/handoff/gate4_stage_2_1.md`; the earlier report is kept as `gate4_stage_2_1_run1.md`). All 99 measured shutdowns exited `0`, the slowest in 765 ms. Its non-blocking findings are in Backlog items 9, 22, and 23. Shutdown during a real trigger wait is covered only by the `Resilience 2` test, because `MockDriver` never waits for a trigger in the harness.
 - **Gate 4B (Lead Sign-Off):** **Signed off** (`2026-12-25`); the lead reported every check passing. Stage `2.1` is closed. Next: settle Backlog items 5–12, then Task `2.2.1`.
+
+---
+
+## Test Fix — Thread-Unsafe Catch2 Assertions (`2026-12-25`)
+
+- **Cause:** CI run `51731726640` (`a64baf2`) aborted in the `dev-asan` job at the concurrent `AnalysisSystem` test. Catch2 assertions are not thread-safe, and the test used `REQUIRE` inside worker threads. This was a test defect, not a product defect.
+- **Fix:** A scan of all tests found 6 such assertions in 3 files (`analysis_system_test.cpp`, `tier1_plugins_test.cpp`, `capture_store_test.cpp`). Threads now record failures and the main thread asserts after joining, as in `92d0945`.
+- **Verification (Gates 1–2):** `debug` `117/117`, `minimal` `114/114`, `dev-asan` `117/117`, `dev-tsan` `117/117`, `lint.sh` + `clang-tidy` `117/117` all **PASS**. The 3 affected tests also passed 30 repeats each under ASan and TSan.
