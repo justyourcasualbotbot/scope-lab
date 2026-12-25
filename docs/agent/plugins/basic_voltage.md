@@ -46,7 +46,7 @@ auto res = ws::systems::analysis::run_analysis_sync(bus, ws::systems::analysis::
 ### `scope-cli analyze`
 
 ```bash
-scope-cli analyze <capture_id> --plugin basic_voltage --params '{"channel":"A"}'
+scope-cli analyze "$ID" --plugin basic_voltage --params '{"channel":"A"}'
 ```
 
 ### `POST /api/v1/analyze` (`schemas/api.schema.json#/definitions/AnalyzeRequest`)

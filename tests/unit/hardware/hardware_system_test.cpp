@@ -1196,6 +1196,85 @@ TEST_CASE(
   REQUIRE_FALSE(raw->abort_while_closed());
 }
 
+TEST_CASE("HardwareWorker stamps captures with the revision they really used",
+          "[hardware][revision]") {
+  MockDriverConfig mcfg;
+  mcfg.variant = "5444DMSO";
+  mcfg.profiles_dir = kProfilesDir;
+  auto drv = std::make_unique<ControllableDriver>(std::move(mcfg));
+  // Everything below queues up behind the first capture.
+  drv->mock().set_simulated_delay_ms(100);
+  HardwareWorkerConfig wcfg;
+  wcfg.profiles_dir = kProfilesDir;
+  HardwareWorker worker(std::move(drv), std::move(wcfg));
+  REQUIRE(worker.start(default_acquisition_config()).has_value());
+
+  std::vector<std::int16_t> buf(4096, 0);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(buf);
+  auto before = worker.enqueue_block_capture(target, std::nullopt, 5000);
+  auto stale = worker.enqueue_block_capture(target, std::nullopt, 5000, 1U);
+  auto applied = worker.enqueue_apply_config(default_acquisition_config());
+  auto after = worker.enqueue_block_capture(target, std::nullopt, 5000);
+  auto outdated = worker.enqueue_block_capture(target, std::nullopt, 5000, 1U);
+  auto current = worker.enqueue_block_capture(target, std::nullopt, 5000, 2U);
+  auto preview = worker.enqueue_preview_capture(target, std::nullopt, 5000);
+  REQUIRE(
+      (before && stale && applied && after && outdated && current && preview));
+
+  const auto revision_of = [](auto& future) {
+    const auto res = future->get();
+    REQUIRE(res.has_value());
+    return res->config_revision;
+  };
+  // The change completes before "after" runs, and never touches "before".
+  CHECK(revision_of(before) == 1U);
+  CHECK(revision_of(stale) == 1U);
+  CHECK(applied->get().has_value());
+  CHECK(revision_of(after) == 2U);
+  const auto rejected = outdated->get();
+  REQUIRE_FALSE(rejected.has_value());
+  CHECK(rejected.error().code == HardwareErrorCode::ConfigRevisionMismatch);
+  CHECK(revision_of(current) == 2U);
+  CHECK(revision_of(preview) == 2U);
+  worker.stop();
+}
+
+TEST_CASE("HardwareWorker keeps Previewing only for a running preview",
+          "[hardware][preview]") {
+  MockDriverConfig mcfg;
+  mcfg.variant = "5444DMSO";
+  mcfg.profiles_dir = kProfilesDir;
+  auto drv = std::make_unique<ControllableDriver>(std::move(mcfg));
+  ControllableDriver* raw = drv.get();
+  HardwareWorkerConfig wcfg;
+  wcfg.profiles_dir = kProfilesDir;
+  HardwareWorker worker(std::move(drv), std::move(wcfg));
+  REQUIRE(worker.start(default_acquisition_config()).has_value());
+  std::vector<std::int16_t> buf(4096, 0);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(buf);
+
+  // Aborted before any frame arrived.
+  raw->set_hang_until_abort(true);
+  auto aborted = worker.enqueue_preview_capture(target, std::nullopt, 30000);
+  REQUIRE(aborted.has_value());
+  REQUIRE(raw->wait_until_in_capture(std::chrono::milliseconds{2000}));
+  CHECK(worker.state() == HardwareState::Previewing);
+  worker.request_abort_active_capture();
+  const auto abort_res = aborted->get();
+  REQUIRE_FALSE(abort_res.has_value());
+  CHECK(abort_res.error().code == HardwareErrorCode::CaptureAborted);
+  CHECK(worker.state() == HardwareState::Idle);
+
+  // Still waiting for its trigger.
+  const auto timeout = worker.execute_preview_capture(target, std::nullopt, 20);
+  REQUIRE_FALSE(timeout.has_value());
+  CHECK(timeout.error().code == HardwareErrorCode::CaptureTimeout);
+  CHECK(worker.state() == HardwareState::Previewing);
+  worker.stop();
+}
+
 TEST_CASE(
     "HardwareSystem preview state never sticks in Previewing across concurrent "
     "ExecutePreviewCapture and ExecuteBlockCapture",

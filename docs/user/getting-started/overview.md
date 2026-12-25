@@ -32,9 +32,10 @@
 ```bash
 scoped --driver mock &                              # simulated oscilloscope
 scope-cli status --pretty
-scope-cli capture --samples 10000                   # note the capture_id
-scope-cli analyze <capture_id> --plugin basic_voltage
-scope-cli slice <capture_id> --from-ns 0 --to-ns 50000 --bins 20
+scope-cli capture --samples 10000
+ID=cap-1798225017283-1                              # the capture_id from the line above
+scope-cli analyze "$ID" --plugin basic_voltage
+scope-cli slice "$ID" --from-ns 0 --to-ns 50000 --bins 20
 ```
 
 ## Next

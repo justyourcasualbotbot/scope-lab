@@ -88,9 +88,11 @@ class HardwareWorker {
 
   [[nodiscard]] HardwareResult<
       std::future<HardwareResult<CapturedBlockMetadata>>>
-  enqueue_block_capture(CaptureBufferTarget target,
-                        std::optional<AcquisitionConfig> config_override,
-                        std::uint32_t timeout_ms);
+  enqueue_block_capture(
+      CaptureBufferTarget target,
+      std::optional<AcquisitionConfig> config_override,
+      std::uint32_t timeout_ms,
+      std::optional<std::uint64_t> expected_config_revision = std::nullopt);
 
   [[nodiscard]] HardwareResult<
       std::future<HardwareResult<CapturedBlockMetadata>>>
@@ -106,10 +108,13 @@ class HardwareWorker {
       std::optional<std::chrono::steady_clock::time_point> not_after =
           std::nullopt);
 
+  // Fails with ConfigRevisionMismatch, without arming, when another revision is
+  // active at the moment the capture would start.
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> execute_block_capture(
       CaptureBufferTarget target,
       std::optional<AcquisitionConfig> config_override,
-      std::uint32_t timeout_ms);
+      std::uint32_t timeout_ms,
+      std::optional<std::uint64_t> expected_config_revision = std::nullopt);
 
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> execute_preview_capture(
       CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
@@ -142,6 +147,7 @@ class HardwareWorker {
     CaptureBufferTarget target;
     std::optional<AcquisitionConfig> config_override;
     std::uint32_t timeout_ms = 5000;
+    std::optional<std::uint64_t> expected_config_revision;
     std::promise<HardwareResult<CapturedBlockMetadata>> promise;
   };
 
@@ -221,6 +227,9 @@ class HardwareWorker {
   // Worker-thread-only state (accessed strictly on worker_thread_).
   DeviceCapabilities worker_capabilities_;
   AcquisitionConfig worker_active_config_;
+  // Counts with HardwareSystem's revision. Captures are stamped here, because
+  // only this thread knows which configuration a capture really used.
+  std::uint64_t worker_config_revision_ = 0;
   bool driver_config_is_temporary_ = false;
   std::size_t pending_release_requests_ = 0;
   // The state stays Previewing until then, so it does not flip on every frame.

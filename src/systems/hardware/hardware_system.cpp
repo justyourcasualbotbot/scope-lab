@@ -592,7 +592,8 @@ struct HardwareSystem::Impl {
 
     set_active_request_id(req.request_id);
     auto cap_res = worker_ref->execute_block_capture(
-        req.target, req.config_override, effective_timeout);
+        req.target, req.config_override, effective_timeout,
+        req.expected_config_revision);
     set_active_request_id({});
     if (!cap_res.has_value()) {
       if (cap_res.error().code != HardwareErrorCode::CaptureAborted) {
@@ -603,7 +604,6 @@ struct HardwareSystem::Impl {
 
     {
       std::scoped_lock lk(state_mutex);
-      cap_res->config_revision = config_revision;
       last_error.reset();
       health = compute_running_health(capabilities, profile_load_error);
     }
@@ -624,14 +624,12 @@ struct HardwareSystem::Impl {
     HardwareSystemSettings cur_settings;
     DeviceCapabilities caps;
     FlexResBits active_res_bits = FlexResBits::Bits12;
-    std::uint64_t current_rev = 0;
     {
       std::scoped_lock lk(state_mutex);
       worker_ref = worker;
       cur_settings = settings;
       caps = capabilities;
       active_res_bits = active_config.resolution_bits;
-      current_rev = config_revision;
     }
 
     if (!worker_ref || worker_ref->is_released()) {
@@ -672,7 +670,6 @@ struct HardwareSystem::Impl {
       }
       return std::unexpected(std::move(cap_res.error()));
     }
-    cap_res->config_revision = current_rev;
     return cap_res;
   }
 

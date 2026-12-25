@@ -90,7 +90,7 @@ To customize which plugins are active on your bench without editing repository d
   - CLI: `scope-cli capabilities`
 - **Run a plugin on a capture:**
   - REST API: `POST /api/v1/analyze` with `{ "capture_id", "plugin", "params", "t_start_ns", "t_end_ns" }`.
-  - CLI: `scope-cli analyze <capture_id> --plugin <id> --params '<json>'`
+  - CLI: `scope-cli analyze CAPTURE_ID --plugin PLUGIN --params 'JSON'`
 
 Every successful analysis returns a JSON response with `capture_id`, `plugin`, `kind`, `duration_us`, `measurements` (or `packets` for protocol decoders), and a `warnings` array (for non-fatal issues such as clipped ADC samples or truncated summaries).
 

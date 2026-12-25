@@ -690,3 +690,10 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Result:** PASS, 21 of 21 checks in sections 0–4, 6, and 7, no blockers. Section 5 passed too: an agent that had only the installed `scope-ops` skill measured the signal correctly at the first attempt and reported that it was simulated.
 - **Fixed afterwards:** 10 findings of the tester and 5 suggestions of the skill-only agent, nearly all in guides and the skill. In the product: error messages name settings the way users type them, the installer names both programs, and the service gives up after five failed starts within a minute.
 - **Not tested:** the systemd services, `--system` installation, and `behind_tls_proxy`.
+
+### Stage `2.2` Gate 4B — Lead Test (`2026-12-26`)
+
+- **Tested by the lead:** installation from the package, status and capture, and the user service including a restart. Guides and the protected `hardware` and `acquisition` changes were reviewed, with two notes, both fixed.
+- **Capture revision:** a configuration change that finished just after a capture could put the newer `config_revision` on it. The hardware worker now stamps captures itself, because it alone runs captures and changes in order. It also checks `expected_config_revision` again when the capture starts, so a change that was applied while the capture waited is no longer missed.
+- **Preview state:** an aborted or failed preview no longer keeps the state at `previewing` for 1.5 s. A preview that only waits for its trigger still does.
+- **Guides:** examples no longer contain `<capture_id>`, which a shell reads as a redirection.

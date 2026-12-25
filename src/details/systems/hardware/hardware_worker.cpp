@@ -203,8 +203,8 @@ HardwareWorker::enqueue_apply_config(
 HardwareResult<std::future<HardwareResult<CapturedBlockMetadata>>>
 HardwareWorker::enqueue_block_capture(
     CaptureBufferTarget target,
-    std::optional<AcquisitionConfig> config_override,
-    std::uint32_t timeout_ms) {
+    std::optional<AcquisitionConfig> config_override, std::uint32_t timeout_ms,
+    std::optional<std::uint64_t> expected_config_revision) {
   std::future<HardwareResult<CapturedBlockMetadata>> future;
   {
     std::scoped_lock lock(queue_mutex_);
@@ -227,6 +227,7 @@ HardwareWorker::enqueue_block_capture(
     task.target = target;
     task.config_override = std::move(config_override);
     task.timeout_ms = timeout_ms;
+    task.expected_config_revision = expected_config_revision;
     future = task.promise.get_future();
     queue_.emplace_back(std::move(task));
   }
@@ -297,10 +298,10 @@ HardwareResult<AcquisitionConfig> HardwareWorker::apply_config(
 
 HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_block_capture(
     CaptureBufferTarget target,
-    std::optional<AcquisitionConfig> config_override,
-    std::uint32_t timeout_ms) {
-  auto fut =
-      enqueue_block_capture(target, std::move(config_override), timeout_ms);
+    std::optional<AcquisitionConfig> config_override, std::uint32_t timeout_ms,
+    std::optional<std::uint64_t> expected_config_revision) {
+  auto fut = enqueue_block_capture(target, std::move(config_override),
+                                   timeout_ms, expected_config_revision);
   if (!fut.has_value()) {
     return std::unexpected(std::move(fut.error()));
   }
@@ -590,6 +591,7 @@ void HardwareWorker::handle_init_task(InitTask& task) {
     task.promise.set_value(std::unexpected(std::move(res.error())));
     return;
   }
+  worker_config_revision_ = 1;
   transition_state(HardwareState::Idle);
   task.promise.set_value(std::move(*res));
 }
@@ -636,6 +638,7 @@ void HardwareWorker::handle_apply_config_task(ApplyConfigTask& task) {
   }
 
   worker_active_config_ = *res;
+  ++worker_config_revision_;
   driver_config_is_temporary_ = false;
   return_to_resting_state();
   task.promise.set_value(std::move(*res));
@@ -661,6 +664,16 @@ void HardwareWorker::handle_block_capture_task(
                   "Hardware capture aborted by pending release or stop");
     return;
   }
+  // Checked again here: a change may have been applied while this waited.
+  if (task.expected_config_revision.has_value() &&
+      *task.expected_config_revision != worker_config_revision_) {
+    fulfill_error(task.promise, HardwareErrorCode::ConfigRevisionMismatch,
+                  "Expected config_revision " +
+                      std::to_string(*task.expected_config_revision) +
+                      " but active is " +
+                      std::to_string(worker_config_revision_));
+    return;
+  }
 
   const auto configured = configure_for_capture(
       task.config_override.has_value() ? &*task.config_override : nullptr);
@@ -679,6 +692,7 @@ void HardwareWorker::handle_block_capture_task(
     return;
   }
 
+  capture_res->config_revision = worker_config_revision_;
   task.promise.set_value(*capture_res);
 }
 
@@ -719,7 +733,10 @@ void HardwareWorker::handle_preview_capture_task(
 
   auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
                                                stop_token, /*is_preview=*/true);
-  {
+  // A preview that waits for its trigger is still running. One that was aborted
+  // or failed must not keep the state up.
+  if (capture_res.has_value() ||
+      capture_res.error().code == HardwareErrorCode::CaptureTimeout) {
     std::scoped_lock lock(queue_mutex_);
     previewing_until_ = std::chrono::steady_clock::now() + kPreviewLinger;
   }
@@ -731,6 +748,7 @@ void HardwareWorker::handle_preview_capture_task(
     return;
   }
 
+  capture_res->config_revision = worker_config_revision_;
   task.promise.set_value(*capture_res);
 }
 
