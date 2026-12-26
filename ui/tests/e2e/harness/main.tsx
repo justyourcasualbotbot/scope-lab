@@ -14,7 +14,7 @@ import { createFrame, createLanes } from "./signals";
 /**
  * Test page around the real plot. Options in the query string:
  *   live=60      frames per second; without it, one still picture
- *   analog, digital, bins, noise, clipped, theme
+ *   analog, digital, bins, noise, clipped, offset, theme
  *   agent=1      agent window; mode=agent: coarse bars
  *   delayMs=20   blocks every canvas clear for this long, to prove that the test can fail
  */
@@ -31,6 +31,7 @@ const signalOptions = {
   bins: numberOption("bins", 1200),
   noise: numberOption("noise", 0.02),
   clipped: query.get("clipped") === "1",
+  offset: numberOption("offset", 0),
 };
 document.documentElement.dataset["theme"] = query.get("theme") ?? "dark";
 

@@ -5,7 +5,7 @@ import type { LaneBox, PlotLayout } from "./lane_layout";
 import type { AgentWindow, AnalogLane, PlotLanes } from "./plot_types";
 import type { TimeScale } from "./time_axis";
 
-/** Everything the layers share. Canvas code works in whole device pixels only. */
+/** Everything the layers share. Except for analog lines, canvas code works in whole device pixels only. */
 export interface PlotScene {
   readonly layout: PlotLayout;
   readonly lanes: PlotLanes;

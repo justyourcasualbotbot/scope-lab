@@ -1,5 +1,5 @@
 import type { PlotFrame } from "../../types/index";
-import { analogBars, ColumnBars, ColumnMap, ColumnMasks } from "./columns";
+import { ColumnMap, ColumnMasks } from "./columns";
 import { drawAgentAnalog, drawAgentDigital } from "./draw_agent_bars";
 import { tagTextWidth } from "./draw_grid";
 import { type LaneBox, TAG_BAND_HEIGHT } from "./lane_layout";
@@ -15,6 +15,7 @@ import {
   voltsToY,
 } from "./plot_geometry";
 import type { AnalogLane, PlotDisplayMode } from "./plot_types";
+import { analogPen, PixelColours, TraceImage } from "./trace_image";
 
 /** Toggling narrower than this is one solid edge; wider areas are filled between two lines. */
 const SOLID_TOGGLE_WIDTH = 3;
@@ -24,7 +25,8 @@ const MIN_AGENT_BAR_WIDTH = 4;
 /** Draws the signal of one frame. Owns the reusable arrays; create one per plot. */
 export class TracePainter {
   private readonly map = new ColumnMap();
-  private readonly bars = new ColumnBars();
+  private readonly image = new TraceImage();
+  private readonly colours = new PixelColours();
   private readonly masks = new ColumnMasks();
   /** Begin and end column of the wide toggle areas of one row. */
   private toggles = new Int32Array(0);
@@ -51,6 +53,8 @@ export class TracePainter {
 
     ctx.save();
     clipToLanes(ctx, scene);
+    const clipTop = toDevice(scene, layout.lanesTop);
+    const clipBottom = toDevice(scene, layout.lanesBottom);
     for (let index = 0; index < lanes.analog.length; index++) {
       const lane = lanes.analog[index] as AnalogLane;
       const box = layout.analog[index] as LaneBox;
@@ -58,19 +62,30 @@ export class TracePainter {
       if (trace === undefined || !isLaneVisible(scene, box)) {
         continue;
       }
-      const pen = lineWidth(scene);
+      const pen = asBars ? lineWidth(scene) : analogPen(scene.scale);
       const volts = voltsToY(scene, lane, box, pen);
       const y = {
         ...volts,
         scale: volts.scale * trace.voltsPerUnit,
         offset: volts.offset + volts.scale * trace.offsetVolts,
       };
-      ctx.fillStyle = scene.tokens.channels[lane.channel];
+      const colour = scene.tokens.channels[lane.channel];
       if (asBars) {
+        ctx.fillStyle = colour;
         drawAgentAnalog(ctx, scene, this.map, trace.minMax, y, left, columns);
       } else {
-        analogBars(this.map, trace.minMax, y, this.bars);
-        this.fillBars(ctx, left, columns, pen);
+        this.image.draw(
+          ctx,
+          this.map,
+          trace.minMax,
+          y,
+          pen,
+          this.colours.get(ctx, colour),
+          left,
+          columns,
+          clipTop,
+          clipBottom,
+        );
       }
       if (trace.clipped) {
         drawClippedBadge(ctx, scene, lane, box);
@@ -97,30 +112,6 @@ export class TracePainter {
       }
     }
     ctx.restore();
-  }
-
-  /** Neighbouring columns with the same bar become one rectangle. */
-  private fillBars(
-    ctx: CanvasRenderingContext2D,
-    left: number,
-    columns: number,
-    pen: number,
-  ): void {
-    const { top, bottom } = this.bars;
-    const { begin, end } = this.map;
-    const penOffset = pen >> 1;
-    let runStart = begin;
-    for (let c = begin + 1; c <= end; c++) {
-      if (c < end && top[c] === top[runStart] && bottom[c] === bottom[runStart]) {
-        continue;
-      }
-      // The pen is as wide as it is high, so that steep edges are not thinner than flat lines.
-      const from = Math.max(0, runStart - penOffset);
-      const to = Math.min(columns, c - penOffset + pen - 1);
-      const y = top[runStart] as number;
-      ctx.fillRect(left + from, y, to - from, (bottom[runStart] as number) - y + pen);
-      runStart = c;
-    }
   }
 
   private drawDigitalRow(

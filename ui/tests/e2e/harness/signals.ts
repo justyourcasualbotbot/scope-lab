@@ -8,6 +8,8 @@ export interface SignalOptions {
   /** Noise amplitude in volts. */
   readonly noise: number;
   readonly clipped: boolean;
+  /** Moves the analog signals up, in volts. */
+  readonly offset: number;
 }
 
 const CHANNELS: readonly AnalogChannelId[] = ["A", "B", "C", "D"];
@@ -54,7 +56,7 @@ function toCounts(value: number): number {
 }
 
 function analogTrace(index: number, options: SignalOptions, random: () => number): PlotAnalogTrace {
-  const { bins, noise, clipped } = options;
+  const { bins, noise, clipped, offset } = options;
   const minMax = new Int16Array(2 * bins);
   const usPerBin = (T_END_NS - T_START_NS) / 1000 / bins;
   for (let bin = 0; bin < bins; bin++) {
@@ -74,7 +76,7 @@ function analogTrace(index: number, options: SignalOptions, random: () => number
     channel: CHANNELS[index] ?? "A",
     minMax,
     voltsPerUnit: 1 / COUNTS_PER_VOLT,
-    offsetVolts: 0,
+    offsetVolts: offset,
     probeAttenuation: 1,
     clipped: clipped && index === 0,
   };
