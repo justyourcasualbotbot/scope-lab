@@ -5,7 +5,7 @@ export type AnalogChannelId = ApiWire.AnalogChannelId;
 /** One enabled analog channel. Lanes are drawn in array order, above the digital rows. */
 export interface AnalogLane {
   readonly channel: AnalogChannelId;
-  /** Text in the tag band, for example `A 10x ±2 V`. */
+  /** Text in the tag band, for example `A 10x ±20 V`. */
   readonly tag: string;
   /** Volts at the bottom and top of the lane; anything outside is drawn at the edge. */
   readonly minVolts: number;

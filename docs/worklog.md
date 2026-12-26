@@ -720,3 +720,4 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Review:** Neon found no blocker. UI: 14 entries, 13 fixed, one rejected, although checking it uncovered a leak while dragging. C++: 5 minor points, 4 fixed, 1 in the backlog (26).
 - **Gates 1–3:** 161 C++ tests in debug, ASan, TSan, and Clang builds; minimal build, lint, and benchmarks; 170 UI tests; 40 browser tests in Chromium and Firefox; package and installation test.
 - **Not checked yet:** real phones and touch screens, a screen reader, Safari, and the browser tests on GitHub.
+- **Lead decisions after the first look (`2026-12-26`):** ranges are shown at the probe tip (`A 10x ±20 V`), and `trigger.threshold_v` is the voltage at the probe tip. The API values did not change.

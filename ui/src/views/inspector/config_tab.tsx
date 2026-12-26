@@ -47,7 +47,7 @@ function Summary(props: { readonly config: ApiWire.AcquisitionConfig }): JSX.Ele
               off={!channel.enabled}
             >
               {channel.enabled
-                ? `${formatRange(channel.range_mv)}  ${channel.coupling}  ${channel.probe_attenuation}x`
+                ? `${formatRange(channel.range_mv, channel.probe_attenuation)}  ${channel.coupling}  ${channel.probe_attenuation}x`
                 : "Off"}
             </Row>
           )}

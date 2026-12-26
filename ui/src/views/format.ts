@@ -18,8 +18,9 @@ export function formatCountdown(seconds: number): string {
 /** Three digits without a trailing exponent or zeros: 1, 2.5, 12.5, 500. */
 const short = (value: number): string => String(Number(value.toPrecision(3)));
 
-/** `±2 V` or `±500 mV`. */
-export function formatRange(rangeMv: number): string {
+/** The range at the probe tip, like every other voltage on the page: `±20 V` for 2000 mV at 10x. */
+export function formatRange(inputRangeMv: number, probe: ApiWire.ProbeAttenuation): string {
+  const rangeMv = inputRangeMv * probe;
   return rangeMv >= 1000 ? `±${short(rangeMv / 1000)} V` : `±${short(rangeMv)} mV`;
 }
 
@@ -48,7 +49,7 @@ export function formatDuration(ns: number): string {
   return `${value.includes(".") ? String(Number(value)) : value} ${unit}`;
 }
 
-/** `10x ±2 V`: how the channel is set, as in the tag of its lane. */
+/** `10x ±20 V`, as in the tag of a lane. */
 export function formatChannelScale(probe: ApiWire.ProbeAttenuation, rangeMv: number): string {
-  return `${probe}x ${formatRange(rangeMv)}`;
+  return `${probe}x ${formatRange(rangeMv, probe)}`;
 }

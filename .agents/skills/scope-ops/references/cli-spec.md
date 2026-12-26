@@ -27,12 +27,13 @@ Every command: `--unix PATH`, `--url URL`, `--profile NAME`, `--token TOKEN`, `-
 | `num_samples`, `sample_rate_hz`, `resolution_bits` | numbers; see `capabilities` for limits |
 | `pre_trigger_ratio` | `0.0` to `1.0` |
 | `channels.A.enabled` (also `B`, `C`, `D`) | `true`, `false` |
-| `channels.A.range_mv`, `.coupling`, `.offset_v`, `.probe_attenuation` | see `capabilities`; coupling `DC` or `AC` |
+| `channels.A.range_mv`, `.coupling`, `.offset_v`, `.probe_attenuation` | see `capabilities`; coupling `DC` or `AC`. `range_mv` is the range at the oscilloscope input: with a 10x probe, `2000` measures ±20 V |
 | `digital_ports.PORT0.enabled`, `.threshold_v` (also `PORT1`) | `PORT0` is D0–D7, `PORT1` is D8–D15 |
 | `trigger.mode` | `auto`, `normal`, `single`, `none` |
 | `trigger.source` | `A`–`D`, `EXT`, `PORT0`, `PORT1` |
 | `trigger.direction` | `rising`, `falling`, `either` |
-| `trigger.threshold_v`, `trigger.auto_trigger_ms` | numbers |
+| `trigger.threshold_v` | volts at the probe tip, like all measured voltages |
+| `trigger.auto_trigger_ms` | milliseconds |
 | `trigger.digital_pin` | `0`–`15`; `null` removes it |
 
 ## Exit Codes

@@ -115,7 +115,7 @@ export function createLanes(analog: number, digital: number): PlotLanes {
   return {
     analog: CHANNELS.slice(0, analog).map((channel, index) => ({
       channel,
-      tag: `${channel} ${index === 0 ? "10x" : "1x"} ±2 V`,
+      tag: `${channel} ${index === 0 ? "10x ±20 V" : "1x ±2 V"}`,
       minVolts: -2,
       maxVolts: 2,
     })),

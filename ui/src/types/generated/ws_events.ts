@@ -228,6 +228,9 @@ export interface ChannelConfig {
   channel: AnalogChannelId;
   enabled: boolean;
   coupling: Coupling;
+  /**
+   * Range at the oscilloscope input. The probe tip can measure probe_attenuation times as much.
+   */
   range_mv: number;
   offset_v: number;
   probe_attenuation: ProbeAttenuation;
@@ -242,6 +245,9 @@ export interface TriggerConfig {
   mode: TriggerMode;
   source: TriggerSource;
   direction: TriggerDirection;
+  /**
+   * Trigger level in volts at the probe tip, like all measured voltages. The driver divides it by probe_attenuation.
+   */
   threshold_v: number;
   auto_trigger_ms: number;
   digital_pin?: number;

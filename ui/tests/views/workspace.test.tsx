@@ -66,7 +66,7 @@ describe("live view", () => {
     expect(text("main")).not.toContain("No signal yet");
     expect(plot.frame?.binCount).toBe(2);
     expect(plot.lanes().analog).toEqual([
-      { channel: "A", tag: "A 10x ±2 V", minVolts: -20, maxVolts: 20 },
+      { channel: "A", tag: "A 10x ±20 V", minVolts: -20, maxVolts: 20 },
     ]);
     expect(plot.lanes().digital).toHaveLength(8);
     await press("Analog");

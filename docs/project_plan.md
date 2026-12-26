@@ -587,6 +587,7 @@
 - **Files touched:** `src/details/systems/hardware/pico_driver.h`, `src/details/systems/hardware/pico_driver.cpp`, `src/systems/hardware/CMakeLists.txt`, `tests/unit/hardware/pico_driver_compile_test.cpp`.
 - **Steps:**
   1. Implement `PicoDriver` (`IOscilloscope`) wrapping `libps5000a`: `ps5000aOpenUnit`, `ps5000aGetUnitInfo` (`PICO_VARIANT_INFO`), capability/timebase queries, channel/digital-port/trigger setup, direct `int16_t` capture into `SlabHandle`, watchdog `ps5000aStop`, and clean `ps5000aCloseUnit`.
+     `trigger.threshold_v` is the voltage at the probe tip (lead decision, `2026-12-26`): divide it by the probe attenuation of the source channel before passing it to the SDK, and reject levels outside the range.
   2. Wire conditional compilation in `src/systems/hardware/CMakeLists.txt` (`SYSTEM` include `/opt/picoscope/include`, `RPATH` `/opt/picoscope/lib`, `SCOPED_DRIVER_PICO=ON` only).
   3. Add `pico_driver_compile_test.cpp` verifying `DriverFactory` cleanly reports `DeviceNotFound`/`ConfigInvalid` when `pico` is requested without `SCOPED_DRIVER_PICO` compiled in, and compiles cleanly when enabled.
 - **Tests:** Offline `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh minimal`; host-native `scripts/build.sh pico-release` when `/opt/picoscope` is present.

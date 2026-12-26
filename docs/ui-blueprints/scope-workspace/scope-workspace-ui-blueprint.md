@@ -46,7 +46,7 @@ There is one workspace. It shows either the **live view** or **one capture**; `/
 ## 3. Plot
 
 - **Names:** analog channels are `A`–`D`, as in the API, `scope-cli`, and on the oscilloscope.
-- **Lanes:** only enabled channels are shown. Each analog channel has its own lane with its tag (`A 10x ±2 V`) in a band above the highest possible peak, so the tag never touches the trace.
+- **Lanes:** only enabled channels are shown. Each analog channel has its own lane with its tag (`A 10x ±20 V`; the range at the probe tip, so the 2 V setting with a 10x probe reads ±20 V) in a band above the highest possible peak, so the tag never touches the trace.
 - **Many channels:** digital rows shrink to 20 px (18 px on phones), analog lanes to 60 px (48 px); the tag keeps its band. After that the plot scrolls vertically.
 - **Cursors T1/T2:** near-white and dashed with a flag on top. Drag, or arrow keys (Shift for bigger steps). V1/V2 follow the same rules.
 - **Trigger marker `T`:** on the right edge, in the colour of the source channel. Dragging it changes the level in the form; it still needs Apply. Locked in Observe.

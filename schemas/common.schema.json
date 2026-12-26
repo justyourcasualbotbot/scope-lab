@@ -349,6 +349,7 @@
         "enabled": { "type": "boolean" },
         "coupling": { "$ref": "#/definitions/Coupling" },
         "range_mv": {
+          "description": "Range at the oscilloscope input. The probe tip can measure probe_attenuation times as much.",
           "type": "integer",
           "minimum": 10,
           "maximum": 20000
@@ -385,7 +386,10 @@
         "mode": { "$ref": "#/definitions/TriggerMode" },
         "source": { "$ref": "#/definitions/TriggerSource" },
         "direction": { "$ref": "#/definitions/TriggerDirection" },
-        "threshold_v": { "type": "number" },
+        "threshold_v": {
+          "description": "Trigger level in volts at the probe tip, like all measured voltages. The driver divides it by probe_attenuation.",
+          "type": "number"
+        },
         "auto_trigger_ms": {
           "type": "integer",
           "minimum": 0,
