@@ -864,20 +864,13 @@ TEST_CASE("MockDriver motion changes the picture and keeps the trigger",
             shot.data.analog[ch][trigger + 3U]);
     }
   }
-  for (std::size_t port = 0; port < kDigitalPortCount; ++port) {
-    CAPTURE(port);
-    CHECK(moving[0].data.digital[port] != moving[20].data.digital[port]);
-    for (const auto& shot : moving) {
-      CHECK(shot.data.digital[port][shot.meta.trigger_index] ==
-            still[0].data.digital[port][shot.meta.trigger_index]);
-    }
-  }
   for (std::size_t i = 0; i < moving.size(); ++i) {
     CHECK(moving[i].meta.trigger_index == still[0].meta.trigger_index);
     CHECK(moving[i].meta.t_start_ns == still[0].meta.t_start_ns);
     CHECK(moving[i].meta.clipped_channels_mask == 0U);
     CHECK(moving[i].data.analog == again[i].data.analog);
-    CHECK(moving[i].data.digital == again[i].data.digital);
+    // Clocks and counters stand still, as on a triggered oscilloscope.
+    CHECK((moving[i].data.digital == still[0].data.digital));
   }
 }
 

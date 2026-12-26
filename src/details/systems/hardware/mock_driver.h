@@ -168,8 +168,7 @@ class MockDriver final : public IOscilloscope {
   [[nodiscard]] std::uint8_t fill_analog_buffers(
       const CaptureBufferTarget& target, const MockMotion& motion,
       std::uint64_t sequence) const noexcept;
-  void fill_digital_buffers(const CaptureBufferTarget& target,
-                            const MockMotion& motion) const noexcept;
+  void fill_digital_buffers(const CaptureBufferTarget& target) const noexcept;
   [[nodiscard]] HardwareResult<void> wait_for_capture_window(
       std::uint32_t timeout_ms, std::stop_token stop_token,
       std::uint64_t start_abort_epoch);

@@ -56,6 +56,17 @@ const faults = (page: Page, buttons: string): Promise<string[]> =>
         found.push(`"${name}" cannot be clicked`);
       }
     }
+    // Phones get large controls by their size alone, without a touch screen.
+    const phone = /[45]/.test(workspace.dataset["class"] ?? "");
+    for (const button of phone ? document.querySelectorAll<HTMLElement>(scope) : []) {
+      const { width, height } = button.getBoundingClientRect();
+      const name = button.getAttribute("aria-label") ?? button.textContent ?? "";
+      // The pills are small on purpose, with a larger area around them: see `smoke.spec.ts`.
+      const pill = /^(Hide|Show) (inspector|readings)$/.test(name);
+      if (width > 0 && !pill && (width < 44 || height < 44)) {
+        found.push(`"${name}" is only ${width} x ${height} px`);
+      }
+    }
     const sizeOf = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
     // The smallest screens with a banner still have to show some of the signal and the panel.
     const plot = sizeOf('[aria-label="Waveform"]');

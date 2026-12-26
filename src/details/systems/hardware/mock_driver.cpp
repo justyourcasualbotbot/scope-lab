@@ -577,26 +577,17 @@ std::uint8_t MockDriver::fill_analog_buffers(
   return clipped_mask;
 }
 
-void MockDriver::fill_digital_buffers(const CaptureBufferTarget& target,
-                                      const MockMotion& motion) const noexcept {
+void MockDriver::fill_digital_buffers(
+    const CaptureBufferTarget& target) const noexcept {
   const PreparedCapturePlan& plan = capture_plan_;
   for (std::size_t port_idx = 0; port_idx < kDigitalPortCount; ++port_idx) {
     if (!plan.digital_enabled[port_idx]) {
       continue;
     }
     const auto out = target.digital[port_idx];
-    const auto fill = [&](auto position) noexcept {
-      for (std::uint64_t i = 0; i < plan.num_samples; ++i) {
-        out[static_cast<std::size_t>(i)] =
-            synthesize_digital_port_sample(port_idx, position(i), config_.seed);
-      }
-    };
-    if (motion.stretch_q16 == 0) {
-      fill([](std::uint64_t i) noexcept { return i; });
-    } else {
-      fill([&](std::uint64_t i) noexcept {
-        return stretched_index(i, plan.trigger_index, motion.stretch_q16);
-      });
+    for (std::uint64_t i = 0; i < plan.num_samples; ++i) {
+      out[static_cast<std::size_t>(i)] =
+          synthesize_digital_port_sample(port_idx, i, config_.seed);
     }
   }
 }
@@ -637,7 +628,7 @@ HardwareResult<CapturedBlockMetadata> MockDriver::arm_and_capture_into(
   const MockMotion motion =
       config_.motion ? mock_motion_at(config_.seed, seq) : MockMotion{};
   const std::uint8_t clipped_mask = fill_analog_buffers(target, motion, seq);
-  fill_digital_buffers(target, motion);
+  fill_digital_buffers(target);
 
   const PreparedCapturePlan& plan = capture_plan_;
   const std::uint64_t captured_at_ns =

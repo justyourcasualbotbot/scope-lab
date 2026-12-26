@@ -66,7 +66,11 @@ export function createAppState(deps: AppStateDeps = {}) {
     baseUrl,
     timers,
     ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
-    onUnauthorized: () => connection.markUnauthorized(),
+    onUnauthorized: () => {
+      // Only reported for the token in use, so a newer one is never lost here.
+      http.setToken(null);
+      connection.markUnauthorized();
+    },
   });
   const projections = createProjectionStore();
   const agentLog = createAgentLog();

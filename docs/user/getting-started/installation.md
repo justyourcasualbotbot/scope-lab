@@ -87,7 +87,7 @@ Put your settings in `config/user.config.json` below the installation: `~/.local
 
 Each file in `config/systems/` describes the settings of one part. Settings marked `"user_override": true` can go in `user.config.json`. Those marked `"requires_restart": true` need a restart; the others apply at once.
 
-The simulated oscilloscope returns the same picture every time. With `"hardware": {"mock_motion": true}` it adds a little noise and slow changes, so that a live view moves.
+The simulated oscilloscope returns the same picture every time. With `"hardware": {"mock_motion": true}` it adds a little noise and slow changes to the analog channels, so that a live view moves. The digital channels stand still, like clock signals on a triggered oscilloscope.
 
 | Environment variable | Used by | Meaning |
 |---|---|---|

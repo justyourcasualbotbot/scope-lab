@@ -339,8 +339,9 @@ export function createConnection(options: {
         return err(abortedError());
       }
       if (!status.ok) {
+        // Nobody confirmed this token, so it is not kept.
+        http.setToken(null);
         if (isUnauthorized(status.error)) {
-          http.setToken(null);
           setState({ phase: "unauthorized", error: status.error });
         }
         return status;

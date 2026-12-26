@@ -250,6 +250,26 @@ describe("sign-in", () => {
     expect(h.sockets.current.closed).toBe(true);
     expect(h.app.device.status()).not.toBeNull();
   });
+
+  it("forgets a token that was refused or could not be checked", async () => {
+    const h = harness();
+    h.daemon.token = "first";
+    h.app.start();
+    await flush();
+    const sent = async (): Promise<string | undefined> => {
+      await h.app.captures.refresh();
+      return h.daemon.last("GET /api/v1/captures").headers["Authorization"];
+    };
+    await h.app.connection.submitToken("first");
+    expect(await sent()).toBe("Bearer first");
+    h.daemon.token = "rotated";
+    expect(await sent()).toBe("Bearer first");
+    expect(await sent()).toBeUndefined();
+
+    h.daemon.routes["GET /api/v1/status"] = () => apiError("Overloaded", 503);
+    expect((await h.app.connection.submitToken("mistyped")).ok).toBe(false);
+    expect(await sent()).toBeUndefined();
+  });
 });
 
 describe("captures and agent log", () => {
@@ -315,7 +335,7 @@ describe("captures and agent log", () => {
   it("logs agent activity only, newest first, within the configured bound", async () => {
     const h = harness();
     h.daemon.routes["GET /api/v1/ui-config"] = () => ({
-      body: { ...uiConfig(), activity_log_limit: 3 },
+      body: { ...uiConfig(), activity_log_limit: 100 },
     });
     await h.live();
     const socket = h.sockets.current;
@@ -342,10 +362,13 @@ describe("captures and agent log", () => {
     expect(first[0]?.window).toEqual({ tStartNs: 5, tEndNs: 6 });
     expect(first[2]?.channels).toEqual(["A", "PORT0"]);
 
-    socket.event("agent.inspection_recorded", inspection);
+    for (let i = 0; i < 98; i += 1) {
+      socket.event("agent.inspection_recorded", inspection);
+    }
     const next = h.app.agentLog.entries();
-    expect(next).toHaveLength(3);
-    expect(next[1]).toBe(first[0]);
+    // The oldest of 101 is gone.
+    expect(next).toHaveLength(100);
+    expect(next.at(-1)).toBe(first[1]);
     expect(next[0]?.id).not.toBe(first[0]?.id);
   });
 });

@@ -87,10 +87,6 @@
   display: block;
 }
 
-.scope-top[data-class="4"] {
-  --segment-min: 44px;
-}
-
 .scope-top[data-class="4"] .scope-top-id {
   flex: 1 100 0;
 }

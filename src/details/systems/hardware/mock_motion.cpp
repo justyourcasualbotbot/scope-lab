@@ -14,14 +14,12 @@ namespace {
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 constexpr double kGainDepth = 0.03;
 constexpr double kDutyDepth = 0.01;
-constexpr double kStretchDepthQ16 = 0.02 * 65536.0;
 // Length of one slow cycle in acquisitions. They differ, so that the channels
 // do not move in step.
 constexpr std::array<std::uint64_t, kAnalogChannelCount> kGainPeriods{97, 131,
                                                                       173, 211};
 constexpr std::array<std::uint64_t, kAnalogChannelCount> kDutyPeriods{61, 83,
                                                                       109, 149};
-constexpr std::uint64_t kStretchPeriod = 151;
 
 // SplitMix64 finalizer.
 [[nodiscard]] constexpr std::uint64_t mix(std::uint64_t value) noexcept {
@@ -51,9 +49,6 @@ MockMotion mock_motion_at(std::uint64_t seed, std::uint64_t sequence) noexcept {
     out.duty_shift[ch] = kDutyDepth * cycle(seed, ch + kAnalogChannelCount,
                                             sequence, kDutyPeriods[ch]);
   }
-  out.stretch_q16 =
-      std::llround(kStretchDepthQ16 * cycle(seed, 2U * kAnalogChannelCount,
-                                            sequence, kStretchPeriod));
   return out;
 }
 

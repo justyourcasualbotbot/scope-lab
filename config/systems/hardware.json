@@ -32,7 +32,7 @@
       "default": false,
       "user_override": true,
       "requires_restart": true,
-      "description": "Simulator only: add slight noise and slow changes from one acquisition to the next, so a live view is visibly live. The trigger stays at t = 0."
+      "description": "Simulator only: add slight noise and slow changes to the analog channels from one acquisition to the next, so a live view is visibly live. Digital channels and the trigger stand still."
     },
     "profiles_dir": {
       "type": "string",

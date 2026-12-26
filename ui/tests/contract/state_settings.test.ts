@@ -30,6 +30,35 @@ describe("ui-config and preferences", () => {
     );
   });
 
+  it("accepts the limits of the schema and nothing beyond them", async () => {
+    const start = async (values: Record<string, number>) => {
+      const h = harness();
+      h.daemon.routes["GET /api/v1/ui-config"] = () => ({ body: { ...uiConfig(), ...values } });
+      h.app.start();
+      await flush();
+      return h.app.ui;
+    };
+    for (const [activity_log_limit, stream_max_fps] of [
+      [100, 1],
+      [10_000, 120],
+    ] as const) {
+      const ui = await start({ activity_log_limit, stream_max_fps });
+      expect(ui.degraded()).toBe(false);
+      expect(ui.config()).toMatchObject({ activity_log_limit, stream_max_fps });
+    }
+    for (const [activity_log_limit, stream_max_fps] of [
+      [99, 0],
+      [10_001, 121],
+    ] as const) {
+      const ui = await start({ activity_log_limit, stream_max_fps });
+      expect(ui.degraded()).toBe(true);
+      expect(ui.config()).toMatchObject({ activity_log_limit: 1000, stream_max_fps: 60 });
+      expect(ui.problems().map((problem) => problem.key)).toEqual(
+        expect.arrayContaining(["activity_log_limit", "stream_max_fps"]),
+      );
+    }
+  });
+
   it("names unknown ui.json keys, and forgets them when the file is fixed", async () => {
     const h = harness();
     let unknown = ["colour", "zoom"];

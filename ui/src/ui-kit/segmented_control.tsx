@@ -19,7 +19,7 @@ export interface SegmentedControlProps<T extends string> {
 }
 
 const SEGMENT =
-  "relative inline-flex h-control min-w-(--segment-min,0) items-center justify-center gap-1.5 px-2 whitespace-nowrap " +
+  "relative inline-flex h-control min-w-(--scope-control-size) items-center justify-center gap-1.5 px-2 whitespace-nowrap " +
   "cursor-pointer text-text-secondary not-disabled:hover:text-text-primary " +
   "disabled:cursor-not-allowed disabled:opacity-50 " +
   "aria-pressed:font-semibold aria-pressed:text-accent aria-pressed:not-disabled:hover:text-accent " +

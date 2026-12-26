@@ -733,3 +733,11 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 ### Stage `3.1` — Smoother Traces (`2026-12-27`)
 
 - **Found by the lead:** sine waves looked jerky, because traces were drawn on whole pixels. They are now drawn with partly covered pixels and move by fractions of a pixel. Drawing takes about 2 ms longer per picture; the slowest case is zooming in Firefox at double density with about 10 of 16.6 ms.
+
+### Stage `3.1` Gate 3.5 — AI Studio Review (`2026-12-27`)
+
+- **Result:** 5 findings, checked against the current version by a separate read-only agent (Neon): 2 accepted, 3 belong to Stage 3.2 or were already partly fixed, none rejected.
+- **Fixed:** the UI now accepts the same limits as the schema for `activity_log_limit` (100–10000) and `stream_max_fps` (1–120), and otherwise reports a bad `ui.json` value. A token that was refused, or could not be checked, is no longer kept in memory.
+- **Also done now, because it was cheap:** `token.spec.ts` signs in to a real protected `scoped`; `layout.spec.ts` checks the 44 px controls on phone sizes; on shared CI machines the picture rate is measured against the display's own rate.
+- **Left for Stage 3.2 (Task `3.2.2`):** browser tests for `lan` with TLS, and the transition matrix on `/captures/:id` with cursors and zoom.
+- **Simulator (`hardware`, protected path):** with `mock_motion`, digital rows were stretched by up to 2 % and seemed to zoom in and out. The lead noticed it. They now stand still, like a triggered clock.

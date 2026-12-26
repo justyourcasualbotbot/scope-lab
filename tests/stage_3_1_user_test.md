@@ -51,7 +51,7 @@ echo "Open http://127.0.0.1:$PORT"
 ## 1. First Impression and Smoothness
 
 - [ ] Before the first Run, the page says that there is no signal yet and offers Run and Single.
-- [ ] After **Run**, all 20 channels move smoothly. The trigger point stays still.
+- [ ] After **Run**, the analog channels move a little and smoothly. The digital rows and the trigger point stand still.
 - [ ] Dragging the line between plot and inspector is smooth, and the plot follows without flashing.
 - [ ] `SIMULATED` and `LOCAL` are visible, and the status says `Live`.
 - [ ] `MSO | Analog | Digital` shows the matching rows. The selected item is recognisable without colour.

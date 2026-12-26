@@ -62,4 +62,14 @@ test("the checks notice a slow plot", async ({ page }) => {
   const problems = findSlowness(report, { ...LIMITS, intervalP95: 25 }).join("\n");
   expect(problems).toContain("draw work p95");
   expect(problems).toContain("frame interval p95");
+  // Clumped pictures on a steady display, and all pictures on a slow one.
+  const second = { ...report, durationMs: 1000 };
+  const share = (displayFrames: number, framesDrawn: number): string =>
+    findSlowness(
+      { ...second, displayFrames, framesDrawn },
+      { drawP95: 1000, intervalP95: 1000, minDrawnShare: 0.75 },
+    ).join();
+  expect(share(60, 31)).toContain("possible pictures");
+  expect(share(40, 28)).toContain("possible pictures");
+  expect(share(35, 33)).toBe("");
 });

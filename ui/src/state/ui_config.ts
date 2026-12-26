@@ -52,8 +52,9 @@ const PREFERENCES = {
 const FIELDS = {
   ...PREFERENCES,
   schema_version: (value) => typeof value === "string",
-  activity_log_limit: integerIn(1, 1_000_000),
-  stream_max_fps: integerIn(1, 240),
+  // The same limits as in `schemas/api.schema.json`.
+  activity_log_limit: integerIn(100, 10_000),
+  stream_max_fps: integerIn(1, 120),
   unknown_keys: (value) => Array.isArray(value) && value.every((key) => typeof key === "string"),
   user_preference_whitelist: (value) => Array.isArray(value),
 } satisfies Record<keyof UiConfig, (value: unknown) => boolean>;

@@ -12,13 +12,16 @@ export const LIMITS: FrameLimits = {
   intervalP95: process.env["CI"] ? 70 : 25,
 };
 
+/** Clumped pictures gave a share of about 0.5 at 60 Hz, and 0.7 on a display with 40 Hz. */
+const CI_RATE = { minDrawnShare: 0.75, minDrawnPerSecond: 20 };
+
 /**
- * For a live view fed with 60 pictures per second. Frames that arrive in clumps gave 20 to 30,
- * which also has to fail on a slow CI machine.
+ * For a live view fed with 60 pictures per second. Pictures that arrive in clumps gave 20 to 30.
+ * On a shared CI machine the display itself can be slower, so there the share of it counts.
  */
 export const LIVE_LIMITS: FrameLimits = {
   ...LIMITS,
-  minDrawnPerSecond: process.env["CI"] ? 40 : 50,
+  ...(process.env["CI"] ? CI_RATE : { minDrawnPerSecond: 50 }),
 };
 
 /**
@@ -26,8 +29,8 @@ export const LIVE_LIMITS: FrameLimits = {
  * per second drawn). Pictures delayed by resizing gave 31 at 2x.
  */
 export const SEAM_LIMITS: FrameLimits = {
-  ...LIVE_LIMITS,
-  minDrawnPerSecond: process.env["CI"] ? 40 : 45,
+  ...LIMITS,
+  ...(process.env["CI"] ? CI_RATE : { minDrawnPerSecond: 45 }),
 };
 
 export function check(

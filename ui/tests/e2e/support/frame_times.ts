@@ -28,6 +28,12 @@ export interface FrameLimits {
   readonly drawP95: number;
   /** For a live view. */
   readonly minDrawnPerSecond?: number;
+  /**
+   * For a live view on a machine whose display rate is not steady: the drawn part of the pictures
+   * that the display could have shown, with 60 sent per second. `framesReceived` is no measure for
+   * that, because late pictures are dropped before the plot counts them.
+   */
+  readonly minDrawnShare?: number;
 }
 
 interface Recording {
@@ -151,6 +157,16 @@ export function findSlowness(report: FrameReport, limits: FrameLimits): string[]
         `need ${limits.minDrawnPerSecond}`,
     );
   }
+  if (limits.minDrawnShare !== undefined) {
+    const possible = Math.min(report.displayFrames, (report.durationMs * 60) / 1000);
+    const share = report.framesDrawn / Math.max(1, possible);
+    if (share < limits.minDrawnShare) {
+      problems.push(
+        `drew ${(share * 100).toFixed(0)} % of the possible pictures, ` +
+          `need ${limits.minDrawnShare * 100} %`,
+      );
+    }
+  }
   return problems;
 }
 
@@ -162,6 +178,7 @@ export function describeReport(name: string, report: FrameReport): string {
     `interval p50/p95 ${ms(report.intervalP50)}/${ms(report.intervalP95)} ms, ` +
     `draw p50/p95/max ${ms(report.drawP50)}/${ms(report.drawP95)}/${ms(report.drawMax)} ms, ` +
     `redraws grid/traces/overlay ${redraws.grid}/${redraws.traces}/${redraws.overlay}, ` +
+    `display frames ${report.displayFrames}, ` +
     `frames received/drawn/dropped ${report.framesReceived}/${report.framesDrawn}/${report.framesDropped}`
   );
 }
