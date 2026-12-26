@@ -67,7 +67,7 @@ export function PlotView(): JSX.Element {
         </Match>
         <Match when={noRows()}>
           <Overlay>
-            <StateMessage title={noRowsText()} />
+            <StateMessage title={noRowsText()}>{noDigitalReason()}</StateMessage>
           </Overlay>
         </Match>
       </Switch>
@@ -77,6 +77,16 @@ export function PlotView(): JSX.Element {
   function loadingText(): string {
     if (!ws.online()) return "Connecting to the daemon";
     return ws.source().kind === "live" ? "Waiting for the signal" : "Loading the capture";
+  }
+
+  function noDigitalReason(): string | null {
+    if (ws.filter() !== "digital") return null;
+    if (picture.setup()?.ports.length) {
+      return "This browser hides every digital row; clear the stored data of this site to show them again.";
+    }
+    return ws.source().kind === "capture"
+      ? "This capture was taken with no digital port on; switch one on with scope-cli, then capture again."
+      : "No digital port is on; switch one on with scope-cli config --set digital_ports.PORT0.enabled=true.";
   }
 
   function noRowsText(): string {
@@ -105,14 +115,21 @@ function FirstStart(): JSX.Element {
         fallback={
           <StateMessage
             title="Waiting for trigger"
-            actions={<Button onClick={() => void ws.single()}>Cancel</Button>}
+            actions={
+              <Button
+                busy={ws.app.capture.active()?.cancelling ?? false}
+                onClick={() => void ws.single()}
+              >
+                Cancel
+              </Button>
+            }
           >
             The capture starts when the trigger happens.
           </StateMessage>
         }
       >
         <StateMessage
-          title="No signal yet"
+          title={ws.picture.seen() ? "No picture" : "No signal yet"}
           actions={
             <>
               <Button disabled={off()} onClick={ws.toggleRun}>

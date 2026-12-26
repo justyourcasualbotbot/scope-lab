@@ -456,6 +456,9 @@ nlohmann::json build_capture_list_response_json(
         {"in_ram", item.in_ram},
         {"temporary", item.temporary},
     };
+    if (item.save_failed) {
+      entry["save_failed"] = true;
+    }
     if (const auto source = item.source; source.has_value()) {
       entry["source"] = std::string(ws::to_string(*source));
     }
@@ -477,6 +480,9 @@ nlohmann::json build_capture_metadata_response_json(
       {"in_ram", summary.in_ram},
       {"temporary", summary.temporary},
   };
+  if (summary.save_failed) {
+    out["save_failed"] = true;
+  }
   if (const auto source = summary.source; source.has_value()) {
     out["source"] = std::string(ws::to_string(*source));
   }

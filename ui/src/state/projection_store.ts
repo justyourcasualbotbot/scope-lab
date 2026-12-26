@@ -12,7 +12,22 @@ export interface Notice {
   readonly kind: "stream_error" | "restart_required" | "config_rejected" | "not_saved";
   readonly detail: string;
   readonly error: CommonWire.ApiError | null;
+  /** `not_saved`: when the capture was taken, if known. */
+  readonly capturedAtNs?: number | null;
+  /** `config_rejected`: see `RejectedSetting`. */
+  readonly rejected?: RejectedSetting;
 }
+
+/** From a `field_path` such as `ui.stream_max_fps`. */
+export interface RejectedSetting {
+  /** `ui`, `user` for the user's overrides, or the name of a part of scoped. */
+  readonly file: string;
+  /** Null: the file as a whole. */
+  readonly setting: string | null;
+}
+
+/** One banner for each file, however often it is rejected. */
+const rejectionId = (file: string): string => `config:${file}`;
 
 export const MAX_CAPTURES = 2000;
 const MAX_METADATA = 200;
@@ -29,9 +44,6 @@ export function createProjectionStore() {
   const [captures, setCaptures] = createSignal<readonly CaptureEntry[]>([]);
   const [notices, setNotices] = createSignal<readonly Notice[]>([]);
   const metadata = new Map<string, CommonWire.SampleMetadata>();
-  /** Captures that Stop made in this tab, only to show a still picture. */
-  const [stopCaptures, setStopCaptures] = createSignal<ReadonlySet<string>>(new Set());
-  let stopPending = false;
   let noticeSequence = 0;
 
   function patchStatus(change: Partial<DaemonStatus>): void {
@@ -77,18 +89,17 @@ export function createProjectionStore() {
     );
   }
 
-  function hideStopCapture(captureId: string): void {
-    setStopCaptures((current) => new Set(current).add(captureId));
+  /** A notice replaces the one with the same ID. */
+  function addNotice(notice: Omit<Notice, "id" | "error"> & Partial<Notice>): void {
+    noticeSequence += 1;
+    const next: Notice = { id: `notice-${noticeSequence}`, error: null, ...notice };
+    setNotices((current) =>
+      [next, ...current.filter((other) => other.id !== next.id)].slice(0, MAX_NOTICES),
+    );
   }
 
-  function addNotice(kind: Notice["kind"], detail: string, error: Notice["error"] = null): void {
-    noticeSequence += 1;
-    // A full disk fails every capture: one banner says it, not one for each.
-    const id = kind === "not_saved" ? "not-saved" : `notice-${noticeSequence}`;
-    const notice = { id, kind, detail, error };
-    setNotices((current) =>
-      [notice, ...current.filter((other) => other.id !== id)].slice(0, MAX_NOTICES),
-    );
+  function removeNotices(gone: (notice: Notice) => boolean): void {
+    setNotices((current) => current.filter((notice) => !gone(notice)));
   }
 
   function applyCaptureReady(payload: {
@@ -101,10 +112,6 @@ export function createProjectionStore() {
   }): void {
     const { metadata: sample } = payload;
     rememberMetadata(sample);
-    // The event can overtake the answer to Stop, which names its capture.
-    if (stopPending && payload.temporary && payload.source === "ui") {
-      hideStopCapture(payload.capture_id);
-    }
     const entry: CaptureEntry = {
       capture_id: payload.capture_id,
       captured_at_ns: sample.captured_at_ns,
@@ -118,6 +125,12 @@ export function createProjectionStore() {
       temporary: payload.temporary ?? false,
       ...(payload.source === undefined ? {} : { source: payload.source }),
     };
+    // The event is from before the write. The list can already know how that ended.
+    const known = captures().find((item) => item.capture_id === entry.capture_id);
+    if (known?.persisted || known?.save_failed) {
+      const { persisted, temporary, save_failed = false } = known;
+      Object.assign(entry, { persisted, temporary, save_failed });
+    }
     replaceCaptures([entry, ...captures().filter((item) => item.capture_id !== entry.capture_id)]);
   }
 
@@ -152,12 +165,20 @@ export function createProjectionStore() {
         applyCaptureReady(event.payload);
         break;
       case "capture.persisted":
-        updateCapture(event.payload.capture_id, { persisted: true, temporary: false });
+        updateCapture(event.payload.capture_id, {
+          persisted: true,
+          temporary: false,
+          save_failed: false,
+        });
         break;
       case "capture.failed":
         // With an ID the capture exists, in memory only. Without one nothing was captured.
         if (event.payload.capture_id !== undefined) {
-          updateCapture(event.payload.capture_id, { persisted: false, temporary: true });
+          updateCapture(event.payload.capture_id, {
+            persisted: false,
+            temporary: true,
+            save_failed: true,
+          });
         }
         break;
       default:
@@ -165,19 +186,50 @@ export function createProjectionStore() {
     }
   }
 
+  function addRejection(target: string, fieldPath: string, reason: string): void {
+    const [first = fieldPath, ...rest] = fieldPath.split(".");
+    const file = target === "ui" ? "ui" : first;
+    addNotice({
+      id: rejectionId(file),
+      kind: "config_rejected",
+      detail: `${fieldPath}: ${reason}`,
+      rejected: { file, setting: rest.length > 0 ? rest.join(".") : null },
+    });
+  }
+
   /** Call once per received event; replays must not reach it. */
   function recordNotice(event: StreamEvent): void {
     if (event.type === "config.requires_restart") {
-      addNotice("restart_required", event.payload.fields.join(", "));
+      addNotice({ kind: "restart_required", detail: event.payload.fields.join(", ") });
     } else if (event.type === "config.rejected") {
-      addNotice("config_rejected", `${event.payload.field_path}: ${event.payload.reason}`);
+      const { target, field_path, reason } = event.payload;
+      addRejection(target, field_path, reason);
+    } else if (event.type === "config.changed") {
+      // The daemon took the file. A change of its own settings names the part.
+      const { target, diffs } = event.payload;
+      const accepted =
+        target === "ui" ? ["ui"] : (diffs ?? []).map((difference) => difference.system);
+      const ids = new Set(accepted.map(rejectionId));
+      removeNotices((notice) => ids.has(notice.id));
+    } else if (event.type === "capture.persisted") {
+      // Saves finish in order, so this capture is a later one than the one that failed.
+      removeNotices((notice) => notice.kind === "not_saved");
     } else if (event.type === "capture.failed") {
       // Other failures belong to whoever asked for the capture.
-      if (event.payload.error.code === "PersistenceFailed") {
-        addNotice("not_saved", event.payload.capture_id ?? "", event.payload.error);
+      const { capture_id: id, error } = event.payload;
+      if (error.code === "PersistenceFailed") {
+        // A full disk fails every capture: one banner says it, not one for each.
+        addNotice({
+          id: "not-saved",
+          kind: "not_saved",
+          detail: id ?? "",
+          error,
+          capturedAtNs: metadata.get(id ?? "")?.captured_at_ns ?? null,
+        });
       }
     } else if (event.type === "error") {
-      addNotice("stream_error", event.payload.error.message, event.payload.error);
+      const { error } = event.payload;
+      addNotice({ kind: "stream_error", detail: error.message, error });
     }
   }
 
@@ -188,23 +240,13 @@ export function createProjectionStore() {
     captures,
     notices,
     /**
-     * Captures to list: all but those that Stop made here. After a reload they are listed too,
-     * as not saved: the daemon lists them like captures it failed to save.
+     * Captures to list. A browser takes a capture that it never saves for one thing only: the
+     * still picture of Stop.
      */
-    visibleCaptures: (): readonly CaptureEntry[] => {
-      const hidden = stopCaptures();
-      return captures().filter((item) => !hidden.has(item.capture_id));
-    },
-    /** Around the capture of Stop; `captureId` is null when it failed. */
-    beginStopCapture(): void {
-      stopPending = true;
-    },
-    endStopCapture(captureId: string | null): void {
-      stopPending = false;
-      if (captureId !== null) {
-        hideStopCapture(captureId);
-      }
-    },
+    visibleCaptures: (): readonly CaptureEntry[] =>
+      captures().filter(
+        (item) => !(item.temporary && item.source === "ui" && item.save_failed !== true),
+      ),
     applyStatus(response: ApiWire.StatusResponse): void {
       const { lease: _lease, control_mode: _mode, ...rest } = response;
       setStatus(rest);
@@ -224,7 +266,11 @@ export function createProjectionStore() {
     applyEvent,
     recordNotice,
     dismissNotice(id: string): void {
-      setNotices((current) => current.filter((notice) => notice.id !== id));
+      removeNotices((notice) => notice.id === id);
+    },
+    /** For a new connection: whether the files were accepted meanwhile is unknown. */
+    forgetRejections(): void {
+      removeNotices((notice) => notice.kind === "config_rejected");
     },
   };
 }

@@ -273,63 +273,111 @@ describe("sign-in", () => {
 });
 
 describe("captures and agent log", () => {
-  it("lists every capture but those that Stop took here, also unsaved ones", async () => {
+  it("lists unsaved captures of the UI only when saving them failed", async () => {
     const h = harness();
     const older = listItem("old-daemon", { captured_at_ns: 0 }) as Record<string, unknown>;
     delete older["temporary"];
+    const unsaved = (id: string, at: number, extra: Record<string, unknown>) =>
+      listItem(id, { temporary: true, persisted: false, captured_at_ns: at, ...extra });
     h.daemon.routes["GET /api/v1/captures"] = () => ({
       body: {
         captures: [
           older,
-          // Stop before a reload, or a save that failed: this tab cannot tell.
-          listItem("unsaved", { temporary: true, source: "ui", captured_at_ns: 2 }),
+          // Stop, in this tab before a reload or in another browser.
+          unsaved("stop", 1, { source: "ui" }),
+          unsaved("failed", 2, { source: "ui", save_failed: true }),
+          unsaved("agent", 3, { source: "agent" }),
         ],
       },
     });
-    const answer = deferred();
-    h.daemon.routes["POST /api/v1/capture"] = () => answer.promise;
     await h.live();
     const visible = () => h.app.captures.visible().map((item) => item.capture_id);
-    expect(visible()).toEqual(["unsaved", "old-daemon"]);
+    expect(visible()).toEqual(["agent", "failed", "old-daemon"]);
 
-    h.app.live.run();
-    const stopped = h.app.live.stop();
-    // The event can overtake the answer.
     h.sockets.current.event("capture.ready", {
-      capture_id: "stop",
-      metadata: metadata("stop"),
+      capture_id: "stop-2",
+      metadata: metadata("stop-2"),
       source: "ui",
       temporary: true,
     });
-    expect(visible()).toEqual(["unsaved", "old-daemon"]);
-    answer.resolve({ body: { capture_id: "stop", metadata: metadata("stop") } });
-    await stopped;
-    expect(visible()).toEqual(["unsaved", "old-daemon"]);
-    expect(h.app.captures.all()).toHaveLength(3);
+    expect(visible()).toEqual(["agent", "failed", "old-daemon"]);
+    expect(h.app.captures.all()).toHaveLength(5);
   });
+
+  const failed = (h: ReturnType<typeof harness>, payload: Record<string, unknown>, code: string) =>
+    h.sockets.current.event("capture.failed", {
+      ...payload,
+      error: { code, message: code, source: "test", severity: "degraded", correlation_id: "c" },
+    });
+  const ready = (h: ReturnType<typeof harness>, id: string) =>
+    h.sockets.current.event("capture.ready", {
+      capture_id: id,
+      metadata: { ...metadata(id), captured_at_ns: 5 },
+      source: "ui",
+    });
 
   it("marks a capture that could not be saved, and says so once", async () => {
     const h = harness();
     await h.live();
-    const socket = h.sockets.current;
-    const failed = (payload: Record<string, unknown>, code: string) =>
-      socket.event("capture.failed", {
-        ...payload,
-        error: { code, message: code, source: "test", severity: "degraded", correlation_id: "c" },
-      });
     for (const id of ["c1", "c2"]) {
-      socket.event("capture.ready", { capture_id: id, metadata: metadata(id), source: "ui" });
-      failed({ capture_id: id }, "PersistenceFailed");
+      ready(h, id);
+      failed(h, { capture_id: id }, "PersistenceFailed");
     }
-    failed({ request_id: "r" }, "CaptureTimeout");
+    failed(h, { request_id: "r" }, "CaptureTimeout");
 
-    expect(h.app.captures.visible().map((item) => [item.temporary, item.persisted])).toEqual([
-      [true, false],
-      [true, false],
+    expect(
+      h.app.captures.visible().map((item) => [item.temporary, item.persisted, item.save_failed]),
+    ).toEqual([
+      [true, false, true],
+      [true, false, true],
     ]);
     expect(h.app.device.notices()).toMatchObject([
-      { kind: "not_saved", error: { code: "PersistenceFailed" } },
+      { kind: "not_saved", capturedAtNs: 5, error: { code: "PersistenceFailed" } },
     ]);
+
+    ready(h, "c3");
+    h.sockets.current.event("capture.persisted", { capture_id: "c3" });
+    expect(h.app.device.notices()).toEqual([]);
+  });
+
+  it("keeps what the list says about a save when the older capture.ready arrives", async () => {
+    const h = harness();
+    h.daemon.routes["GET /api/v1/captures"] = () => ({
+      body: {
+        captures: [
+          listItem("saved", { persisted: true }),
+          listItem("failed", { persisted: false, temporary: true, save_failed: true }),
+        ],
+      },
+    });
+    await h.live();
+    ready(h, "saved");
+    ready(h, "failed");
+    const saves = () =>
+      Object.fromEntries(
+        h.app.captures
+          .all()
+          .map((item) => [item.capture_id, [item.persisted, item.save_failed ?? false]]),
+      );
+    expect(saves()).toEqual({ saved: [true, false], failed: [false, true] });
+  });
+
+  it("does not replay capture events over a list that is newer", async () => {
+    const h = harness();
+    await h.live();
+    const slow = deferred();
+    h.daemon.routes["GET /api/v1/config"] = () => slow.promise;
+    h.sockets.current.event("config.changed", { target: "system", diffs: [] });
+    ready(h, "c1");
+    h.sockets.current.event("capture.persisted", { capture_id: "c1" });
+    // The storage limit deleted its files, and no event says that.
+    h.daemon.routes["GET /api/v1/captures"] = () => ({
+      body: { captures: [listItem("c1", { temporary: true, save_failed: true })] },
+    });
+    await h.app.captures.refresh();
+    slow.resolve({ body: config(3) });
+    await flush();
+    expect(h.app.captures.all()[0]?.save_failed).toBe(true);
   });
 
   it("logs agent activity only, newest first, within the configured bound", async () => {
@@ -370,6 +418,35 @@ describe("captures and agent log", () => {
     expect(next).toHaveLength(100);
     expect(next.at(-1)).toBe(first[1]);
     expect(next[0]?.id).not.toBe(first[0]?.id);
+  });
+});
+
+describe("rejected settings files", () => {
+  it("keeps one notice per file, until the daemon says the file was accepted", async () => {
+    const h = harness();
+    await h.live();
+    const socket = () => h.sockets.current;
+    const rejected = (target: string, field_path: string) =>
+      socket().event("config.rejected", { target, field_path, reason: "bad" });
+    const ids = () => h.app.device.notices().map((notice) => notice.id);
+
+    rejected("ui", "ui.stream_max_fps");
+    rejected("system", "user");
+    rejected("system", "config.watch_poll_ms");
+    rejected("ui", "ui");
+    expect(ids()).toEqual(["config:ui", "config:config", "config:user"]);
+    expect(h.app.ui.problems()).toEqual([]);
+
+    socket().event("config.changed", { target: "ui", diffs: [] });
+    expect(ids()).toEqual(["config:config", "config:user"]);
+    socket().event("config.changed", { target: "system", diffs: [{ system: "config" }] });
+    expect(ids()).toEqual(["config:user"]);
+    // What happened meanwhile is unknown after a reconnect.
+    socket().drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    socket().hello("ws-2");
+    await flush();
+    expect(ids()).toEqual([]);
   });
 });
 

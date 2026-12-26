@@ -10,6 +10,8 @@ export interface SurfaceSize {
   readonly pixelRatio: number;
 }
 
+const FADE_HEIGHT = 32;
+
 /** Canvases grow in steps of this many device pixels, and shrink when half of them is unused. */
 const CAPACITY_STEP = 256;
 
@@ -22,6 +24,8 @@ export class PlotSurface {
   readonly stack: HTMLElement;
   readonly contexts: Readonly<Record<LayerName, CanvasRenderingContext2D>>;
   private readonly spacer: HTMLElement;
+  /** A fade at the lower edge of the lanes: more follows. Some browsers hide scroll bars. */
+  private readonly more: HTMLElement;
   private readonly observer: ResizeObserver;
   private reportedWidth = 0;
   private reportedHeight = 0;
@@ -78,7 +82,21 @@ export class PlotSurface {
     this.spacer = document.createElement("div");
     this.spacer.style.height = "0px";
     this.scroller.append(this.stack, this.spacer);
-    host.append(this.scroller);
+
+    this.more = document.createElement("div");
+    this.more.dataset["plotMore"] = "";
+    this.more.setAttribute("aria-hidden", "true");
+    this.more.hidden = true;
+    Object.assign(this.more.style, {
+      position: "absolute",
+      left: "0",
+      right: "0",
+      height: `${FADE_HEIGHT}px`,
+      pointerEvents: "none",
+      // Darker than the plot, so that it shows over an empty stretch too.
+      background: "linear-gradient(transparent, var(--scope-bg-canvas))",
+    });
+    host.append(this.scroller, this.more);
 
     this.observer = new ResizeObserver((entries) => {
       const entry = entries.at(-1);
@@ -127,9 +145,18 @@ export class PlotSurface {
     this.spacer.style.height = `${height}px`;
   }
 
+  /** `bottom`: where the lanes end while more of them can be scrolled into view. */
+  setMoreBelow(bottom: number | null): void {
+    this.more.hidden = bottom === null;
+    if (bottom !== null) {
+      this.more.style.top = `${bottom - FADE_HEIGHT}px`;
+    }
+  }
+
   dispose(): void {
     this.observer.disconnect();
     this.scroller.remove();
+    this.more.remove();
   }
 }
 

@@ -123,7 +123,9 @@ struct ConfigRequiresRestart {
   [[nodiscard]] bool operator==(const ConfigRequiresRestart&) const = default;
 };
 
-// Event published when config/ui.json reloads with one or more field changes.
+// Event published when config/ui.json reloads with one or more field changes,
+// or (without diffs) when its unknown keys change or a refused file is
+// accepted again.
 struct UiConfigUpdated {
   UiConfigSnapshot snapshot;
   std::vector<ConfigFieldDiff> diffs;

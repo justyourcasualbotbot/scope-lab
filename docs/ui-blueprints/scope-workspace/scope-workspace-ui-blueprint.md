@@ -36,7 +36,7 @@ There is one workspace. It shows either the **live view** or **one capture**; `/
 | Class | Layout |
 |---|---|
 | 1, 2 | A on top; B, C, C1 left; D right, 392 px, resizable from 340 px to half the window |
-| 3a | as 2, but D is a 340 px drawer, closed at first, opened by an **Inspector** button |
+| 3a | as 2, but D is a 340 px drawer below the top bar, closed at first, opened by an **Inspector** button |
 | 3b | A in two rows; B, C, C1 above; D below, 46 % high, resizable. Form in two columns where it fits |
 | 4 | A in two rows; C, then B, then C1; D below, 40 % high. Release USB, Copy, and theme move to a `…` menu. A button fills the screen with C and C1 |
 | 5 | one-row A, then only C. B and C1 are hidden; zoom, cursors, Release USB, and theme are in the `…` menu; D is a drawer |
@@ -47,7 +47,7 @@ There is one workspace. It shows either the **live view** or **one capture**; `/
 
 - **Names:** analog channels are `A`–`D`, as in the API, `scope-cli`, and on the oscilloscope.
 - **Lanes:** only enabled channels are shown. Each analog channel has its own lane with its tag (`A 10x ±20 V`; the range at the probe tip, so the 2 V setting with a 10x probe reads ±20 V) in a band above the highest possible peak, so the tag never touches the trace.
-- **Many channels:** digital rows shrink to 20 px (18 px on phones), analog lanes to 60 px (48 px); the tag keeps its band. After that the plot scrolls vertically.
+- **Many channels:** digital rows shrink to 20 px (18 px on phones), analog lanes to 60 px (48 px); the tag keeps its band. After that the plot scrolls vertically; a fade at its lower edge shows that more follows.
 - **Cursors T1/T2:** near-white and dashed with a flag on top. Drag, or arrow keys (Shift for bigger steps). V1/V2 follow the same rules.
 - **Trigger marker `T`:** on the right edge, in the colour of the source channel. Dragging it changes the level in the form; it still needs Apply. Locked in Observe.
 - **Agent window:** blue edges, hatching, and a label with the tool name in its own band below the rows. It must never look like the cursor selection.

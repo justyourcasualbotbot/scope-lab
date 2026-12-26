@@ -453,6 +453,27 @@ TEST_CASE("scope-cli runs every command and matches the wire schemas",
     CHECK(analysis.at("measurements").contains("v_rms"));
   }
 
+  // A capture that cannot be written says so; one that was never to be
+  // written does not.
+  const auto data_dir = installed.root() / "var" / "captures";
+  std::filesystem::remove_all(data_dir);
+  std::ofstream(data_dir) << "a file where the folder should be";
+  const std::string lost = run({"capture"}).ok().at("capture_id");
+  json failed_save;
+  for (int i = 0; i < 100 && !failed_save.contains("save_failed"); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    failed_save = run({"captures", lost}).ok();
+  }
+  check_schema(failed_save, "CaptureMetadataResponse");
+  CHECK(failed_save.value("save_failed", false));
+  CHECK(failed_save.at("temporary") == true);
+  const auto after_failure = run({"captures"}).ok();
+  check_schema(after_failure, "CaptureListResponse");
+  for (const auto& item : after_failure.at("captures")) {
+    CHECK(item.value("save_failed", false) == (item.at("capture_id") == lost));
+  }
+  std::filesystem::remove(data_dir);
+
   const auto lock = run({"lock", "status"}).ok();
   CHECK(lock.at("mode") == "observe");
   check_schema(run({"lock", "release-admin", "--reason", "test"}).ok(),

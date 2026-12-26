@@ -143,6 +143,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 - `CaptureRequest` and `AnalyzeRequest` take an optional `source`: `ui` or `agent`. It is a label that the client declares, never used for access control. Other values are a `400 BadRequest`. `scope-cli` always sends `agent`.
 - A capture keeps its `source` in the JSON sidecar. `CaptureListResponse` items, `CaptureMetadataResponse`, `CaptureRawSidecar` and `capture.ready` return it; it is absent when unknown. A `request_id` retry keeps the first request's `source`.
 - `temporary: true` (in list items, metadata and `capture.ready`) means that the capture is only in memory and will not be saved: `persist: false`, persistence switched off, a failed write, or files deleted by the storage limit. It is `false` while a capture is still being written. Temporary captures are listed like the others.
+- `save_failed: true` (in list items and metadata, only sent when true) means that the capture should have been saved, but writing it failed or the storage limit deleted its files. It separates these from captures that were never to be saved. `capture.ready` never carries it, because it is sent before the write ends; a failed write follows as `capture.failed` with a `capture_id`.
 
 ---
 
@@ -343,5 +344,6 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 
 - **Serving & watching:** `TransportSystem` serves `config/ui.json` at `GET /api/v1/ui-config`. `ConfigSystem` watches `config/ui.json` and publishes field-level `config.changed` events (`target: "ui"`) bridged onto `/ws/stream`.
 - **Unknown keys:** `UiConfigResponse.unknown_keys` lists the keys in `config/ui.json` that `scoped` does not know and ignores; it is empty when the file is fine. When an edit changes only this list, `config.changed` (`target: "ui"`) has empty `diffs`; fetch `/api/v1/ui-config` again.
+- **Refused file:** after a `config.rejected` with `target: "ui"`, `scoped` keeps the settings it had, and `GET /api/v1/ui-config` does not say that the file is refused. The next accepted reload always sends `config.changed` (`target: "ui"`), with empty `diffs` if the file is as before.
 - **Tier-1 defaults:** `theme: "dark"`, `default_view_mode: "full"`, `activity_log_limit: 1000`, `stream_max_fps: 60`, `ruler_units: "auto"`, `activity_log_collapsed: false`.
 - **Tier-2 `localStorage` whitelist:** Only `theme`, `default_view_mode`, `ruler_units`, and `activity_log_collapsed` may be overridden by the browser user; unknown Tier-2 keys reject loudly and surface an error, and unknown Tier-1 keys display a persistent degraded-config banner while falling back to defaults.

@@ -1740,6 +1740,7 @@ CaptureListResult CaptureStore::list_captures() const {
       item.persisted = rec.summary.persisted;
       item.in_ram = rec.summary.in_ram;
       item.temporary = rec.summary.temporary;
+      item.save_failed = rec.summary.save_failed;
       item.source = rec.summary.source;
 
       item.analog_channels.reserve(rec.summary.metadata.analog_scales.size());
@@ -1965,6 +1966,7 @@ void CaptureStore::worker_loop() {
           records_.erase(it);
         } else {
           it->second.summary.temporary = true;
+          it->second.summary.save_failed = true;
         }
       }
       // Wake any reader waiting specifically on this capture's persist_pending
@@ -2028,6 +2030,7 @@ std::vector<CaptureId> CaptureStore::take_captures_over_limit_locked() {
     rec.disk_bytes = 0U;
     rec.summary.persisted = false;
     rec.summary.temporary = true;
+    rec.summary.save_failed = true;
     rec.deleting_files = true;
     victims.push_back(rec.summary.capture_id);
   }

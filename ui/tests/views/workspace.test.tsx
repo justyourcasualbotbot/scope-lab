@@ -4,6 +4,7 @@ import { apiError, deferred, listItem, previewFrame, uiConfig } from "../contrac
 import {
   button,
   captureResponse,
+  hardwareConfig,
   hasButton,
   openPage,
   plot,
@@ -136,8 +137,41 @@ describe("live view", () => {
     expect(plot.frame?.binCount).toBe(2);
     expect(page.daemon.count("POST /api/v1/capture")).toBe(0);
     expect(text("main")).toContain(
-      "This is the last live picture, not a capture, because someone else is in control.",
+      "This is the last live picture, not a capture, because someone else was in control.",
     );
+  });
+});
+
+describe("a stopped picture", () => {
+  it("keeps its channels and rows through a reconnect, and tells the past", async () => {
+    await open();
+    await run();
+    const before = plot.lanes();
+    expect(before.digital).toHaveLength(8);
+    const routes = page.daemon.routes;
+    const answers = routes["GET /api/v1/status"];
+    routes["GET /api/v1/status"] = () => Promise.reject(new TypeError("offline"));
+    page.sockets.current.drop();
+    await settle();
+    await press("Stop", "header");
+    const sentence =
+      "This is the last live picture, not a capture, because the connection was lost.";
+    expect(text("main")).toContain(sentence);
+
+    // The daemon comes back with its start configuration.
+    const fresh = hardwareConfig();
+    fresh.config.digital_ports = [];
+    fresh.config.channels = [];
+    routes["GET /api/v1/config"] = () => ({ body: fresh });
+    routes["GET /api/v1/status"] = answers as NonNullable<typeof answers>;
+    const sockets = page.sockets.all.length;
+    await wait(5000);
+    expect(page.sockets.all.length).toBeGreaterThan(sockets);
+    page.sockets.current.hello("ws-2");
+    await settle();
+    expect(page.app.device.config()?.config.digital_ports).toEqual([]);
+    expect(plot.lanes()).toEqual(before);
+    expect(text("main")).toContain(sentence);
   });
 });
 
@@ -153,6 +187,10 @@ describe("Single", () => {
     await press("Single", "header");
     expect(page.daemon.count("POST /api/v1/capture/cancel")).toBe(0);
 
+    // Still the same double press, although the capture really waits.
+    await wait(300);
+    await press("Single", "header");
+    expect(page.daemon.count("POST /api/v1/capture/cancel")).toBe(0);
     await wait(300);
     expect(status()).toBe("Waiting for trigger");
     await press("Cancel", "header");
@@ -164,6 +202,23 @@ describe("Single", () => {
     expect(hasButton("Single", "header")).toBe(true);
     // The user asked for it, so it is not a problem.
     expect(text(".scope-banners")).toBe("");
+    // The second half of a double click on Cancel must not start another one.
+    const captures = page.daemon.count("POST /api/v1/capture");
+    await press("Single", "header");
+    expect(page.daemon.count("POST /api/v1/capture")).toBe(captures);
+  });
+
+  it("takes one capture for two presses, also when the first one is already done", async () => {
+    await open();
+    serveCapture(page, "cap-7");
+    page.daemon.routes["POST /api/v1/capture"] = () => ({ body: captureResponse("cap-7") });
+    await press("Single", "header");
+    await wait(250);
+    await press("Single", "header");
+    expect(page.daemon.count("POST /api/v1/capture")).toBe(1);
+    await wait(300);
+    await press("Single", "header");
+    expect(page.daemon.count("POST /api/v1/capture")).toBe(2);
   });
 
   it("opens the capture under its own address", async () => {
@@ -210,6 +265,9 @@ describe("captures by address", () => {
       },
     });
     expect(text("main")).toContain("Capture not found");
+    expect(text("main")).toContain(
+      "There is no capture with this address. It may have been deleted, because the oldest captures are removed at the storage limit.",
+    );
     await press("Back to live view");
     expect(location.pathname).toBe("/");
     expect(text("main")).toContain("No signal yet");
@@ -298,6 +356,30 @@ describe("Back", () => {
     expect(status()).toBe("Stopped");
   });
 
+  it("runs the live view again after Single was pressed in it", async () => {
+    await open();
+    await run();
+    serveCapture(page, "cap-7");
+    page.daemon.routes["POST /api/v1/capture"] = () => ({ body: captureResponse("cap-7") });
+    await press("Single", "header");
+    await goTo("/");
+    expect(subscribed()).toEqual({ type: "subscribe", preview_enabled: true });
+    expect(status()).toBe("Live");
+  });
+
+  it("does not run after Single from a stopped view, nor claim there was no signal", async () => {
+    await open();
+    expect(text("main")).toContain("No signal yet");
+    serveCapture(page, "cap-7");
+    page.daemon.routes["POST /api/v1/capture"] = () => ({ body: captureResponse("cap-7") });
+    await press("Single", "header");
+    await goTo("/");
+    expect(status()).toBe("Stopped");
+    expect(subscribed()).not.toEqual({ type: "subscribe", preview_enabled: true });
+    expect(text("main")).not.toContain("No signal yet");
+    expect(text("main")).toContain("No picture");
+  });
+
   it("stays stopped after Single, also when a capture was open before", async () => {
     await open();
     serveCapture(page, "cap-7");
@@ -368,14 +450,37 @@ describe("captures tab", () => {
     await open();
     page.daemon.routes["GET /api/v1/captures"] = () => ({
       body: {
-        captures: [
-          listItem("cap-2", { num_samples: 100, temporary: true, persisted: false, source: "ui" }),
-        ],
+        captures: [listItem("cap-2", { num_samples: 100, temporary: true, persisted: false })],
       },
     });
     await press("Captures");
     expect(text(row)).toContain("cap-2");
     expect(text(row)).toContain("NOT SAVED");
+  });
+
+  it("lists unsaved captures of agents and failed saves, not pictures of Stop", async () => {
+    const unsaved = (id: string, extra: Record<string, unknown>) =>
+      listItem(id, { num_samples: 100, temporary: true, persisted: false, ...extra });
+    await open({
+      prepare: ({ daemon }) => {
+        daemon.routes["GET /api/v1/captures"] = () => ({
+          body: {
+            captures: [
+              unsaved("cap-stop", { source: "ui" }),
+              unsaved("cap-agent", { source: "agent" }),
+              unsaved("cap-failed", { source: "ui", save_failed: true }),
+            ],
+          },
+        });
+      },
+    });
+    await press("Captures");
+    const rows = [...document.querySelectorAll(row)].map((item) => item.textContent ?? "");
+    expect(rows).toHaveLength(2);
+    expect(rows.join()).not.toContain("cap-stop");
+    for (const line of rows) {
+      expect(line).toContain("NOT SAVED");
+    }
   });
 
   it("says that the list did not arrive, and offers another try", async () => {
@@ -518,6 +623,97 @@ describe("problems", () => {
     await edit([]);
     await edit(["colour"]);
     expect(text(".scope-banners")).toContain(banner);
+  });
+
+  const banners = (): number => document.querySelectorAll(".scope-banners > *").length;
+  const reject = async (field_path: string, target = "ui"): Promise<void> => {
+    page.sockets.current.event("config.rejected", { target, field_path, reason: "bad value" });
+    await settle();
+  };
+
+  it("says once what is wrong with ui.json, until the file is accepted", async () => {
+    let unknown: string[] = ["colour"];
+    await open({
+      prepare: ({ daemon }) => {
+        daemon.routes["GET /api/v1/ui-config"] = () => ({
+          body: { ...uiConfig(), unknown_keys: unknown },
+        });
+      },
+    });
+    await reject("ui.stream_max_fps");
+    // What the old file got wrong does not matter while the new one is refused.
+    expect(banners()).toBe(1);
+    expect(text(".scope-banners")).toContain(
+      'scoped did not accept "stream_max_fps" in config/ui.json. It keeps the settings it had before.',
+    );
+    expect(text(".scope-banners")).not.toContain("default values");
+
+    await reject("ui");
+    expect(banners()).toBe(1);
+    expect(text(".scope-banners")).toContain("scoped could not use config/ui.json.");
+
+    // The old problem does not flash up while the new settings are on their way.
+    unknown = [];
+    const slow = deferred();
+    page.daemon.routes["GET /api/v1/ui-config"] = () => slow.promise;
+    page.sockets.current.event("config.changed", { target: "ui", diffs: [] });
+    await settle();
+    expect(banners()).toBe(0);
+    slow.resolve({ body: { ...uiConfig(), unknown_keys: ["zoom"] } });
+    await settle();
+    expect(text(".scope-banners")).toContain("zoom");
+  });
+
+  it("names the other settings files and settings", async () => {
+    await open();
+    await reject("user", "system");
+    expect(text(".scope-banners")).toContain("scoped could not use config/user.config.json.");
+    await press("Dismiss");
+    await reject("config.watch_poll_ms", "system");
+    expect(text(".scope-banners")).toContain(
+      'scoped did not accept the config setting "watch_poll_ms". It keeps the settings it had before.',
+    );
+  });
+
+  it("names the capture that was not saved, until a later one is saved", async () => {
+    await open();
+    const at = new Date(2026, 0, 1, 14, 2, 18).getTime() * 1e6;
+    page.sockets.current.event("capture.ready", {
+      capture_id: "c1",
+      metadata: { ...captureResponse("c1").metadata, captured_at_ns: at },
+      source: "ui",
+    });
+    page.sockets.current.event("capture.failed", {
+      capture_id: "c1",
+      error: {
+        code: "PersistenceFailed",
+        message: "denied",
+        source: "test",
+        severity: "degraded",
+        correlation_id: "c",
+      },
+    });
+    await settle();
+    expect(text(".scope-banners")).toContain(
+      "The capture of 14:02:18 is in memory but was not written to disk. Check the disk space and the folder permissions.",
+    );
+    page.sockets.current.event("capture.persisted", { capture_id: "c2" });
+    await settle();
+    expect(banners()).toBe(0);
+  });
+
+  it("says why there is no digital row", async () => {
+    await open({
+      prepare: ({ daemon }) => {
+        const off = hardwareConfig();
+        off.config.digital_ports = [];
+        daemon.routes["GET /api/v1/config"] = () => ({ body: off });
+      },
+    });
+    await run();
+    await press("Digital");
+    expect(text("main")).toContain("No digital row to show");
+    expect(text("main")).toContain("No digital port is on; switch one on with scope-cli");
   });
 
   it("shows a page with a way out when a view crashes", async () => {

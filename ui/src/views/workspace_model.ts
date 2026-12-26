@@ -37,8 +37,11 @@ export interface WorkspaceOptions {
   readonly openCapture: (captureId: string) => void;
 }
 
-/** A wait shorter than this is not shown, so that a quick capture does not make the text flicker. */
-const SHOW_WAIT_AFTER_MS = 250;
+/**
+ * A second press of Single or Cancel within this time belongs to the first one. "Waiting for trigger" and
+ * "Cancel" appear after it, so that a quick capture does not make them flicker either.
+ */
+const DOUBLE_PRESS_MS = 500;
 const TOAST_MS = 3000;
 
 /** What the views of one workspace share: the picture, the view state, and the commands. */
@@ -56,7 +59,11 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
   /** Time between two grid lines of the plot, which alone knows it. */
   const [gridStepNs, setGridStepNs] = createSignal<number | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(toastTimer));
+  let doublePress: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => {
+    clearTimeout(toastTimer);
+    clearTimeout(doublePress);
+  });
 
   const source = createMemo((): PictureSource => {
     const routeId = routeCaptureId();
@@ -92,7 +99,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
       (active) => {
         setWaiting(false);
         if (active) {
-          const timer = setTimeout(() => setWaiting(true), SHOW_WAIT_AFTER_MS);
+          const timer = setTimeout(() => setWaiting(true), DOUBLE_PRESS_MS);
           onCleanup(() => clearTimeout(timer));
         }
       },
@@ -187,8 +194,14 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
   }
 
   async function single(): Promise<void> {
+    if (doublePress !== undefined) {
+      return;
+    }
+    // Also after Cancel: the button is Single again at once.
+    doublePress = setTimeout(() => {
+      doublePress = undefined;
+    }, DOUBLE_PRESS_MS);
     if (app.capture.active() !== null) {
-      // Before "Cancel" is on the button, a second click is a double click.
       if (waiting()) {
         await attempt(() => app.capture.cancel());
       }
@@ -197,9 +210,9 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     setFailure(null);
     const result = await app.capture.take();
     if (result.ok) {
-      // Like Stop: the live view does not come back by itself.
+      // Back leads to where Single was pressed: a live view runs again, a stopped one does not.
+      resumeLive = app.live.state().mode === "running";
       app.live.pause();
-      resumeLive = false;
       options.openCapture(result.value.capture_id);
     } else {
       fail(result.error);

@@ -741,3 +741,11 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Also done now, because it was cheap:** `token.spec.ts` signs in to a real protected `scoped`; `layout.spec.ts` checks the 44 px controls on phone sizes; on shared CI machines the picture rate is measured against the display's own rate.
 - **Left for Stage 3.2 (Task `3.2.2`):** browser tests for `lan` with TLS, and the transition matrix on `/captures/:id` with cursors and zoom.
 - **Simulator (`hardware`, protected path):** with `mock_motion`, digital rows were stretched by up to 2 % and seemed to zoom in and out. The lead noticed it. They now stand still, like a triggered clock.
+
+### Stage `3.1` Gate 4A — Test as a New User (`2026-12-27`)
+
+- **Result:** passed in Chromium and Firefox with the release package; no blocker, no major finding, 6 minor findings and 4 suggestions. All 10 are fixed (`3.1.10`). A review by Neon found 4 more minor points in the fixes, also fixed.
+- **Changed for users:** one banner per settings file, gone when the file is fine again; a double click on Single or Cancel counts once; Back after Single continues the live view; a stopped picture keeps its channels through a reconnect; pictures of Stop never appear in Captures; "Could not save" names the capture; the drawer starts below the top bar; a fade shows that the plot can be scrolled.
+- **API:** captures carry `save_failed: true` when they should have been saved but were not. `config.changed` (`target: "ui"`) is also sent when a refused `ui.json` is accepted again unchanged. Protected path: `acquisition` sets `save_failed` in `capture_store.cpp`.
+- **Known limits:** `GET /api/v1/ui-config` does not say that the file is refused, so a page opened then shows nothing. No event says that `user.config.json` is accepted again, so its banner stays until it is closed or the page reconnects. With `persist_captures: false`, a user's own Singles are not listed in Captures.
+- **Not checked:** real touch screens, a real display, screen readers, and waiting for a trigger with Cancel, because the simulator always triggers.

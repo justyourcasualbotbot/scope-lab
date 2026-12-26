@@ -673,6 +673,10 @@ TEST_CASE(
   CHECK(meta->in_ram);
   CHECK(!meta->persisted);
   CHECK(meta->temporary);  // The write failed: nothing will save it now.
+  CHECK(meta->save_failed);
+  const auto failed_list = store.list_captures();
+  REQUIRE(failed_list.captures.size() == 1U);
+  CHECK(failed_list.captures.front().save_failed);
 
   auto view = store.get_capture_view("cap_ram_only");
   REQUIRE(view.has_value());
@@ -1480,6 +1484,8 @@ TEST_CASE("CaptureStore deletes the oldest captures beyond the disk limit",
     REQUIRE(in_ram.has_value());
     CHECK_FALSE(in_ram->persisted);
     CHECK(in_ram->temporary);
+    CHECK(in_ram->save_failed);  // Its files are gone.
+    CHECK(store.list_captures().captures.back().save_failed);
     CHECK(store.get_capture_view("cap-3").has_value());
 
     store.set_max_disk_bytes(0U);
@@ -1662,6 +1668,8 @@ TEST_CASE("CaptureStore keeps the request source and marks temporary captures",
     const auto unsaved = store_one(store, "cap-ram", std::nullopt, false);
     CHECK(unsaved.temporary);
     CHECK(listed(store, "cap-ram").temporary);
+    CHECK_FALSE(listed(store, "cap-ram").save_failed);  // Nobody tried.
+    CHECK_FALSE(listed(store, "cap-agent").save_failed);
     CHECK_FALSE(listed(store, "cap-ram").source.has_value());
 
     release.set_value();

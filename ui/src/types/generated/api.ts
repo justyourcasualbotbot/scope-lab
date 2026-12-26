@@ -370,6 +370,10 @@ export interface CaptureListItem {
    * true when the capture exists only in memory and will not be saved to disk.
    */
   temporary: boolean;
+  /**
+   * The capture should have been saved but writing it failed or its files are gone. Only sent when true.
+   */
+  save_failed?: boolean;
   source?: RequestSource;
 }
 /**
@@ -390,6 +394,10 @@ export interface CaptureMetadataResponse {
    * true when the capture exists only in memory and will not be saved to disk.
    */
   temporary: boolean;
+  /**
+   * The capture should have been saved but writing it failed or its files are gone. Only sent when true.
+   */
+  save_failed?: boolean;
   source?: RequestSource;
 }
 /**

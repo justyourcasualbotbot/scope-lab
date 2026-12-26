@@ -118,7 +118,7 @@ const map = createErrorDisplayMap<Code, Text>({
     NoFreeSlab: text("Capture memory full", "All capture buffers are in use.", RETRY_SOON),
     CaptureNotFound: text(
       "Capture not found",
-      "This capture no longer exists. Old captures are deleted at the storage limit.",
+      "There is no capture with this address. It may have been deleted, because the oldest captures are removed at the storage limit.",
       "Open another capture or take a new one.",
     ),
     InvalidCaptureId: text(
@@ -135,7 +135,7 @@ const map = createErrorDisplayMap<Code, Text>({
     PersistenceFailed: text(
       "Could not save",
       "The capture is in memory but was not written to disk.",
-      "Check the disk space of the daemon.",
+      "Check the disk space and the folder permissions.",
     ),
     PluginNotFound: text(
       "Measurement missing",

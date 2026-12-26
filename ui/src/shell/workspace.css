@@ -70,7 +70,7 @@
     / minmax(0, 1fr);
 }
 
-/* Drawer: the inspector lies over the plot. */
+/* Drawer: the inspector lies over the plot, below the banners and the top bar. */
 .scope-workspace:is([data-class="3a"], [data-class="5"]) {
   grid-template:
     "banners" auto
@@ -80,12 +80,11 @@
 }
 
 .scope-workspace:is([data-class="3a"], [data-class="5"]) > .scope-inspector {
-  position: absolute;
-  inset: 0 0 0 auto;
-  z-index: 20;
+  grid-area: main;
+  justify-self: end;
+  /* Above the plot and the view bar, below the menu of the top bar. */
+  z-index: 5;
   width: min(340px, 100%);
-  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
-  padding-right: env(safe-area-inset-right);
   background: var(--scope-bg-canvas);
   border-left: 3px solid var(--scope-seam);
 }

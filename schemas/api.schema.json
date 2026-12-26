@@ -333,6 +333,10 @@
           "description": "true when the capture exists only in memory and will not be saved to disk.",
           "type": "boolean"
         },
+        "save_failed": {
+          "description": "The capture should have been saved but writing it failed or its files are gone. Only sent when true.",
+          "type": "boolean"
+        },
         "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }
       }
     },
@@ -383,6 +387,10 @@
         "in_ram": { "type": "boolean" },
         "temporary": {
           "description": "true when the capture exists only in memory and will not be saved to disk.",
+          "type": "boolean"
+        },
+        "save_failed": {
+          "description": "The capture should have been saved but writing it failed or its files are gone. Only sent when true.",
           "type": "boolean"
         },
         "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }

@@ -1,32 +1,56 @@
 import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
-import type { AppState, Notice } from "../state/index";
+import { type AppState, describeError, type Notice, type RejectedSetting } from "../state/index";
 import { Banner, Button } from "../ui-kit/index";
-import { formatCountdown } from "./format";
+import { formatClock, formatCountdown } from "./format";
 import { describeFrozen, type Problem, problemFromError } from "./problems";
 import { useWorkspace, type WorkspaceModel } from "./workspace_model";
 
+/** The daemon keeps what it had from a file that it does not accept. */
+function rejectionText({ file, setting }: RejectedSetting): string {
+  const path = { ui: "config/ui.json", user: "config/user.config.json" }[file];
+  let refused: string;
+  if (setting === null) {
+    refused = `could not use ${path ?? `the ${file} settings`}`;
+  } else if (path === undefined) {
+    refused = `did not accept the ${file} setting "${setting}"`;
+  } else {
+    refused = `did not accept "${setting}" in ${path}`;
+  }
+  return `scoped ${refused}. It keeps the settings it had before.`;
+}
+
 function noticeProblem(app: AppState, notice: Notice): Problem {
   const dismiss = (): void => app.device.dismissNotice(notice.id);
-  if (notice.error !== null) {
-    return { ...problemFromError(notice.id, notice.error), dismiss };
+  if (notice.rejected !== undefined) {
+    return {
+      id: notice.id,
+      tone: "warning",
+      title: "Setting rejected.",
+      text: rejectionText(notice.rejected),
+      details: notice.detail,
+      dismiss,
+    };
   }
-  return notice.kind === "restart_required"
-    ? {
-        id: notice.id,
-        tone: "info",
-        title: "Restart needed.",
-        text: "Changed settings of the daemon take effect after scoped restarts.",
-        details: notice.detail,
-        dismiss,
-      }
-    : {
-        id: notice.id,
-        tone: "warning",
-        title: "Setting rejected.",
-        text: "A configuration file was changed to something scoped does not accept. The old value stays.",
-        details: notice.detail,
-        dismiss,
-      };
+  if (notice.error !== null) {
+    const problem = { ...problemFromError(notice.id, notice.error), dismiss };
+    const { capturedAtNs } = notice;
+    if (capturedAtNs === undefined || capturedAtNs === null) {
+      return problem;
+    }
+    const { action } = describeError(notice.error);
+    return {
+      ...problem,
+      text: `The capture of ${formatClock(capturedAtNs)} is in memory but was not written to disk. ${action}`,
+    };
+  }
+  return {
+    id: notice.id,
+    tone: "info",
+    title: "Restart needed.",
+    text: "Changed settings of the daemon take effect after scoped restarts.",
+    details: notice.detail,
+    dismiss,
+  };
 }
 
 /** Most important first. */
@@ -121,7 +145,9 @@ function settingsProblems(app: AppState, dismissed: () => string): Problem[] {
       title: "Some display settings were not used.",
       text: [
         unknown?.message,
-        others.length > 0 ? "The page works with the default values instead." : null,
+        others.length > 0
+          ? `The page works with the default values for ${others.map(({ key }) => key).join(", ")} instead.`
+          : null,
       ]
         .filter(Boolean)
         .join(" "),

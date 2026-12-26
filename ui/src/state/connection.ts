@@ -220,6 +220,8 @@ export function createConnection(options: {
         }
         return true;
       },
+      // A snapshot has no captures, and their list may be newer than these events.
+      (event) => !event.type.startsWith("capture."),
     );
     if (startEpoch === epoch && sequence === snapshotSequence && state().phase === "live") {
       hooks.onLive();

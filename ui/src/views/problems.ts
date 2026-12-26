@@ -41,13 +41,14 @@ export function problemFromError(id: string, error: AnyError): Problem {
   };
 }
 
+/** In the past tense: the picture stays, the cause may be gone. */
 const FROZEN_BECAUSE: Readonly<Record<string, string>> = {
-  ManualLockActive: "someone else is in control",
-  NetworkError: "the connection is lost",
+  ManualLockActive: "someone else was in control",
+  NetworkError: "the connection was lost",
   ClientTimeout: "the daemon did not answer",
   CaptureTimeout: "the trigger did not happen in time",
   CaptureAborted: "it was cancelled",
-  HardwareReleased: "USB is released",
+  HardwareReleased: "USB was released",
 };
 
 /** Why Stop shows a frozen picture that cannot be zoomed or measured. */

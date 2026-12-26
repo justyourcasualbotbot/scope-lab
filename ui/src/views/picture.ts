@@ -47,16 +47,28 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
   });
   const kind = createMemo(() => source().kind);
 
+  /** The settings of the last live picture. A picture that stands still must not follow later ones. */
+  let liveSetup: SignalSetup | null = null;
   const setup = createMemo((): SignalSetup | null => {
     const capture = details();
     if (capture !== null) {
       return setupFromMetadata(capture.metadata);
     }
+    const current = kind();
+    if (liveSetup !== null && (current === "stopping" || current === "frozen")) {
+      return liveSetup;
+    }
     const active = app.device.config();
-    return active === null ? null : setupFromConfig(active.config);
+    const next = active === null ? null : setupFromConfig(active.config);
+    if (current === "live") {
+      liveSetup = next;
+    }
+    return next;
   });
 
+  let seen = false;
   function show(next: PlotFrame | null): void {
+    seen ||= next !== null;
     frame = next;
     sink(next);
     setHasFrame(next !== null);
@@ -148,6 +160,8 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
     },
     setup,
     readings,
+    /** True once this page has shown a picture. */
+    seen: (): boolean => seen,
     /** Details of the capture on screen; null in the live view. */
     details,
     error,

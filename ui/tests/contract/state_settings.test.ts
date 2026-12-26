@@ -132,6 +132,13 @@ describe("ui-config and preferences", () => {
 });
 
 describe("error display", () => {
+  it("names both usual causes of a capture that was not saved", () => {
+    const error = { kind: "api", code: "PersistenceFailed", severity: "degraded", message: "" };
+    expect(describeError(error as Parameters<typeof describeError>[0]).action).toBe(
+      "Check the disk space and the folder permissions.",
+    );
+  });
+
   it("takes the severity from the wire and keeps the correlation ID", () => {
     const wire = fixtureJson("error_lock.json") as never as Parameters<typeof describeError>[0];
     for (const severity of ["recoverable", "degraded", "fatal"] as const) {

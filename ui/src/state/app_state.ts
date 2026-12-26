@@ -176,12 +176,13 @@ export function createAppState(deps: AppStateDeps = {}) {
       recordEvent(event) {
         agentLog.record(event);
         projections.recordNotice(event);
+        // What the file got wrong before does not matter now. Its next version is loaded afresh.
+        if (event.type === "config.rejected" && event.payload.target === "ui") {
+          uiSettings.forgetServerProblems();
+        }
         // Saving a capture can delete the oldest ones, and no event says that.
         if (event.type === "capture.persisted") {
           captures.refreshSoon();
-        }
-        if (event.type === "config.rejected" && event.payload.target === "ui") {
-          uiSettings.reportRejectedConfig(event.payload.field_path, event.payload.reason);
         }
       },
       applyUiConfig(config) {
@@ -189,7 +190,10 @@ export function createAppState(deps: AppStateDeps = {}) {
         applyUiSettings();
       },
       onFrame: live.onFrame,
-      onConnected: () => void captures.refresh(),
+      onConnected() {
+        projections.forgetRejections();
+        void captures.refresh();
+      },
       onLive: lease.afterReconnect,
     },
   });

@@ -15,6 +15,6 @@ export type { LeaseView } from "./lease";
 export type { FrameLayout, LiveState, StopOutcome } from "./live";
 export type { CommandKind, CommandResult, PendingCommand } from "./pending_commands";
 export type { Quiet } from "./preview_watch";
-export type { CaptureEntry, DaemonStatus, Notice } from "./projection_store";
+export type { CaptureEntry, DaemonStatus, Notice, RejectedSetting } from "./projection_store";
 export type { ConfigProblem, PreferenceKey, UiConfig, UserPreferences } from "./ui_config";
 export type { ViewSettings } from "./view_settings";

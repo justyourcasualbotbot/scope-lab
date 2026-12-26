@@ -189,12 +189,7 @@ export function createUiSettings(storage: KeyValueStorage | null) {
       }
     },
 
-    reportRejectedConfig(key: string, message: string): void {
-      setConfigProblems((current) => [
-        ...current.filter((problem) => problem.key !== key),
-        { origin: "ui-config", key, message },
-      ]);
-    },
+    forgetServerProblems: (): void => void setConfigProblems([]),
 
     setPreference<K extends PreferenceKey>(
       key: K,

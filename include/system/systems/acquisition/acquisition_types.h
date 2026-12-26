@@ -327,6 +327,8 @@ struct CaptureSummary {
   // Only in memory, and nothing will write it to disk. False while a write is
   // queued or running.
   bool temporary = false;
+  // It should be on disk, but writing it failed or its files are gone.
+  bool save_failed = false;
   std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const CaptureSummary&) const = default;
@@ -343,6 +345,7 @@ struct CaptureListItem {
   bool persisted = false;
   bool in_ram = false;
   bool temporary = false;
+  bool save_failed = false;
   std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const CaptureListItem&) const = default;

@@ -25,7 +25,7 @@ const FAILED_REQUEST = /Failed to load resource|WebSocket connection to|establis
 
 /**
  * What is wrong with the layout on screen, in words. `buttons` limits which buttons must be
- * clickable: an open drawer covers the others.
+ * clickable: an open drawer covers the plot and what is below it.
  */
 const faults = (page: Page, buttons: string): Promise<string[]> =>
   page.evaluate((scope) => {
@@ -110,7 +110,13 @@ test("every size can be used, also after resizing into it", async ({ page, daemo
     await check("");
     if (displayClass === "3a" || displayClass === "5") {
       await button("Inspector").click();
-      await check(", drawer open", '[aria-label="Inspector"] button');
+      // The drawer starts below the top bar, which stays usable, its menu too.
+      await check(", drawer open", 'header button, [aria-label="Inspector"] button');
+      if (displayClass === "5" && problems.length === 0) {
+        await button("More").click();
+        await check(", drawer and menu open", '[role="menu"] button');
+        await button("More").click();
+      }
       await button("Close inspector").click();
     } else if (problems.length === 0) {
       // Hidden and shown again: the button for that must be reachable both ways.
@@ -123,4 +129,50 @@ test("every size can be used, also after resizing into it", async ({ page, daemo
   expect(problems).toEqual([]);
   await expect(status(page)).toHaveAttribute("title", "Live");
   expect(errors).toEqual([]);
+});
+
+test("a fade shows that the plot can be scrolled further", async ({ page, daemon }) => {
+  await page.setViewportSize({ width: 640, height: 900 });
+  await appPage(daemon).openLive(page);
+  const signal = page.getByRole("group", { name: "Live signal" });
+  const fade = page.locator("[data-plot-more]");
+  await expect(fade).toBeVisible();
+  // Above the time axis, and a press goes through to the plot.
+  const [below, area] = [await fade.boundingBox(), await signal.boundingBox()];
+  if (below === null || area === null) throw new Error("not on screen");
+  expect(below.y + below.height).toBeLessThanOrEqual(area.y + area.height - 24);
+  const [x, y] = [below.x + below.width / 2, below.y + below.height / 2];
+  // Also once "Waiting for the signal", which lies over the plot, is gone.
+  const reachesPlot = (): Promise<boolean> =>
+    signal.evaluate((plot, [atX, atY]) => plot.contains(document.elementFromPoint(atX, atY)), [
+      x,
+      y,
+    ] as const);
+  await expect.poll(reachesPlot).toBe(true);
+
+  // More than once: the plot takes its new size a moment later, and then has more to scroll.
+  const hiddenAtTheEnd = async (): Promise<boolean> => {
+    await signal.evaluate((plot) => {
+      plot.scrollTop = plot.scrollHeight;
+    });
+    return fade.isHidden();
+  };
+  await expect.poll(hiddenAtTheEnd).toBe(true);
+  await signal.evaluate((plot) => {
+    plot.scrollTop = 0;
+  });
+  await expect(fade).toBeVisible();
+  // In a zoomed browser sizes are fractions, which the browser rounds when it scrolls.
+  for (const height of [250.3, 250.5, 250.8]) {
+    await signal.evaluate((plot, pixels) => {
+      (plot.parentElement as HTMLElement).style.height = `${pixels}px`;
+    }, height);
+    await expect.poll(hiddenAtTheEnd, `${height} px`).toBe(true);
+  }
+  await signal.evaluate((plot) => {
+    (plot.parentElement as HTMLElement).style.height = "100%";
+  });
+  // Everything fits here.
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(fade).toBeHidden();
 });

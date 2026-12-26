@@ -362,7 +362,15 @@ export class PlotEngine {
     const { width, height } = this.size;
     const compact = this.compact ?? width < COMPACT_WIDTH;
     this.layout = layoutLanes(width, height, this.lanes, compact);
+    this.updateMoreBelow();
     this.invalidateAll();
+  }
+
+  private updateMoreBelow(): void {
+    const { overflow, lanesBottom } = this.layout;
+    // In a zoomed browser the last scroll position can be more than a pixel short.
+    const more = this.size.height > 0 && overflow - this.scrollTop > 2;
+    this.surface.setMoreBelow(more ? lanesBottom : null);
   }
 
   private updateFont(): void {
@@ -377,6 +385,7 @@ export class PlotEngine {
     const { scrollTop } = this.surface.scroller;
     if (scrollTop !== this.scrollTop) {
       this.scrollTop = scrollTop;
+      this.updateMoreBelow();
       this.invalidateAll();
     }
   };
