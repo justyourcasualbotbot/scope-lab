@@ -699,3 +699,12 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Guides:** examples no longer contain `<capture_id>`, which a shell reads as a redirection.
 - **Closed:** Phase 2 is merged to `main` with PR #3 and tagged `phase/2`. The lead decided against releases while the project is being built; `README.md`, the installation guide, and `docs/git_workflow.md` §5 say so.
 - **Update tested** on the lead's installation: captures and settings unchanged, service running again. The guide now also covers the service file.
+
+---
+
+## Phase 3 Preparation — UI Blueprint (`2026-12-26`)
+
+- **Design:** the lead's workspace design was reviewed against the API and approved with changes: capture controls, complete hardware settings, a Measure tab instead of Decode, and touch sizes. Written down in `docs/ui-blueprints/scope-workspace/`.
+- **One screen:** the live view and saved captures share one workspace, so one blueprint replaces the three that were planned.
+- **Smoothness** is a requirement with an automated test, because the HTML preview felt jerky.
+- **Open:** three API gaps, listed in section 7 of the blueprint.

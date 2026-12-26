@@ -453,6 +453,8 @@
 
 # Phase 3 — Browser UI MVP (`ui/`) & Full `lan`/TLS Verification
 
+**Design (approved by the lead, `2026-12-26`):** [`docs/ui-blueprints/scope-workspace/`](ui-blueprints/scope-workspace/scope-workspace-ui-blueprint.md) covers the shell, the live workspace, and saved captures. Where a task below describes another layout (side rail, bottom sheet, `control_rail`, separate capture view), the blueprint wins. Its section 7 lists API gaps to settle first.
+
 **Phase Goal:** Deliver the 4-layer SolidJS + Tailwind v4 + `uPlot` + `@tanstack/solid-virtual` browser UI served directly by `scoped`, verify all UI Always-Tested invariants and full `lan` HTTPS/Bearer/`ws-ticket` operation across Chromium & Firefox, and ship the Web UI & Troubleshooting user guides.
 
 ## Stage 3.1 — Generated Wire Types, Transport Client, Projection Registry & App Shell
@@ -467,7 +469,7 @@
   - Conditional `lan` auth (D9): `401 Unauthorized` opens in-memory token prompt (never `localStorage`, never URL query strings); HTTP sends `Authorization: Bearer <token>`; `/ws/stream` requests a single-use 30 s ticket via `POST /api/v1/auth/ws-ticket`.
   - Pessimistic command tracking (D13): pending table keyed by `correlation_id`, terminal timeout + retry affordance, late responses logged & dropped.
   - `uPlot` CSS-token lesson: isolate Tailwind CSS custom-property reading into one thin helper in `ui/src/ui-kit/canvas_tokens.ts`.
-  - Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.1.2`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/app-shell/` ahead of `3.1.2`.
+  - Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.1.2`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/scope-workspace/` ahead of `3.1.2`.
   - Never run `git` or `gh` inside code tasks.
 - **Stage gate:**
   - Gate 1: `scripts/generate_ui.sh` (zero drift), `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped) clean.
@@ -493,7 +495,7 @@
 ### Task `3.1.2`
 - **Goal:** Implement `ui/src/ui-kit/` (4-state wrapper, error banners/disclosures, theme switcher, Canvas CSS-token reader, auth modal) and `ui/src/shell/` (`@solidjs/router` routes `/`, `/captures/:id`, `not-found`, `fatal-error`), L2 shell tests, and `tests/stage_3_1_user_test.md`.
 - **Context:** Serializes after `3.1.1`. Ensures zero blank screens (explicit `loading | empty | error | data`), 3-level `ApiError.severity` presentation (`"recoverable" | "degraded" | "fatal"`, replacing `recoverable: boolean`), Dark-first Light+Dark Tailwind v4 token swap, and WCAG 2.2 AA focus/keyboard accessibility.
-- **Inputs:** `3.1.1`, `docs/ui-blueprints/app-shell/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.1.2`).
+- **Inputs:** `3.1.1`, `docs/ui-blueprints/scope-workspace/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.1.2`).
 - **Outputs:** `ui/src/ui-kit/{four_state.tsx,error_banner.tsx,token_modal.tsx,canvas_tokens.ts,index.ts}`, `ui/src/shell/{app_shell.tsx,routes.tsx,bootstrap.tsx}`, `ui/tests/views/shell.test.tsx`, `tests/stage_3_1_user_test.md`.
 - **Files touched:** `ui/src/ui-kit/four_state.tsx`, `ui/src/ui-kit/error_banner.tsx`, `ui/src/ui-kit/token_modal.tsx`, `ui/src/ui-kit/canvas_tokens.ts`, `ui/src/ui-kit/index.ts`, `ui/src/shell/app_shell.tsx`, `ui/src/shell/routes.tsx`, `ui/src/shell/bootstrap.tsx`, `ui/tests/views/shell.test.tsx`, `tests/stage_3_1_user_test.md`.
 - **Steps:**
@@ -513,7 +515,7 @@
 - **Delivers:** Complete Phase 3 Browser UI in `ui/dist/`, Playwright L3 E2E suite (Chromium + Firefox), `docs/user/operation/{web-ui-guide,troubleshooting}.md`, and `tests/stage_3_2_user_test.md`.
 - **Depends on:** `3.1`.
 - **Stage context:**
-  - Active D22 display classes & exact min/max bounds: **Class 2** (`1280×720` / `1599×900` landscape) `Primary`; **Class 1** (`1600×900` / `2560×1080` cap), **Class 3a** (`900×640` / `1279×800` landscape), **Class 3b** (`640×900` / `899×900` & `1080×1920` portrait/vertical), **Class 4** (`360×800` / `639×900` mobile portrait — observe/triage & capture-inspection parity, plus `320px` CSS reflow without 2D scrolling per WCAG 1.4.10), and **Class 5** (`800×480` / `1280×500` short-height landscape) `Supported`. Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.2.1`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/live-workspace/` and `docs/ui-blueprints/capture-inspector/`. All views adapt via `@container` + design tokens; coarse-pointer views enforce `>=44×44px` tap targets (`>=8px` spacing), `>=16px` inputs, zero hover-only actions, and single-pointer + keyboard alternatives for ruler drag and zoom/pan (WCAG 2.5.7).
+  - Active D22 display classes & exact min/max bounds: **Class 2** (`1280×720` / `1599×900` landscape) `Primary`; **Class 1** (`1600×900` / `2560×1080` cap), **Class 3a** (`900×640` / `1279×800` landscape), **Class 3b** (`640×900` / `899×900` & `1080×1920` portrait/vertical), **Class 4** (`360×800` / `639×900` mobile portrait — observe/triage & capture-inspection parity, plus `320px` CSS reflow without 2D scrolling per WCAG 1.4.10), and **Class 5** (`800×480` / `1280×500` short-height landscape) `Supported`. Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.2.1`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/scope-workspace/`. All views adapt via `@container` + design tokens; coarse-pointer views enforce `>=44×44px` tap targets (`>=8px` spacing), `>=16px` inputs, zero hover-only actions, and single-pointer + keyboard alternatives for ruler drag and zoom/pan (WCAG 2.5.7).
   - High-FPS rendering coalesces incoming binary WS preview frames to `requestAnimationFrame` cadence (`<= 16.6 ms` frame budget); `uPlot` and D0–D15 HTML5 Canvas update imperatively outside Solid's DOM tree (with zero synchronous layout thrash during continuous window resizes/orientation changes) while controls/headers use fine-grained Solid signals.
   - Capabilities-driven rail renders only controls present in `/api/v1/capabilities` (disabled in `Observe`, pessimistic `PUT /api/v1/config` in `Manual`). Always display active probe attenuation (`1x`/`10x`/`100x`) clearly per analog channel.
   - `@tanstack/solid-virtual` virtualizes the bounded 1,000-entry Agent Activity Log.
@@ -528,7 +530,7 @@
 ### Task `3.2.1`
 - **Goal:** Implement the `/` Live Oscilloscope Workspace (`uPlot` analog + D0–D15 canvas, rulers, Full Detail/Agent View ghost overlay, capabilities control rail, `Observe/Manual`, `Release USB`, `@tanstack/solid-virtual` Agent Activity Log) and `/captures/:id` inspector with L2 Vitest tests.
 - **Context:** Wire real view components into `ui/src/shell/routes.tsx`. Local view state owns cursors (`T1`/`T2`, `V1`/`V2`), pan/zoom (debounced `AbortController` envelope fetch when paused), and `Full Detail / Agent View` toggle.
-- **Inputs:** `3.1.2`, `docs/ui-blueprints/live-workspace/`, `docs/ui-blueprints/capture-inspector/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.2.1`).
+- **Inputs:** `3.1.2`, `docs/ui-blueprints/scope-workspace/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.2.1`).
 - **Outputs:** `ui/src/views/workspace/{workspace_view.tsx,analog_canvas.tsx,digital_lanes_canvas.tsx,rulers_overlay.tsx,control_rail.tsx,activity_log.tsx}`, `ui/src/views/capture/capture_view.tsx`, `ui/src/shell/routes.tsx`, `ui/tests/views/workspace.test.tsx`.
 - **Files touched:** `ui/src/views/workspace/workspace_view.tsx`, `ui/src/views/workspace/analog_canvas.tsx`, `ui/src/views/workspace/digital_lanes_canvas.tsx`, `ui/src/views/workspace/rulers_overlay.tsx`, `ui/src/views/workspace/control_rail.tsx`, `ui/src/views/workspace/activity_log.tsx`, `ui/src/views/capture/capture_view.tsx`, `ui/src/shell/routes.tsx`, `ui/tests/views/workspace.test.tsx`.
 - **Steps:**
