@@ -2,6 +2,8 @@
 
 Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`scoped`), token-efficient CLI (`scope-cli`), and SolidJS browser UI (`ui/`).
 
+> **Work in progress:** `scope-lab` is still being built and is not ready for general use. There are no releases, it works with a simulated oscilloscope only, and anything may change.
+>
 > **Project Status:** The `scoped` daemon and the `scope-cli` client work with simulated hardware: capture, measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`), HTTP/WebSocket/Unix-socket API, and remote access. The browser UI and the PicoScope 5444D MSO driver come next.
 >
 > **Try it:** build with `scripts/build.sh debug`, start `build/debug/scoped --driver mock`, then run `build/debug/scope-cli capture`. The [Overview](docs/user/getting-started/overview.md) explains the parts and shows a first session.
@@ -16,7 +18,7 @@ Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`s
 
 End users and their AI agents do **not** need Docker, Node.js, CMake, `$WS_ROOT`, or `portmap` to install or run `scope-lab`.
 
-Standalone Linux release tarballs (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) begin publishing on GitHub Releases at **`v0.1.0`**. Each tarball bundles:
+`scripts/package_release.sh` builds a standalone Linux tarball (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) that bundles:
 
 - `scoped` daemon and `scope-cli` (with `scope` symlink)
 - Pre-built static browser UI assets (bundled starting at `v0.2.0`)
@@ -25,7 +27,7 @@ Standalone Linux release tarballs (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) begin
 - `skills/scope-ops/` (drop-in skill folder for AI agents)
 - `./install.sh [--user|--system|--cli-only]` installer
 
-> **Not Yet Published:** Until `v0.1.0` is released, build the tarball with `scripts/package_release.sh`. After extracting it (full steps in the [installation guide](docs/user/getting-started/installation.md)):
+No tarballs are published. After building and extracting one (full steps in the [installation guide](docs/user/getting-started/installation.md)):
 
 ```bash
 ./install.sh --user             # Install daemon, CLI, UI assets, configs, and skills/scope-ops/ into ~/.local
@@ -33,7 +35,7 @@ Standalone Linux release tarballs (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) begin
 scoped --driver mock            # Start scoped with simulated hardware on 127.0.0.1:20700 (no portmap required)
 ```
 
-### Release Milestones
+### Version Milestones
 
 - **`v0.1.0` — Daemon & CLI with simulated hardware:** Run `scoped --driver mock` to start the daemon listening on `127.0.0.1:20700` (HTTP/WebSocket) and a `0660` Unix domain socket (`/run/scoped/scoped.sock`, with `$XDG_RUNTIME_DIR` and `/tmp` fallbacks), and interact with it via `scope-cli`.
 - **`v0.2.0` — Browser UI:** Open the bundled static SolidJS UI served directly by `scoped` at `http://127.0.0.1:20700` (or, for UI contributors, run the hot-reload dev server via `scripts/dev_ui.sh` on `127.0.0.1:20710`, proxying `/api` and `/ws` to `127.0.0.1:20700`).

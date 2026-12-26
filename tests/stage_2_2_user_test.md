@@ -194,4 +194,4 @@ export HOME="$REAL_HOME"; cd /; rm -rf "$T"
 - [ ] You installed the package yourself and took one capture.
 - [ ] The guides are clear to you as a reader.
 - [ ] Library lifecycle review: pins only in `deps.json` and `ui/package.json`, no unpinned branches, every library still used, no vendored copies.
-- [ ] Close Phase 2: PR `dev -> main`, tags `phase/2` and `v0.1.0`.
+- [ ] Close Phase 2: PR `dev -> main`, tag `phase/2`.

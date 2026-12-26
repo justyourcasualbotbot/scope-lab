@@ -697,3 +697,5 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Capture revision:** a configuration change that finished just after a capture could put the newer `config_revision` on it. The hardware worker now stamps captures itself, because it alone runs captures and changes in order. It also checks `expected_config_revision` again when the capture starts, so a change that was applied while the capture waited is no longer missed.
 - **Preview state:** an aborted or failed preview no longer keeps the state at `previewing` for 1.5 s. A preview that only waits for its trigger still does.
 - **Guides:** examples no longer contain `<capture_id>`, which a shell reads as a redirection.
+- **Closed:** Phase 2 is merged to `main` with PR #3 and tagged `phase/2`. The lead decided against releases while the project is being built; `README.md`, the installation guide, and `docs/git_workflow.md` §5 say so.
+- **Update tested** on the lead's installation: captures and settings unchanged, service running again. The guide now also covers the service file.

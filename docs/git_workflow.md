@@ -79,7 +79,7 @@ Committed before the first source file so build outputs, runtime captures, and s
 
 - **Phase Gate Tags:** Annotated tags created by the version-control sub-agent on `main` immediately after a Phase Gate closes (Gate 4B signed off): `phase/0`, `phase/1`, `phase/2`, `phase/3`, `phase/4`, `phase/5`.
   - Command pattern: `git tag -a phase/<N> -m "Phase <N>: <milestone summary>"`
-- **Version Releases:** Annotated SemVer tags with GitHub release notes generated from closed phase tasks and Gate-4 checklists:
+- **Version Releases — on hold (lead decision, `2026-12-26`):** The project is public but still being built, and a release or version tag would suggest that it is usable. Create neither until the lead asks for it; closed phases get only their `phase/<N>` tag. Planned versions, as annotated SemVer tags with GitHub release notes generated from closed phase tasks and Gate-4 checklists:
   - `v0.1.0` — Phase 2 closed (offline `scoped` + `scope-cli` + remote SSH/transport seams + skills)
   - `v0.2.0` — Phase 3 closed (Browser UI MVP + `lan` HTTPS/Bearer/`ws-ticket` verification)
   - `v0.3.0` — Phase 4 closed (`PicoDriver` + PicoScope 5444D MSO HIL verified)
