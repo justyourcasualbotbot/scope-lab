@@ -25,7 +25,7 @@ whenToUse: When a task needs a real or simulated signal measured, a capture take
 scope-cli status | jq '{hardware_state, control_mode, driver}'
 ```
 
-Continue when `control_mode` is `observe` and `hardware_state` is `idle` or `previewing` (someone watches the live signal; captures still work). `driver: "mock"` means simulated signals: say so in your answer. On exit code `3`, load [references/ssh-tunnels.md](references/ssh-tunnels.md).
+Continue when `control_mode` is `observe` and `hardware_state` is `idle` or `previewing` (someone watches the live signal; captures still work). `driver: "mock"` means simulated signals: say so in your answer. They can change slightly between captures (the `mock_motion` setting). On exit code `3`, load [references/ssh-tunnels.md](references/ssh-tunnels.md).
 
 ### 2. Capture
 

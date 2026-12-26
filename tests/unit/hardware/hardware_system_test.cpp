@@ -1885,3 +1885,33 @@ TEST_CASE("HardwareSystem tier1_overrides_json merges before Tier-2 whitelist",
   REQUIRE(s.manual_lock_idle_timeout_s == 15U);  // Tier 2 wins.
   REQUIRE(s.ws_disconnect_grace_s == 2U);
 }
+
+TEST_CASE("The mock_motion setting reaches the mock driver",
+          "[hardware][config][motion]") {
+  for (const bool motion : {false, true}) {
+    CAPTURE(motion);
+    ws::Bus bus;
+    HardwareSystemOptions opts;
+    if (motion) {
+      opts.tier1_overrides_json = R"({"mock_motion":true})";
+    }
+    HardwareSystem hw(bus, std::move(opts));
+    REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
+    CHECK(hw.settings().mock_motion == motion);
+    REQUIRE(hw.start().has_value());
+
+    std::array<std::vector<std::int16_t>, 2> shots;
+    for (auto& samples : shots) {
+      samples.assign(default_acquisition_config().num_samples, 0);
+      CaptureBufferTarget target;
+      target.analog[0] = std::span<std::int16_t>(samples);
+      REQUIRE(must_request<HardwareResult<CapturedBlockMetadata>>(
+                  bus,
+                  ExecuteBlockCapture{.target = target, .request_id = "motion"})
+                  .has_value());
+    }
+    CHECK((shots[0] != shots[1]) == motion);
+    REQUIRE(hw.stop().has_value());
+    REQUIRE(bus.stop_and_drain().has_value());
+  }
+}

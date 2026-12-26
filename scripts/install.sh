@@ -66,6 +66,9 @@ replace_dir "$PACKAGE/share/scope-lab/skills/scope-ops" "$SHARE/skills/scope-ops
 
 if [ "$CLI_ONLY" = 0 ]; then
   install -m 755 "$PACKAGE/bin/scoped" "$BIN/scoped"
+  # The browser UI is replaced as a whole: its file names change every build.
+  mkdir -p "$SHARE/ui"
+  replace_dir "$PACKAGE/share/scope-lab/ui/dist" "$SHARE/ui/dist"
 
   # Your settings live in config/user.config.json, which is kept. The other
   # files are replaced; the previous set stays in config.previous/.

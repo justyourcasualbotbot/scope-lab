@@ -21,6 +21,10 @@ export type TriggerMode = "auto" | "normal" | "single" | "none";
 export type TriggerDirection = "rising" | "falling" | "either";
 export type PluginKind = "measurement" | "math" | "decoder";
 /**
+ * Who made the request, as declared by the client: ui (browser) or agent (scope-cli and scripts). A label only, never used for access control. Absent when unknown.
+ */
+export type RequestSource = "ui" | "agent";
+/**
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
  * via the `definition` "LockAction".
  */
@@ -259,6 +263,7 @@ export interface CaptureRequest {
   holder_id?: string;
   request_id?: string;
   persist?: boolean;
+  source?: RequestSource;
 }
 /**
  * Request payload for POST /api/v1/capture/cancel. holder_id must match the capture's holder_id when it has one.
@@ -355,6 +360,11 @@ export interface CaptureListItem {
   digital_ports: DigitalPortId[];
   persisted: boolean;
   in_ram: boolean;
+  /**
+   * true when the capture exists only in memory and will not be saved to disk.
+   */
+  temporary: boolean;
+  source?: RequestSource;
 }
 /**
  * Response payload for GET /api/v1/captures/{id}.
@@ -370,6 +380,11 @@ export interface CaptureMetadataResponse {
   digital_summary: DigitalPortSummary[];
   persisted: boolean;
   in_ram: boolean;
+  /**
+   * true when the capture exists only in memory and will not be saved to disk.
+   */
+  temporary: boolean;
+  source?: RequestSource;
 }
 /**
  * Response payload for GET /api/v1/captures/{id}/envelope.
@@ -440,6 +455,7 @@ export interface CaptureRawSidecar {
   schema_version: string;
   capture_id: string;
   config_revision: number;
+  source?: RequestSource;
   bin_format: "soa_int16_le_v1";
   metadata: SampleMetadata;
   analog_stats: AnalogChannelStats[];
@@ -459,6 +475,7 @@ export interface AnalyzeRequest {
   };
   t_start_ns?: number;
   t_end_ns?: number;
+  source?: RequestSource;
 }
 /**
  * Response payload for POST /api/v1/analyze.
@@ -563,5 +580,9 @@ export interface UiConfigResponse {
   stream_max_fps: number;
   ruler_units: UiRulerUnits;
   activity_log_collapsed: boolean;
+  /**
+   * Keys in config/ui.json that scoped does not know and ignores. Empty when the file is fine.
+   */
+  unknown_keys: string[];
   user_preference_whitelist: UiUserPreferenceKey[];
 }

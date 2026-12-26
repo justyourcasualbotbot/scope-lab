@@ -695,8 +695,6 @@ void diff_json_trees_recursive(std::string_view system_name,
   AppConfigManifest manifest;
   manifest.app_name = read_optional_string(app_obj, "name");
   manifest.app_version = read_optional_string(app_obj, "version");
-  manifest.log_level = read_optional_string(app_obj, "log_level");
-  manifest.data_dir = read_optional_string(app_obj, "data_dir");
   const std::string user_cfg = read_optional_string(app_obj, "user_config");
   if (!user_cfg.empty()) {
     manifest.user_config_path =

@@ -4,8 +4,8 @@
 
 ## Current State on `dev`
 
-- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`, `ws::sys::transport` — HTTP/HTTPS/WebSocket + `0660` UDS), the `scoped` daemon (`app/main.cpp` on `ws::App` from `include/user/user_api.h`, implemented in `src/app/`; built to `build/<preset>/scoped`), its command-line client `scope-cli` (`cli/`, alias `scope`), portable OS shims under `src/details/platform/`, 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, `ws_encode_bench`, and the Phase 0 `ui/` SolidJS/Vite scaffold (`ui/src/shell/bootstrap.tsx`).
-- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`, `ws::sys::transport` — HTTP/HTTPS/WebSocket + `0660` UDS), the `scoped` daemon (`app/main.cpp` on `ws::App` from `include/user/user_api.h`, implemented in `src/app/`; built to `build/<preset>/scoped`), its command-line client `scope-cli` (`cli/`, alias `scope`), portable OS shims under `src/details/platform/`, 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, `ws_encode_bench`, and the Stage 3.1 browser UI in `ui/` (client, state, plot engine, app shell with live view; served by `scoped` and part of the release package).
+- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and the Stage 3.2 parts of the UI (zoom, cursors, settings form, Measure).
 
 ## Build, Test & Lint (Canonical Scripts Only)
 
@@ -15,14 +15,14 @@ All offline C++23 and UI commands run inside the `cpp23-web` workspace container
 - `scripts/test.sh [preset] [ctest-args...]` — incrementally build, then run CTest for the given preset (`debug` default).
 - `scripts/lint.sh` — validate `deps.json`, check `clang-format`, and run Clang 21 + `clang-tidy` (`clang-tidy` preset).
 - `scripts/bench.sh [preset]` — build and run benchmarks (`bench-release` default).
-- `scripts/package_release.sh` — build the end-user archive `build/package/scope-lab-v<version>-linux-x86_64.tar.gz` (`release` preset, `scripts/install.sh`, `scripts/scoped.service`, `scope-ops` skill).
+- `scripts/package_release.sh` — build the end-user archive `build/package/scope-lab-v<version>-linux-x86_64.tar.gz` (`release` preset, `ui/dist/`, `scripts/install.sh`, `scripts/scoped.service`, `scope-ops` skill).
 - `scripts/clean.sh [preset|--all]` — remove build outputs.
 - `scripts/portmap.sh <args...>` — thin wrapper delegating to host `portmap`. Never vendor `portmap.py`.
 - `scripts/generate_ui.sh` — generate TypeScript wire types from `schemas/*.schema.json` into `ui/src/types/generated/`.
 - `scripts/lint_ui.sh` — check UI pin/path hygiene, Biome formatting/lint/layer rules, and `tsc --noEmit`.
-- `scripts/test_ui.sh [e2e]` — run Vitest L1–L2 unit tests (or Playwright L3 E2E with `e2e`, once specs exist).
+- `scripts/test_ui.sh [e2e]` — run Vitest L1–L2 unit tests (or Playwright L3 E2E with `e2e`, which needs `scripts/build.sh debug` and `scripts/build_ui.sh` first).
 - `scripts/build_ui.sh` — regenerate wire types, typecheck, build `ui/dist/`, and enforce the `<= 250 KB` gzipped JS budget.
-- `scripts/dev_ui.sh` — claim `scope-lab-dev-ui` (`127.0.0.1:20710`) via `portmap` and run the Vite dev server (currently serves the Phase 0 placeholder scaffold).
+- `scripts/dev_ui.sh` — claim `scope-lab-dev-ui` (`127.0.0.1:20710`) via `portmap` and run the Vite dev server.
 - `scripts/ci.sh [fast|deep]` — local CI parity runner (`fast` = Gates 1–2 default; `deep` = full Gate 3 parity).
 
 ## C++23 Architecture & Rules

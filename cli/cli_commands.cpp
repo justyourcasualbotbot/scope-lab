@@ -1,5 +1,7 @@
 #include "cli/cli_commands.h"
 
+#include <request_source.h>
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -367,6 +369,7 @@ Result run_config(const Call& call) {
   if (call.options.has("--no-persist")) {
     body["persist"] = false;
   }
+  body["source"] = std::string(ws::to_string(ws::RequestSource::Agent));
   return body;
 }
 
@@ -423,7 +426,9 @@ Result run_analyze(const Call& call) {
   if (!plugin.has_value()) {
     return usage_error("analyze needs --plugin ID (see capabilities)");
   }
-  json body{{"capture_id", call.args.front()}, {"plugin", *plugin}};
+  json body{{"capture_id", call.args.front()},
+            {"plugin", *plugin},
+            {"source", std::string(ws::to_string(ws::RequestSource::Agent))}};
   if (const auto text = call.options.get("--params"); text.has_value()) {
     body["params"] = json::parse(*text, nullptr, false);
     if (!body["params"].is_object()) {

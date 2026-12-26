@@ -21,7 +21,7 @@ End users and their AI agents do **not** need Docker, Node.js, CMake, `$WS_ROOT`
 `scripts/package_release.sh` builds a standalone Linux tarball (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) that bundles:
 
 - `scoped` daemon and `scope-cli` (with `scope` symlink)
-- Pre-built static browser UI assets (bundled starting at `v0.2.0`)
+- The pre-built browser UI, which `scoped` serves itself (still being built)
 - Default configs and the `ps5444d_mso.json` profile
 - `scoped.service` (optional systemd unit); the USB udev rule `99-picoscope.rules` follows at `v0.3.0`
 - `skills/scope-ops/` (drop-in skill folder for AI agents)

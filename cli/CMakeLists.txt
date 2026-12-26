@@ -12,6 +12,8 @@ target_include_directories(scope_lab_cli
     "${CMAKE_SOURCE_DIR}"
   PRIVATE
     "${CMAKE_SOURCE_DIR}/src"
+    # request_source.h, the one public header the wire contract shares.
+    "${CMAKE_SOURCE_DIR}/include/user"
 )
 target_compile_definitions(scope_lab_cli
   PRIVATE
@@ -90,9 +92,10 @@ if(BUILD_TESTING)
 
   add_test(NAME "install.sh keeps settings and captures"
     COMMAND "${CMAKE_SOURCE_DIR}/tests/integration/install_test.sh"
+      "$<TARGET_FILE:scoped>"
   )
   set_tests_properties("install.sh keeps settings and captures" PROPERTIES
-    TIMEOUT 30
+    TIMEOUT 60
     LABELS "integration"
   )
 endif()

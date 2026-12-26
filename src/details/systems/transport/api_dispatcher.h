@@ -41,6 +41,8 @@ struct HttpResponse {
   std::string body;
   std::optional<ws::systems::acquisition::RawCaptureStreamInfo> raw_stream =
       std::nullopt;
+  // Only static UI files may be cached; see static_asset_handler.
+  std::string cache_control{"no-store"};
 };
 
 struct ApiDispatcherConfig {

@@ -1303,6 +1303,9 @@ std::string serialize_capture_sidecar_json(const CaptureSummary& summary) {
       {"analog_stats", std::move(analog_stats)},
       {"digital_summary", std::move(digital_summary)},
   };
+  if (summary.source.has_value()) {
+    root["source"] = std::string(ws::to_string(*summary.source));
+  }
 
   return root.dump();
 }
@@ -1357,6 +1360,10 @@ AcquisitionResult<CaptureSummary> parse_capture_sidecar_json(
   summary.metadata = std::move(*meta);
   summary.persisted = true;
   summary.in_ram = false;
+  // Only a label: a missing or unknown one never hides the capture.
+  if (std::string source; read_string_field(root, "source", source)) {
+    summary.source = ws::parse_request_source(source);
+  }
 
   summary.analog_stats.reserve(stats_it->size());
   for (const auto& item : *stats_it) {
@@ -1473,6 +1480,8 @@ AcquisitionResult<CaptureSummary> CaptureStore::store_capture(
   {
     std::scoped_lock lock(mutex_);
     const bool enqueue_persist = should_persist && !stopping_;
+    summary.temporary = !enqueue_persist;
+    stored_copy.temporary = summary.temporary;
 
     // If replacing an existing ID, remove it from ram_fifo_ first.
     if (auto existing_it = records_.find(summary.capture_id);
@@ -1730,6 +1739,8 @@ CaptureListResult CaptureStore::list_captures() const {
       item.num_samples = rec.summary.metadata.num_samples;
       item.persisted = rec.summary.persisted;
       item.in_ram = rec.summary.in_ram;
+      item.temporary = rec.summary.temporary;
+      item.source = rec.summary.source;
 
       item.analog_channels.reserve(rec.summary.metadata.analog_scales.size());
       for (const auto& scale : rec.summary.metadata.analog_scales) {
@@ -1952,6 +1963,8 @@ void CaptureStore::worker_loop() {
           it->second.disk_bytes = *write_result;
         } else if (!it->second.summary.in_ram) {
           records_.erase(it);
+        } else {
+          it->second.summary.temporary = true;
         }
       }
       // Wake any reader waiting specifically on this capture's persist_pending
@@ -2014,6 +2027,7 @@ std::vector<CaptureId> CaptureStore::take_captures_over_limit_locked() {
     total -= rec.disk_bytes;
     rec.disk_bytes = 0U;
     rec.summary.persisted = false;
+    rec.summary.temporary = true;
     rec.deleting_files = true;
     victims.push_back(rec.summary.capture_id);
   }

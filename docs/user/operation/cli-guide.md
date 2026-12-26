@@ -80,6 +80,8 @@ scope-cli capture --set trigger.mode=normal --set trigger.threshold_v=1.5
 | `--request-id ID` | repeating an ID within 5 minutes returns the same capture |
 | `--no-persist` | keep it in memory only |
 
+`scope-cli` marks its captures and analyses as made by an agent (`"source": "agent"`), so that the browser can tell them apart from your own.
+
 The answer holds the `capture_id`, the lowest, highest and mean voltage per channel, and whether the signal was clipped. If `clipped` is `true`, choose a larger range and capture again.
 
 Trigger modes: `auto` captures after a while even without a trigger, `normal` and `single` wait until `--timeout-ms`, `none` captures at once.
@@ -97,6 +99,8 @@ scope-cli cancel boot-1
 scope-cli captures | jq -r '.captures[].capture_id'
 scope-cli captures cap-1798225017283-1
 ```
+
+`"temporary": true` marks a capture that is only in memory and will not be saved.
 
 ### `analyze`: run a measurement
 

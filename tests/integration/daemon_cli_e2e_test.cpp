@@ -413,7 +413,15 @@ TEST_CASE("scope-cli runs every command and matches the wire schemas",
   const auto list = run({"captures"}).ok();
   check_schema(list, "CaptureListResponse");
   CHECK(list.at("captures").size() == 2);
-  check_schema(run({"captures", id}).ok(), "CaptureMetadataResponse");
+  for (const auto& item : list.at("captures")) {
+    CHECK(item.at("source") == "agent");
+    // Only the --no-persist one is temporary, even while the other is written.
+    CHECK(item.at("temporary") == (item.at("capture_id") != id));
+  }
+  const auto metadata = run({"captures", id}).ok();
+  check_schema(metadata, "CaptureMetadataResponse");
+  CHECK(metadata.at("source") == "agent");
+  CHECK(metadata.at("temporary") == false);
   CHECK(run({"captures", "cap-none"}).failed(1) == "CaptureNotFound");
   CHECK(run({"captures", "../x"}).failed(1) == "InvalidCaptureId");
 
@@ -490,8 +498,9 @@ TEST_CASE("scope-cli export saves the capture exactly as the daemon stored it",
   const double max_v = capture.at("analog_stats").at(0).at("max_v");
   const double volts = highest * scale.at("volts_per_count").get<double>();
   CHECK(std::abs(volts - max_v) < 1e-9);
-  check_schema(json::parse(read_file(out / (id + ".json"))),
-               "CaptureRawSidecar");
+  const auto sidecar = json::parse(read_file(out / (id + ".json")));
+  check_schema(sidecar, "CaptureRawSidecar");
+  CHECK(sidecar.at("source") == "agent");
   CHECK(std::ranges::distance(std::filesystem::directory_iterator(out)) == 2);
 
   CHECK(cli({"export", "cap-none", "--out", (out / "x").string()}, env)

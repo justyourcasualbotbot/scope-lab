@@ -68,6 +68,17 @@ namespace tx = ws::systems::transport;
   return s;
 }
 
+[[nodiscard]] tx::TransportResult<void> read_source(
+    const nlohmann::json& val, std::optional<ws::RequestSource>& out) {
+  if (val.is_string()) {
+    out = ws::parse_request_source(val.get_ref<const std::string&>());
+  }
+  if (!out.has_value()) {
+    return std::unexpected(bad_request("source must be 'ui' or 'agent'"));
+  }
+  return {};
+}
+
 // One limit for every request, so that a lock holder can use its ID everywhere.
 [[nodiscard]] tx::TransportResult<std::string> parse_holder_id(
     const nlohmann::json& val) {
@@ -207,7 +218,9 @@ tx::TransportResult<ParsedCaptureRequest> parse_capture_request(
   }
   ParsedCaptureRequest out;
   for (const auto& [k, v] : obj_res->items()) {
-    if (auto r = apply_capture_request_field(k, v, out); !r.has_value()) {
+    if (auto r = k == "source" ? read_source(v, out.source)
+                               : apply_capture_request_field(k, v, out);
+        !r.has_value()) {
       return std::unexpected(std::move(r.error()));
     }
   }
@@ -223,7 +236,7 @@ tx::TransportResult<an::AnalyzeRequest> parse_analyze_request(
   const nlohmann::json& obj = *obj_res;
   for (const auto& [k, _] : obj.items()) {
     if (k != "capture_id" && k != "plugin" && k != "params" &&
-        k != "t_start_ns" && k != "t_end_ns") {
+        k != "t_start_ns" && k != "t_end_ns" && k != "source") {
       return std::unexpected(
           bad_request("Unknown field '" + k + "' in AnalyzeRequest"));
     }
@@ -265,6 +278,11 @@ tx::TransportResult<an::AnalyzeRequest> parse_analyze_request(
           bad_request("AnalyzeRequest.t_end_ns must be an integer"));
     }
     out.t_end_ns = te;
+  }
+  if (obj.contains("source")) {
+    if (auto r = read_source(obj["source"], out.source); !r.has_value()) {
+      return std::unexpected(std::move(r.error()));
+    }
   }
   return out;
 }

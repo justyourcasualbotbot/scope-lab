@@ -27,6 +27,7 @@
 #include "details/systems/hardware/device_profile.h"
 #include "details/systems/hardware/ioscilloscope.h"
 #include "details/systems/hardware/mock_driver.h"
+#include "details/systems/hardware/mock_motion.h"
 
 #ifdef __has_feature
 #define SCOPED_TEST_HAS_ASAN __has_feature(address_sanitizer)
@@ -795,4 +796,109 @@ TEST_CASE(
     REQUIRE_FALSE(reopen_res.has_value());
     REQUIRE(reopen_res.error().code == HardwareErrorCode::DeviceNotFound);
   }
+}
+
+TEST_CASE("MockDriver motion changes the picture and keeps the trigger",
+          "[hardware][mock][motion]") {
+  AcquisitionConfig acq = default_acquisition_config();
+  acq.sample_rate_hz = 1'000'000.0;
+  acq.num_samples = 4096;
+  acq.pre_trigger_ratio = 0.25;
+  for (auto& channel : acq.channels) {
+    channel.enabled = true;
+  }
+  for (auto& port : acq.digital_ports) {
+    port.enabled = true;
+  }
+
+  struct Shot {
+    OwnedCaptureBuffers data{4096};
+    CapturedBlockMetadata meta;
+  };
+  // Acquisitions 0..count-1 of a fresh driver.
+  const auto record = [&acq](bool motion, std::size_t count) {
+    MockDriverConfig cfg;
+    cfg.profiles_dir = locate_profiles_dir();
+    cfg.base_timestamp_ns = 1'000'000ULL;
+    cfg.motion = motion;
+    MockDriver driver(cfg);
+    REQUIRE(driver.open().has_value());
+    REQUIRE(driver.apply_config(acq).has_value());
+    std::vector<Shot> shots(count);
+    std::stop_source stop;
+    for (auto& shot : shots) {
+      const CaptureBufferTarget target = shot.data.target();
+      HardwareResult<CapturedBlockMetadata> res =
+          ws::unexpected_error(HardwareErrorCode::DriverError);
+      {
+        ScopedAllocGuard no_allocs;
+        res = driver.arm_and_capture_into(target, 1000, stop.get_token());
+        REQUIRE(no_allocs.count() == 0U);
+      }
+      REQUIRE(res.has_value());
+      shot.meta = *res;
+    }
+    return shots;
+  };
+  const auto peak = [](const std::vector<std::int16_t>& samples) {
+    return static_cast<double>(std::ranges::max(samples));
+  };
+
+  const auto still = record(false, 2);
+  const auto moving = record(true, 40);
+  const auto again = record(true, 40);
+  CHECK(still[0].data.analog == still[1].data.analog);
+  CHECK(still[0].data.digital == still[1].data.digital);
+
+  for (std::size_t ch = 0; ch < kAnalogChannelCount; ++ch) {
+    CAPTURE(ch);
+    CHECK(moving[0].data.analog[ch] != moving[1].data.analog[ch]);
+    for (const auto& shot : moving) {
+      // Within a few percent of the still picture, and far from the rails.
+      const double ratio =
+          peak(shot.data.analog[ch]) / peak(still[0].data.analog[ch]);
+      CHECK(std::abs(ratio - 1.0) < 0.05);
+      // The signal still crosses its middle at the trigger sample.
+      const std::size_t trigger = shot.meta.trigger_index;
+      CHECK(shot.data.analog[ch][trigger - 3U] <
+            shot.data.analog[ch][trigger + 3U]);
+    }
+  }
+  for (std::size_t port = 0; port < kDigitalPortCount; ++port) {
+    CAPTURE(port);
+    CHECK(moving[0].data.digital[port] != moving[20].data.digital[port]);
+    for (const auto& shot : moving) {
+      CHECK(shot.data.digital[port][shot.meta.trigger_index] ==
+            still[0].data.digital[port][shot.meta.trigger_index]);
+    }
+  }
+  for (std::size_t i = 0; i < moving.size(); ++i) {
+    CHECK(moving[i].meta.trigger_index == still[0].meta.trigger_index);
+    CHECK(moving[i].meta.t_start_ns == still[0].meta.t_start_ns);
+    CHECK(moving[i].meta.clipped_channels_mask == 0U);
+    CHECK(moving[i].data.analog == again[i].data.analog);
+    CHECK(moving[i].data.digital == again[i].data.digital);
+  }
+}
+
+TEST_CASE("Mock noise neither adds nor removes clipping",
+          "[hardware][mock][motion]") {
+  constexpr std::int16_t kMin = -32512;
+  constexpr std::int16_t kMax = 32512;
+  // Long enough that every noise value from -31 to 31 occurs near both rails.
+  std::vector<std::int16_t> samples;
+  for (std::size_t i = 0; i < 4096U; ++i) {
+    samples.insert(samples.end(), {kMin, static_cast<std::int16_t>(kMin + 1),
+                                   static_cast<std::int16_t>(kMax - 1), kMax});
+  }
+  add_mock_noise(samples, 1U, 0U, 0U, kMin, kMax);
+  bool moved = false;
+  for (std::size_t i = 0; i < samples.size(); i += 4U) {
+    REQUIRE(samples[i] == kMin);
+    REQUIRE(samples[i + 1U] > kMin);
+    REQUIRE(samples[i + 2U] < kMax);
+    REQUIRE(samples[i + 3U] == kMax);
+    moved = moved || samples[i + 1U] != kMin + 1;
+  }
+  CHECK(moved);
 }

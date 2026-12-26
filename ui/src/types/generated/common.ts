@@ -243,6 +243,13 @@ export type TriggerDirection = "rising" | "falling" | "either";
  * via the `definition` "PluginKind".
  */
 export type PluginKind = "measurement" | "math" | "decoder";
+/**
+ * Who made the request, as declared by the client: ui (browser) or agent (scope-cli and scripts). A label only, never used for access control. Absent when unknown.
+ *
+ * This interface was referenced by `CommonWireCatalog`'s JSON-Schema
+ * via the `definition` "RequestSource".
+ */
+export type RequestSource = "ui" | "agent";
 
 /**
  * Shared wire-level primitives, error payloads, hardware configuration types, and capture metadata types for scope-lab.

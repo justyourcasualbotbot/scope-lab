@@ -672,6 +672,7 @@ TEST_CASE(
   REQUIRE(meta.has_value());
   CHECK(meta->in_ram);
   CHECK(!meta->persisted);
+  CHECK(meta->temporary);  // The write failed: nothing will save it now.
 
   auto view = store.get_capture_view("cap_ram_only");
   REQUIRE(view.has_value());
@@ -1478,6 +1479,7 @@ TEST_CASE("CaptureStore deletes the oldest captures beyond the disk limit",
     const auto in_ram = store.get_metadata("cap-3");
     REQUIRE(in_ram.has_value());
     CHECK_FALSE(in_ram->persisted);
+    CHECK(in_ram->temporary);
     CHECK(store.get_capture_view("cap-3").has_value());
 
     store.set_max_disk_bytes(0U);
@@ -1609,4 +1611,89 @@ TEST_CASE("CaptureStore hides captures as soon as their deletion starts",
   CHECK(ghosts_listed == 0);
   CHECK(ghosts_found == 0);
   CHECK(ghosts_opened == 0);
+}
+
+TEST_CASE("CaptureStore keeps the request source and marks temporary captures",
+          "[acquisition][capture_store][source]") {
+  constexpr std::size_t kSamples = 64;
+  const ScopedTempDir tmp;
+  auto pool = SlabPool::create({.max_samples_per_capture = kSamples,
+                                .preview_slab_count = 2,
+                                .capture_ring_slabs = 4});
+  REQUIRE(pool.has_value());
+
+  const auto store_one = [&](CaptureStore& store, const std::string& id,
+                             std::optional<ws::RequestSource> source,
+                             std::optional<bool> persist =
+                                 std::nullopt) -> CaptureSummary {
+    auto slab = (*pool)->acquire_capture();
+    REQUIRE(slab.has_value());
+    fill_deterministic_slab(*slab, kSamples, 1);
+    CaptureSummary summary = make_test_summary(id, 1000, kSamples);
+    summary.source = source;
+    auto stored = store.store_capture(std::move(*slab), summary, persist);
+    REQUIRE(stored.has_value());
+    return *stored;
+  };
+  const auto listed = [](CaptureStore& store, std::string_view id) {
+    const auto list = store.list_captures();
+    const auto it =
+        std::ranges::find(list.captures, id, &CaptureListItem::capture_id);
+    REQUIRE(it != list.captures.end());
+    return *it;
+  };
+
+  {
+    // The writer is held back after its first file, so "queued" stays queued.
+    std::promise<void> release;
+    auto released = release.get_future().share();
+    CaptureStore store({.data_dir = tmp.path()},
+                       [released](const CaptureId&, bool, std::uint64_t,
+                                  const std::optional<AcquisitionError>&) {
+                         released.wait();
+                       });
+    const auto first = store_one(store, "cap-ui", ws::RequestSource::Ui);
+    const auto queued = store_one(store, "cap-agent", ws::RequestSource::Agent);
+    CHECK_FALSE(queued.temporary);
+    CHECK_FALSE(listed(store, "cap-agent").persisted);
+    CHECK_FALSE(listed(store, "cap-agent").temporary);
+    CHECK(listed(store, "cap-agent").source == ws::RequestSource::Agent);
+
+    const auto unsaved = store_one(store, "cap-ram", std::nullopt, false);
+    CHECK(unsaved.temporary);
+    CHECK(listed(store, "cap-ram").temporary);
+    CHECK_FALSE(listed(store, "cap-ram").source.has_value());
+
+    release.set_value();
+    REQUIRE(store.flush_persistence());
+    CHECK_FALSE(listed(store, "cap-ui").temporary);
+    CHECK(first.source == ws::RequestSource::Ui);
+  }
+
+  // A restart reads the label back from the sidecar.
+  CaptureStore restarted({.data_dir = tmp.path(), .persist_captures = false});
+  CHECK(listed(restarted, "cap-ui").source == ws::RequestSource::Ui);
+  CHECK(listed(restarted, "cap-agent").source == ws::RequestSource::Agent);
+  CHECK_FALSE(listed(restarted, "cap-agent").temporary);
+
+  // Persistence switched off in the settings; a request can still ask for it.
+  CHECK(store_one(restarted, "cap-off", std::nullopt).temporary);
+  CHECK_FALSE(store_one(restarted, "cap-on", std::nullopt, true).temporary);
+}
+
+TEST_CASE("Sidecars without a known source still load, without a mark",
+          "[acquisition][capture_store][source]") {
+  const CaptureSummary summary = make_test_summary("cap-old", 1000, 64);
+  auto sidecar = nlohmann::json::parse(serialize_capture_sidecar_json(summary));
+  CHECK_FALSE(sidecar.contains("source"));
+
+  for (const char* source : {"", "robot"}) {
+    if (*source != '\0') {
+      sidecar["source"] = source;
+    }
+    const auto parsed = parse_capture_sidecar_json(sidecar.dump());
+    REQUIRE(parsed.has_value());
+    CHECK_FALSE(parsed->source.has_value());
+    CHECK_FALSE(parsed->temporary);
+  }
 }

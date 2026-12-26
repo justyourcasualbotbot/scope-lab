@@ -768,7 +768,7 @@ Line savings are estimates from reading the code.
 
 **Later phases**
 
-16. **Static UI serving** — Missing assets return `index.html` with `200`, and hashed assets are sent with `no-store`. **Trigger:** Phase 3.
+16. ~~**Static UI serving**~~ — **Resolved (`2026-12-26`):** A missing file below `/assets/` is `404`. Hashed assets are sent as `immutable`, other UI files as `no-cache`, API responses stay `no-store`. `.woff2` is served as `font/woff2`.
 17. **Oversized uploads can drop the connection** — The server closes with unread data, so some clients see a reset instead of the documented `400`. **Trigger:** Phase 3.
 18. **Capture buffer lifetime** — `CaptureBufferTarget` holds raw spans. After a bus timeout the driver could still write to a slab that was already released. Found by reading; not reproduced. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
 19. ~~**Error code derived from message text**~~ — **Resolved (`2026-12-25`):** `translate_hardware_error()` no longer reads the message. `AcquisitionSystem` validates `timeout_ms` itself, and the hardware code stays in `upstream_code`.
@@ -781,12 +781,14 @@ Line savings are estimates from reading the code.
 **From the Stage `2.1` Gate 4A rerun (`2026-12-25`)**
 
 22. ~~**Clients waiting on a capture at shutdown get no useful answer**~~ — **Resolved (`2026-12-25`):** TCP and UDS clients receive `499 CaptureAborted` before the connection closes.
-23. **Smaller configuration and checklist gaps** — **Trigger:** Stage `3.1` (browser UI configuration).
-    - `app.log_level` and `app.data_dir` in `app.config.json` are read but have no effect.
-    - A relative `data_dir` resolves from the parent of the config directory, so the Stage 2.1 harness reports the wrong path in `endpoints.json`.
-    - The Stage 2.1 harness skips the documented final `bus.stop_and_drain()` and hides certificate generation failures.
+23. ~~**Smaller configuration and checklist gaps**~~ — **Resolved (`2026-12-26`):** The unused `app.log_level` and `app.data_dir` are gone (old files still load). The Stage 2.1 harness passes absolute paths, drains the bus at the end and reports certificate generation failures.
 
 **From the Stage `2.2` Gate 3.5 review (`2026-12-26`)**
 
 24. **`scope-cli` accepts token files that other users can read** — Decide whether to refuse them, as `ssh` does with private keys. A refusal must still allow secrets mounted for a group. **Trigger:** Before the first release used on shared servers.
+
+**From Stage `3.1` (`2026-12-26`)**
+
+25. **License texts for the C++ libraries** — The package contains the license texts of the UI libraries and fonts, but none for the libraries linked into `scoped` and `scope-cli`, and the project itself has no `LICENSE`. **Trigger:** Before the first release.
+26. **Replacing a capture ID while it is being saved** — `CaptureStore` finds the record of a finished write by ID only, so a replaced capture could get the state of the old one. `scoped` never reuses IDs, so only direct callers can reach this. **Trigger:** The next change to the persistence worker.
 

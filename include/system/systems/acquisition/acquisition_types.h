@@ -1,6 +1,7 @@
 #ifndef SCOPE_LAB_SYSTEM_SYSTEMS_ACQUISITION_ACQUISITION_TYPES_H_
 #define SCOPE_LAB_SYSTEM_SYSTEMS_ACQUISITION_ACQUISITION_TYPES_H_
 
+#include <request_source.h>
 #include <ws/error/error.h>
 
 #include <algorithm>
@@ -323,6 +324,10 @@ struct CaptureSummary {
   std::vector<DigitalPortSummary> digital_summary;
   bool persisted = false;
   bool in_ram = true;
+  // Only in memory, and nothing will write it to disk. False while a write is
+  // queued or running.
+  bool temporary = false;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const CaptureSummary&) const = default;
 };
@@ -337,6 +342,8 @@ struct CaptureListItem {
   std::vector<std::uint8_t> digital_ports;
   bool persisted = false;
   bool in_ram = false;
+  bool temporary = false;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const CaptureListItem&) const = default;
 };
@@ -918,6 +925,7 @@ struct RequestCapture {
   std::optional<std::string> holder_id = std::nullopt;
   std::optional<std::string> request_id = std::nullopt;
   std::optional<bool> persist = std::nullopt;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const RequestCapture&) const = default;
 };

@@ -945,6 +945,7 @@ build_preview_envelope_from_slab(
   CaptureSummary summary;
   summary.capture_id = capture_id;
   summary.request_id = req.request_id;
+  summary.source = req.source;
   summary.deduplicated = false;
   summary.config_revision = hw_meta.config_revision;
   summary.metadata = std::move(metadata);

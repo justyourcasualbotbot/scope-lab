@@ -44,6 +44,7 @@ if(BUILD_TESTING)
     target_include_directories(scope_lab_transport_${suite}_test
       PRIVATE
         "${CMAKE_SOURCE_DIR}/src"
+        "${CMAKE_SOURCE_DIR}/tests"
     )
     target_link_libraries(scope_lab_transport_${suite}_test
       PRIVATE

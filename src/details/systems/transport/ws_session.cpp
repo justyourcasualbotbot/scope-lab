@@ -353,8 +353,9 @@ class WsSessionImpl final
       return;
     }
 
-    if (parsed->kind == WsClientMessageKind::Subscribe &&
-        parsed->preview_enabled.has_value()) {
+    if (parsed->kind == WsClientMessageKind::Ping) {
+      enqueue_pong(parsed->client_ts_ms);
+    } else if (parsed->preview_enabled.has_value()) {
       set_preview_enabled(*parsed->preview_enabled);
     }
 
@@ -375,6 +376,14 @@ class WsSessionImpl final
     if (callbacks_.on_preview_wanted) {
       callbacks_.on_preview_wanted(enabled);
     }
+  }
+
+  // Uses the bounded text queue, so a ping flood cannot grow memory.
+  void enqueue_pong(std::uint64_t client_ts_ms) {
+    enqueue_text_event(std::make_shared<const std::string>(
+        ws::details::common::dump_json_utf8_safe(build_ws_pong_event(
+            client_ts_ms, format_bus_correlation_id(0U, "pong"),
+            current_wall_timestamp_ns()))));
   }
 
   void enqueue_ws_bad_request(std::string message) {

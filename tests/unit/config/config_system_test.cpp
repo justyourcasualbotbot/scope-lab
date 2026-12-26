@@ -396,6 +396,7 @@ TEST_CASE(
       "version": "0.1.0",
       "log_level": "debug",
       "data_dir": "tmp/test_captures",
+      "removed_in_3_1": "log_level and data_dir, which old files still hold",
       "user_config": "config/user.config.json"
     },
     "systems": {
@@ -417,7 +418,6 @@ TEST_CASE(
   const auto manifest = sys.load_app_config(ci_cfg_path);
   REQUIRE(manifest.has_value());
   REQUIRE(manifest->app_name == "scoped");
-  REQUIRE(manifest->log_level == "debug");
   REQUIRE(manifest->systems.contains("config"));
   REQUIRE(manifest->systems.contains("hardware"));
 

@@ -35,6 +35,7 @@ struct ParsedCaptureRequest {
   std::optional<std::string> holder_id = std::nullopt;
   std::optional<std::string> request_id = std::nullopt;
   std::optional<bool> persist = std::nullopt;
+  std::optional<ws::RequestSource> source = std::nullopt;
 };
 
 enum class LockAction : std::uint8_t {

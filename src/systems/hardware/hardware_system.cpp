@@ -94,6 +94,14 @@ constexpr std::int64_t kMaxWsGraceS = 300;
       .validator = &validate_non_empty_string,
   });
   schema.add_field(ws::FieldSpec{
+      .key = "mock_motion",
+      .type = ws::ValueType::Bool,
+      .default_value = false,
+      .user_whitelisted = true,
+      .requires_restart = true,
+      .validator = {},
+  });
+  schema.add_field(ws::FieldSpec{
       .key = "profiles_dir",
       .type = ws::ValueType::String,
       .default_value = "config/profiles",
@@ -160,6 +168,9 @@ constexpr std::int64_t kMaxWsGraceS = 300;
   }
   if (const auto v = cfg.get_string("mock_profile"); v.has_value()) {
     out.mock_profile = *v;
+  }
+  if (const auto v = cfg.get_bool("mock_motion"); v.has_value()) {
+    out.mock_motion = *v;
   }
   if (const auto v = cfg.get_string("profiles_dir"); v.has_value()) {
     out.profiles_dir = *v;
@@ -1290,6 +1301,7 @@ auto HardwareSystem::initialize(std::filesystem::path const& config_path,
         detail::MockDriverConfig mock_cfg;
         mock_cfg.variant = next_settings.mock_profile;
         mock_cfg.profiles_dir = profiles_dir;
+        mock_cfg.motion = next_settings.mock_motion;
         driver = std::make_unique<detail::MockDriver>(std::move(mock_cfg));
       } else {
         fail_init(

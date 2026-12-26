@@ -708,3 +708,15 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **One screen:** the live view and saved captures share one workspace, so one blueprint replaces the three that were planned.
 - **Smoothness** is a requirement with an automated test, because the HTML preview felt jerky.
 - **Open:** three API gaps, listed in section 7 of the blueprint.
+
+---
+
+## Stage 3.1 — Browser UI: Client, State, App Shell, Live View (`2026-12-26`)
+
+- **Order changed with the lead's approval:** the live view moved from Stage 3.2 to 3.1, so that the real workspace could be judged early. `uPlot` is not used: our own drawing takes 1–5 ms per picture at any pixel density, `uPlot` took 45–65 ms at double density without a graphics card. It stays in `ui/package.json` until the lead has seen the traces.
+- **API (`3.1.0`):** captures and analyses carry an optional `source` (`ui` or `agent`); captures say whether they are `temporary`; `analysis.completed` names window and channels; `scoped` answers `ping`; `GET /api/v1/ui-config` lists unknown keys. The `hardware` and `acquisition` paths changed for `source`, `temporary`, and `mock_motion` (simulator movement, off by default).
+- **Smoothness:** two bugs were found by measuring the real page. Network packets were bundled (`TCP_NODELAY` was missing), so only 28 of 60 pictures per second were drawn; and new pictures and size changes delayed each other while the inspector was resized (31–46 per second). Now 58–60 in the live view and 50–58 while resizing. `frame_time.spec.ts` runs against a real `scoped` and fails for both bugs.
+- **Also:** static files are cached correctly and missing ones return `404`; ineffective settings are gone (backlog 16 and 23); the release package contains the UI and the licenses of its libraries.
+- **Review:** Neon found no blocker. UI: 14 entries, 13 fixed, one rejected, although checking it uncovered a leak while dragging. C++: 5 minor points, 4 fixed, 1 in the backlog (26).
+- **Gates 1–3:** 161 C++ tests in debug, ASan, TSan, and Clang builds; minimal build, lint, and benchmarks; 170 UI tests; 40 browser tests in Chromium and Firefox; package and installation test.
+- **Not checked yet:** real phones and touch screens, a screen reader, Safari, and the browser tests on GitHub.

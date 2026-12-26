@@ -444,7 +444,7 @@ nlohmann::json build_capture_list_response_json(
     for (const std::uint8_t dp : item.digital_ports) {
       dps.push_back(std::string(acq::digital_port_name(dp)));
     }
-    arr.push_back(nlohmann::json{
+    nlohmann::json entry{
         {"capture_id", item.capture_id},
         {"captured_at_ns", item.captured_at_ns},
         {"config_revision", item.config_revision},
@@ -454,14 +454,19 @@ nlohmann::json build_capture_list_response_json(
         {"digital_ports", std::move(dps)},
         {"persisted", item.persisted},
         {"in_ram", item.in_ram},
-    });
+        {"temporary", item.temporary},
+    };
+    if (const auto source = item.source; source.has_value()) {
+      entry["source"] = std::string(ws::to_string(*source));
+    }
+    arr.push_back(std::move(entry));
   }
   return nlohmann::json{{"captures", std::move(arr)}};
 }
 
 nlohmann::json build_capture_metadata_response_json(
     const acq::CaptureSummary& summary) {
-  return nlohmann::json{
+  nlohmann::json out{
       {"capture_id", summary.capture_id},
       {"config_revision", summary.config_revision},
       {"metadata", serialize_sample_metadata(summary.metadata)},
@@ -470,7 +475,12 @@ nlohmann::json build_capture_metadata_response_json(
        serialize_digital_summary_array(summary.digital_summary)},
       {"persisted", summary.persisted},
       {"in_ram", summary.in_ram},
+      {"temporary", summary.temporary},
   };
+  if (const auto source = summary.source; source.has_value()) {
+    out["source"] = std::string(ws::to_string(*source));
+  }
+  return out;
 }
 
 nlohmann::json build_envelope_response_json(
@@ -574,6 +584,7 @@ nlohmann::json build_ui_config_response_json(
       {"ruler_units", snapshot.ruler_units},
       {"activity_log_collapsed", snapshot.activity_log_collapsed},
       {"user_preference_whitelist", snapshot.user_preference_whitelist},
+      {"unknown_keys", snapshot.unknown_keys},
   };
 }
 

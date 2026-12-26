@@ -6,7 +6,7 @@ Task-oriented guides for embedded firmware engineers installing, configuring, an
 - Looking for compact, token-efficient references for AI coding agents? See [Agent Documentation](../agent/README.md).
 - For the project overview and quick start, return to the [Project README](../../README.md).
 
-> **Status:** `scoped` and `scope-cli` work with simulated hardware. The browser UI and support for the physical oscilloscope are coming soon. Start with the [Overview](getting-started/overview.md).
+> **Status:** `scoped` and `scope-cli` work with simulated hardware. The browser UI is still being built; `scoped` serves what exists of it. Support for the physical oscilloscope is coming soon. Start with the [Overview](getting-started/overview.md).
 >
 > **Note:** Guides marked **Planned — coming soon** below will be published as their corresponding features arrive. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 

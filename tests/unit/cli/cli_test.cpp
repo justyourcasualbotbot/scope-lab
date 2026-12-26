@@ -4,6 +4,8 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/http.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cstdlib>
@@ -367,4 +369,36 @@ TEST_CASE("An unreachable daemon exits 3", "[cli][args]") {
   CHECK(res.exit_code == 3);
   CHECK(nlohmann::json::parse(res.err).at("code") == "ConnectionFailed");
   CHECK(res.err.contains("none.sock"));
+}
+
+TEST_CASE("Captures and analyses are labelled as made by an agent",
+          "[cli][source]") {
+  const Home home;
+  const std::string path = home.path("server.sock");
+  boost::asio::io_context io;
+  boost::asio::local::stream_protocol::acceptor server(io, path);
+
+  // The body of the one request a command sends.
+  const auto sent_by = [&](std::vector<std::string> args) {
+    args.insert(args.end(), {"--unix", path});
+    nlohmann::json body;
+    std::jthread peer([&]() {
+      boost::asio::local::stream_protocol::socket socket(io);
+      server.accept(socket);
+      boost::beast::flat_buffer buffer;
+      boost::beast::http::request<boost::beast::http::string_body> request;
+      boost::beast::http::read(socket, buffer, request);
+      body = nlohmann::json::parse(request.body(), nullptr, false);
+      boost::asio::write(
+          socket, boost::asio::buffer(std::string(
+                      "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")));
+    });
+    const CliRun res = run_cli(std::move(args));
+    CHECK(res.exit_code == 0);
+    peer.join();
+    return body;
+  };
+
+  CHECK(sent_by({"capture"}).at("source") == "agent");
+  CHECK(sent_by({"analyze", "cap-1", "--plugin", "p"}).at("source") == "agent");
 }

@@ -30,7 +30,16 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
   3. Daemon issues a CSPRNG opaque ticket (`ws_ticket_ttl_s = 30`, `single_use: true`).
   4. Browser upgrades WebSocket via `wss://<host>/ws/stream?ticket=<ticket>`.
   5. Missing, expired, or replayed tickets fail upgrade with `401 Unauthorized` (`TransportErrorCode::InvalidWsTicket`).
-- `GET /api/v1/ui-config` and static SPA assets (`ui/dist/`, fallback `index.html`) are served so the browser can boot and render the in-memory sign-in modal on `401 Unauthorized` without a blank screen.
+- `GET /api/v1/ui-config` and the static UI files need no token, in `lan` mode too, so the browser can load the page and ask for the token when the API answers `401`. `allowed_cidrs`, `Host` and `Origin` are still checked.
+
+### Static UI Files
+| Request | Answer | `Cache-Control` |
+|---|---|---|
+| File below `/assets/` (hashed names) | the file, or `404 NotFound` if it is missing | `public, max-age=31536000, immutable` |
+| Any other existing file, and `/index.html` | the file | `no-cache` |
+| Any other path, such as `/captures/abc` | `index.html` (SPA route) | `no-cache` |
+
+API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files are served as `font/woff2`.
 
 ### Request Body & Path Safety
 - Request bodies exceeding `max_request_body_bytes` (`1,048,576` B default) fail with `400 BadRequest` (or `413` mapped to `BadRequest`).
@@ -119,6 +128,11 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
 - `LeaseStatus.acquired_at_ns` and `expires_at_ns` are Unix time in nanoseconds; use `remaining_s` when the client clock may differ from the daemon's.
 - `POST /api/v1/lock/force-release` allows admin recovery over UDS or with a valid `SCOPED_API_TOKEN`.
 
+### 3.5 Request Source and Temporary Captures
+- `CaptureRequest` and `AnalyzeRequest` take an optional `source`: `ui` or `agent`. It is a label that the client declares, never used for access control. Other values are a `400 BadRequest`. `scope-cli` always sends `agent`.
+- A capture keeps its `source` in the JSON sidecar. `CaptureListResponse` items, `CaptureMetadataResponse`, `CaptureRawSidecar` and `capture.ready` return it; it is absent when unknown. A `request_id` retry keeps the first request's `source`.
+- `temporary: true` (in list items, metadata and `capture.ready`) means that the capture is only in memory and will not be saved: `persist: false`, persistence switched off, a failed write, or files deleted by the storage limit. It is `false` while a capture is still being written. Temporary captures are listed like the others.
+
 ---
 
 ## 4. WebSocket `/ws/stream` Protocol
@@ -128,6 +142,8 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
 - **Heartbeats:** Server sends RFC 6455 Ping frames every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
 - **Preview subscription:** Preview is off after connecting. Send `{"type":"subscribe","preview_enabled":true}` to receive binary preview frames and `false` to stop them. The oscilloscope previews only while at least one client is subscribed, at `acquisition.preview_target_fps` (default `30`).
 - **Preview mailbox:** Each WS client owns a strict **1-slot drop-oldest** binary preview mailbox so slow SSH/LAN clients never back-pressure `HardwareSystem` or `AcquisitionSystem`.
+- **No send delay:** `scoped` sets `TCP_NODELAY` on every TCP connection, so frames leave one by one instead of in clumps.
+- **Application ping:** Send `{"type":"ping","client_ts_ms":N}` (`N` is a non-negative integer) to measure the round trip. Only that client gets a `pong` event with the same `client_ts_ms`. It waits in the client's bounded text queue with the other events, so the oldest are dropped when a client does not read.
 
 ### 4.2 JSON Text Event Envelope (`schemas/ws_events.schema.json`)
 Every server-to-client text frame conforms to `WsServerEvent`:
@@ -149,6 +165,11 @@ Every server-to-client text frame conforms to `WsServerEvent`:
 }
 ```
 
+`analysis.completed` also carries:
+- `t_start_ns`, `t_end_ns`: the window that was analysed (the whole capture when the request gave none).
+- `channels`: the channels, pins (`D3`) or ports (`PORT0`) the plugin was asked to use, from its `channel`, `reference_channel` and `pins` parameters, or the default `channel`. Absent when the parameters name none.
+- `source`: the request's `source`, when it had one.
+
 | Stream Topic (`type`) | Projected Bus Event(s) | Payload Definition (`ws_events.schema.json`) |
 |---|---|---|
 | `hello` | Connection established (`TransportSystem`) | `WsHelloPayload` |
@@ -165,6 +186,7 @@ Every server-to-client text frame conforms to `WsServerEvent`:
 | `config.changed` | `ConfigChanged` / `UiConfigUpdated` | `WsConfigChangedPayload` |
 | `config.requires_restart` | `ConfigRequiresRestart` | `WsConfigRequiresRestartPayload` |
 | `config.rejected` | `ConfigRejected` | `WsConfigRejectedPayload` |
+| `pong` | Client `ping` (`TransportSystem`, to that client only) | `WsPongPayload` |
 | `error` | Stream-scoped `ApiError` | `WsErrorPayload` |
 
 ### 4.3 Binary `int16_t` Envelope Frame Layout (Little-Endian)
@@ -305,5 +327,6 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 ## 6. UI Runtime Configuration (`config/ui.json`)
 
 - **Serving & watching:** `TransportSystem` serves `config/ui.json` at `GET /api/v1/ui-config`. `ConfigSystem` watches `config/ui.json` and publishes field-level `config.changed` events (`target: "ui"`) bridged onto `/ws/stream`.
+- **Unknown keys:** `UiConfigResponse.unknown_keys` lists the keys in `config/ui.json` that `scoped` does not know and ignores; it is empty when the file is fine. When an edit changes only this list, `config.changed` (`target: "ui"`) has empty `diffs`; fetch `/api/v1/ui-config` again.
 - **Tier-1 defaults:** `theme: "dark"`, `default_view_mode: "full"`, `activity_log_limit: 1000`, `stream_max_fps: 60`, `ruler_units: "auto"`, `activity_log_collapsed: false`.
 - **Tier-2 `localStorage` whitelist:** Only `theme`, `default_view_mode`, `ruler_units`, and `activity_log_collapsed` may be overridden by the browser user; unknown Tier-2 keys reject loudly and surface an error, and unknown Tier-1 keys display a persistent degraded-config banner while falling back to defaults.

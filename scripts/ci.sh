@@ -23,7 +23,7 @@
 #     scripts/test.sh clang-tidy (Clang 21 cross-compile + test pass)
 #     scripts/bench.sh (bench-release build + benchmarks)
 #     scripts/test.sh debug -L integration (when tests/integration/*.cpp exist)
-#     scripts/test_ui.sh e2e (Playwright L3, when ui/tests/e2e/*.spec.ts exist)
+#     scripts/test_ui.sh e2e (Playwright L3)
 #     Isolated PORTMAP_HOME claim/collision/release check via scripts/portmap.sh
 #
 # Note: Host-native pico-release / physical PicoScope HIL never runs in CI.
@@ -180,18 +180,6 @@ run_integration_if_present() {
   fi
 }
 
-run_e2e_if_present() {
-  local count=0
-  if [ -d ui/tests/e2e ]; then
-    count="$(find ui/tests/e2e -type f \( -name '*.spec.ts' -o -name '*.spec.tsx' \) | wc -l)"
-  fi
-  if [ "$count" -gt 0 ]; then
-    "$SCRIPT_DIR/test_ui.sh" e2e
-  else
-    echo "[ci:deep] No Playwright E2E specs under ui/tests/e2e/ yet (added in Stage 3.2); skipping."
-  fi
-}
-
 # ---- Fast Gate (Gates 1 & 2) ----
 run_step "C++ lint (deps.json, clang-format, clang-tidy)" "$SCRIPT_DIR/lint.sh"
 run_step "C++ build (debug)" "$SCRIPT_DIR/build.sh" debug
@@ -213,7 +201,7 @@ if [ "$MODE" = "deep" ]; then
   run_step "C++ benchmarks (bench-release)" "$SCRIPT_DIR/bench.sh"
   run_step "C++ integration suite (when present)" run_integration_if_present
   run_step "Release package" "$SCRIPT_DIR/package_release.sh"
-  run_step "UI Playwright L3 E2E (when present)" run_e2e_if_present
+  run_step "UI Playwright L3 E2E" "$SCRIPT_DIR/test_ui.sh" e2e
   run_step "Isolated PORTMAP_HOME contract check" run_isolated_portmap_check
 fi
 

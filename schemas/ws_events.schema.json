@@ -29,6 +29,7 @@
         "config.changed",
         "config.requires_restart",
         "config.rejected",
+        "pong",
         "error"
       ]
     },
@@ -202,7 +203,8 @@
         "metadata",
         "analog_stats",
         "digital_summary",
-        "persisted"
+        "persisted",
+        "temporary"
       ],
       "properties": {
         "capture_id": {
@@ -219,7 +221,12 @@
           "type": "array",
           "items": { "$ref": "./common.schema.json#/definitions/DigitalPortSummary" }
         },
-        "persisted": { "type": "boolean" }
+        "persisted": { "type": "boolean" },
+        "temporary": {
+          "description": "true when the capture exists only in memory and will not be saved to disk.",
+          "type": "boolean"
+        },
+        "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }
       }
     },
     "WsCaptureReadyEvent": {
@@ -331,7 +338,21 @@
         "plugin": { "type": "string", "minLength": 1 },
         "kind": { "$ref": "./common.schema.json#/definitions/PluginKind" },
         "duration_us": { "type": "number", "minimum": 0 },
-        "packet_count": { "type": "integer", "minimum": 0 }
+        "packet_count": { "type": "integer", "minimum": 0 },
+        "t_start_ns": {
+          "description": "Start of the analysed window in nanoseconds relative to the trigger.",
+          "type": "integer"
+        },
+        "t_end_ns": {
+          "description": "End of the analysed window in nanoseconds relative to the trigger.",
+          "type": "integer"
+        },
+        "channels": {
+          "description": "Analog channels and digital pins or ports the plugin was asked to use.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }
       }
     },
     "WsAnalysisCompletedEvent": {
@@ -450,6 +471,33 @@
         "payload": { "$ref": "#/definitions/WsErrorPayload" }
       }
     },
+    "WsPongPayload": {
+      "title": "WsPongPayload",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["client_ts_ms"],
+      "properties": {
+        "client_ts_ms": {
+          "description": "Copied from the ping that this answers.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "WsPongEvent": {
+      "title": "WsPongEvent",
+      "description": "Answer to a client ping, sent only to that client.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["pong"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsPongPayload" }
+      }
+    },
     "WsServerEvent": {
       "title": "WsServerEvent",
       "description": "Discriminated union of all JSON text events sent from scoped over /ws/stream.",
@@ -468,6 +516,7 @@
         { "$ref": "#/definitions/WsConfigChangedEvent" },
         { "$ref": "#/definitions/WsConfigRequiresRestartEvent" },
         { "$ref": "#/definitions/WsConfigRejectedEvent" },
+        { "$ref": "#/definitions/WsPongEvent" },
         { "$ref": "#/definitions/WsErrorEvent" }
       ]
     },

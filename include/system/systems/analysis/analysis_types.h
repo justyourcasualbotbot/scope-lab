@@ -1,6 +1,7 @@
 #ifndef SCOPE_LAB_SYSTEM_SYSTEMS_ANALYSIS_ANALYSIS_TYPES_H_
 #define SCOPE_LAB_SYSTEM_SYSTEMS_ANALYSIS_ANALYSIS_TYPES_H_
 
+#include <request_source.h>
 #include <ws/error/error.h>
 
 #include <cstddef>
@@ -191,6 +192,7 @@ struct AnalyzeRequest {
   std::string params_json{"{}"};
   std::optional<std::int64_t> t_start_ns = std::nullopt;
   std::optional<std::int64_t> t_end_ns = std::nullopt;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const AnalyzeRequest&) const = default;
 };
@@ -238,6 +240,12 @@ struct AnalysisCompleted {
   double duration_us = 0.0;
   std::size_t packet_count = 0;
   std::vector<std::string> warnings;
+  // The analysed window, relative to the trigger.
+  std::optional<std::int64_t> t_start_ns = std::nullopt;
+  std::optional<std::int64_t> t_end_ns = std::nullopt;
+  // Channels and pins or ports the plugin was asked to use; empty if unknown.
+  std::vector<std::string> channels;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const AnalysisCompleted&) const = default;
 };

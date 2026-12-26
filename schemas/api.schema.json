@@ -234,7 +234,8 @@
         "expected_config_revision": { "type": "integer", "minimum": 0 },
         "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 },
         "request_id": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "persist": { "type": "boolean" }
+        "persist": { "type": "boolean" },
+        "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }
       }
     },
     "CancelCaptureRequest": {
@@ -306,7 +307,8 @@
         "analog_channels",
         "digital_ports",
         "persisted",
-        "in_ram"
+        "in_ram",
+        "temporary"
       ],
       "properties": {
         "capture_id": {
@@ -326,7 +328,12 @@
           "items": { "$ref": "./common.schema.json#/definitions/DigitalPortId" }
         },
         "persisted": { "type": "boolean" },
-        "in_ram": { "type": "boolean" }
+        "in_ram": { "type": "boolean" },
+        "temporary": {
+          "description": "true when the capture exists only in memory and will not be saved to disk.",
+          "type": "boolean"
+        },
+        "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }
       }
     },
     "CaptureListResponse": {
@@ -354,7 +361,8 @@
         "analog_stats",
         "digital_summary",
         "persisted",
-        "in_ram"
+        "in_ram",
+        "temporary"
       ],
       "properties": {
         "capture_id": {
@@ -372,7 +380,12 @@
           "items": { "$ref": "./common.schema.json#/definitions/DigitalPortSummary" }
         },
         "persisted": { "type": "boolean" },
-        "in_ram": { "type": "boolean" }
+        "in_ram": { "type": "boolean" },
+        "temporary": {
+          "description": "true when the capture exists only in memory and will not be saved to disk.",
+          "type": "boolean"
+        },
+        "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }
       }
     },
     "AnalogEnvelopeSeries": {
@@ -494,6 +507,7 @@
           "pattern": "^[A-Za-z0-9._-]+$"
         },
         "config_revision": { "type": "integer", "minimum": 0 },
+        "source": { "$ref": "./common.schema.json#/definitions/RequestSource" },
         "bin_format": {
           "type": "string",
           "enum": ["soa_int16_le_v1"]
@@ -526,7 +540,8 @@
           "additionalProperties": true
         },
         "t_start_ns": { "type": "integer" },
-        "t_end_ns": { "type": "integer" }
+        "t_end_ns": { "type": "integer" },
+        "source": { "$ref": "./common.schema.json#/definitions/RequestSource" }
       }
     },
     "AnalyzeResponse": {
@@ -666,7 +681,8 @@
         "stream_max_fps",
         "ruler_units",
         "activity_log_collapsed",
-        "user_preference_whitelist"
+        "user_preference_whitelist",
+        "unknown_keys"
       ],
       "properties": {
         "schema_version": { "type": "string", "minLength": 1 },
@@ -676,6 +692,11 @@
         "stream_max_fps": { "type": "integer", "minimum": 1, "maximum": 120 },
         "ruler_units": { "$ref": "#/definitions/UiRulerUnits" },
         "activity_log_collapsed": { "type": "boolean" },
+        "unknown_keys": {
+          "description": "Keys in config/ui.json that scoped does not know and ignores. Empty when the file is fine.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "user_preference_whitelist": {
           "type": "array",
           "items": { "$ref": "#/definitions/UiUserPreferenceKey" }

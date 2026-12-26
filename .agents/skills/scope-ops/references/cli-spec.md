@@ -16,6 +16,8 @@
 | `lock status` \| `lock release-admin` | `--reason TEXT` |
 | `hardware release` \| `hardware acquire` | `--reason TEXT` |
 
+`capture` and `analyze` send `"source": "agent"`. In `captures`, `temporary: true` means the capture is only in memory: `export` it to keep it.
+
 Every command: `--unix PATH`, `--url URL`, `--profile NAME`, `--token TOKEN`, `--token-file FILE`, `--ca-cert FILE`, `--pretty`.
 
 ## Settings for `--set`

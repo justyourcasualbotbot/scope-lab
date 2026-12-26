@@ -9,7 +9,9 @@
 
 namespace ws::details::transport {
 
-// Serves static files from ui_dist_dir with SPA fallback to index.html.
+// Serves static files from ui_dist_dir with SPA fallback to index.html. Below
+// assets/ (content-hashed names) a missing file is 404 and a found file may be
+// cached forever; everything else must be revalidated.
 // Enforces AuthMiddleware (public boot route: CIDR + Host + Origin, skips
 // Bearer), strictly confines canonical paths inside ui_dist_dir, rejects path
 // traversal ('..', '\\', NUL) with 400 BadRequest, and returns 404 NotFound

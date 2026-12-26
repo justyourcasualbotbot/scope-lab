@@ -542,6 +542,12 @@
         "active_pin_mask": { "type": "integer", "minimum": 0, "maximum": 255 }
       }
     },
+    "RequestSource": {
+      "title": "RequestSource",
+      "description": "Who made the request, as declared by the client: ui (browser) or agent (scope-cli and scripts). A label only, never used for access control. Absent when unknown.",
+      "type": "string",
+      "enum": ["ui", "agent"]
+    },
     "PluginKind": {
       "title": "PluginKind",
       "type": "string",

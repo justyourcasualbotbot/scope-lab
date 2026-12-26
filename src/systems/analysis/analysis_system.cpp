@@ -25,6 +25,7 @@
 #include "details/common/string_helpers.h"
 #include "details/systems/analysis/float_scratch.h"
 #include "details/systems/analysis/plugin_registry.h"
+#include "details/systems/analysis/used_channels.h"
 
 namespace ws::systems::analysis {
 namespace {
@@ -585,6 +586,7 @@ struct AnalysisSystem::Impl {
 
     // 5. Scope CaptureViewRef tightly so RAM slabs unpin before publishing.
     AnalyzeOutcome<AnalyzeResult> outcome;
+    AnalysisCompleted completed;
     {
       const ws::systems::acquisition::CaptureViewRef view =
           std::move(**bus_view);
@@ -608,22 +610,26 @@ struct AnalysisSystem::Impl {
 
       outcome = invoke_plugin_by_kind(*plugin, desc, ctx, req.capture_id,
                                       normalized_params, max_decoded_frames);
+      completed.t_start_ns = slice_res->t_start_ns;
+      completed.t_end_ns = slice_res->t_end_ns;
+      if (outcome.has_value()) {
+        completed.channels = detail::used_channels(
+            normalized_params, desc.params_schema_json, view.metadata());
+      }
     }
 
     if (!outcome.has_value()) {
       return outcome;
     }
 
-    publish_event(
-        AnalysisCompleted{
-            .capture_id = outcome->capture_id,
-            .plugin = outcome->plugin,
-            .kind = outcome->kind,
-            .duration_us = outcome->duration_us,
-            .packet_count = outcome->packets.size(),
-            .warnings = outcome->warnings,
-        },
-        correlation_id);
+    completed.capture_id = outcome->capture_id;
+    completed.plugin = outcome->plugin;
+    completed.kind = outcome->kind;
+    completed.duration_us = outcome->duration_us;
+    completed.packet_count = outcome->packets.size();
+    completed.warnings = outcome->warnings;
+    completed.source = req.source;
+    publish_event(std::move(completed), correlation_id);
 
     return outcome;
   }

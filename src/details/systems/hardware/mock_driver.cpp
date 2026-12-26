@@ -532,7 +532,8 @@ HardwareResult<void> MockDriver::validate_capture_buffers(
 }
 
 std::uint8_t MockDriver::fill_analog_buffers(
-    const CaptureBufferTarget& target) const noexcept {
+    const CaptureBufferTarget& target, const MockMotion& motion,
+    std::uint64_t sequence) const noexcept {
   const PreparedCapturePlan& plan = capture_plan_;
   const std::uint8_t clip_mask =
       inject_clip_mask_.load(std::memory_order_acquire);
@@ -547,7 +548,9 @@ std::uint8_t MockDriver::fill_analog_buffers(
       continue;
     }
     const bool clip_injected = (clip_mask & (1U << idx)) != 0U;
-    const MockChannelSignal& signal = config_.channel_signals[idx];
+    MockChannelSignal signal = config_.channel_signals[idx];
+    signal.amplitude_ratio *= motion.gain[idx];
+    signal.duty_cycle += motion.duty_shift[idx];
     const auto out = target.analog[idx];
     bool channel_clipped = false;
 
@@ -562,6 +565,11 @@ std::uint8_t MockDriver::fill_analog_buffers(
       }
       out[static_cast<std::size_t>(i)] = clamped;
     }
+    if (config_.motion) {
+      add_mock_noise(out.first(static_cast<std::size_t>(plan.num_samples)),
+                     config_.seed, sequence, idx, plan.adc_count_min,
+                     plan.adc_count_max);
+    }
     if (channel_clipped) {
       clipped_mask = static_cast<std::uint8_t>(clipped_mask | (1U << idx));
     }
@@ -569,17 +577,26 @@ std::uint8_t MockDriver::fill_analog_buffers(
   return clipped_mask;
 }
 
-void MockDriver::fill_digital_buffers(
-    const CaptureBufferTarget& target) const noexcept {
+void MockDriver::fill_digital_buffers(const CaptureBufferTarget& target,
+                                      const MockMotion& motion) const noexcept {
   const PreparedCapturePlan& plan = capture_plan_;
   for (std::size_t port_idx = 0; port_idx < kDigitalPortCount; ++port_idx) {
     if (!plan.digital_enabled[port_idx]) {
       continue;
     }
     const auto out = target.digital[port_idx];
-    for (std::uint64_t i = 0; i < plan.num_samples; ++i) {
-      out[static_cast<std::size_t>(i)] =
-          synthesize_digital_port_sample(port_idx, i, config_.seed);
+    const auto fill = [&](auto position) noexcept {
+      for (std::uint64_t i = 0; i < plan.num_samples; ++i) {
+        out[static_cast<std::size_t>(i)] =
+            synthesize_digital_port_sample(port_idx, position(i), config_.seed);
+      }
+    };
+    if (motion.stretch_q16 == 0) {
+      fill([](std::uint64_t i) noexcept { return i; });
+    } else {
+      fill([&](std::uint64_t i) noexcept {
+        return stretched_index(i, plan.trigger_index, motion.stretch_q16);
+      });
     }
   }
 }
@@ -615,12 +632,14 @@ HardwareResult<CapturedBlockMetadata> MockDriver::arm_and_capture_into(
                         "Mock oscilloscope disconnected during capture"));
   }
 
-  const std::uint8_t clipped_mask = fill_analog_buffers(target);
-  fill_digital_buffers(target);
-
-  const PreparedCapturePlan& plan = capture_plan_;
   const std::uint64_t seq =
       capture_sequence_.fetch_add(1ULL, std::memory_order_relaxed);
+  const MockMotion motion =
+      config_.motion ? mock_motion_at(config_.seed, seq) : MockMotion{};
+  const std::uint8_t clipped_mask = fill_analog_buffers(target, motion, seq);
+  fill_digital_buffers(target, motion);
+
+  const PreparedCapturePlan& plan = capture_plan_;
   const std::uint64_t captured_at_ns =
       (config_.base_timestamp_ns > 0ULL)
           ? (config_.base_timestamp_ns + (seq * 1'000'000ULL))

@@ -167,7 +167,7 @@ build_beast_string_response(HttpResponse&& response, unsigned http_version,
   http::response<http::string_body> res;
   set_beast_response_status(res, response.status, http_version);
   res.set(http::field::content_type, response.content_type);
-  res.set(http::field::cache_control, "no-store");
+  res.set(http::field::cache_control, response.cache_control);
   if (!response.correlation_id.empty()) {
     res.set("X-Correlation-Id", response.correlation_id);
   }

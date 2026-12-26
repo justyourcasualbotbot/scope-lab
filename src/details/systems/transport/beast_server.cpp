@@ -803,6 +803,10 @@ struct BeastServer::Impl {
               boost::system::error_code close_ec;
               close_ec = socket.close(close_ec);
             } else {
+              // Nagle's algorithm would send small preview frames in clumps.
+              // The connection still works without this, so errors are ignored.
+              boost::system::error_code nodelay_ec;
+              nodelay_ec = socket.set_option(tcp::no_delay(true), nodelay_ec);
               const std::string remote_ip = ep.address().to_string();
               const std::uint64_t cid =
                   next_conn_id.fetch_add(1U, std::memory_order_relaxed);

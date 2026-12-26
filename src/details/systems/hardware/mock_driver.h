@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "details/systems/hardware/ioscilloscope.h"
+#include "details/systems/hardware/mock_motion.h"
 
 namespace ws::systems::hardware::detail {
 
@@ -42,6 +43,9 @@ struct MockDriverConfig {
   std::uint64_t seed = 0x5444'D001ULL;
   // 0 uses the system clock; tests may set a fixed base (ns) for determinism.
   std::uint64_t base_timestamp_ns = 0ULL;
+  // Changes a little from one acquisition to the next (see mock_motion.h).
+  // Off, every acquisition is identical.
+  bool motion = false;
   std::array<MockChannelSignal, kAnalogChannelCount> channel_signals{
       MockChannelSignal{
           .kind = MockSignalKind::Sine,
@@ -162,8 +166,10 @@ class MockDriver final : public IOscilloscope {
   [[nodiscard]] HardwareResult<void> validate_capture_buffers(
       const CaptureBufferTarget& target) const;
   [[nodiscard]] std::uint8_t fill_analog_buffers(
-      const CaptureBufferTarget& target) const noexcept;
-  void fill_digital_buffers(const CaptureBufferTarget& target) const noexcept;
+      const CaptureBufferTarget& target, const MockMotion& motion,
+      std::uint64_t sequence) const noexcept;
+  void fill_digital_buffers(const CaptureBufferTarget& target,
+                            const MockMotion& motion) const noexcept;
   [[nodiscard]] HardwareResult<void> wait_for_capture_window(
       std::uint32_t timeout_ms, std::stop_token stop_token,
       std::uint64_t start_abort_epoch);

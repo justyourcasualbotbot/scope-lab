@@ -65,7 +65,10 @@ mkdir -p tmp/sandbox/stage_2_1/certs tmp/sandbox/stage_2_1/portmap_home
   -keyout tmp/sandbox/stage_2_1/certs/server.key \
   -out tmp/sandbox/stage_2_1/certs/server.crt \
   -days 1 -subj "/CN=127.0.0.1" \
-  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1" >/dev/null 2>&1
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1" >/dev/null &&
+  test -s tmp/sandbox/stage_2_1/certs/server.crt &&
+  test -s tmp/sandbox/stage_2_1/certs/server.key &&
+  echo "OK TLS cert + key" || echo "FAIL: TLS certificate generation" >&2
 
 cat <<'EOF' > tmp/sandbox/stage_2_1/CMakeLists.txt
 cmake_minimum_required(VERSION 3.28)
@@ -179,9 +182,13 @@ int main(int argc, char** argv) {
 
   const std::filesystem::path repo_root{SCOPE_LAB_ROOT_DIR};
   const std::filesystem::path cfg_dir = run_dir / "config";
-  const std::filesystem::path data_dir = run_dir / "captures";
+  // Absolute: the daemon resolves a relative data_dir or ui_dist_dir from the
+  // parent of the config directory, not from the working directory.
+  const std::filesystem::path data_dir =
+      std::filesystem::absolute(run_dir) / "captures";
   const std::filesystem::path uds_path = run_dir / "scoped.sock";
-  const std::filesystem::path ui_dir = run_dir / "ui_dist";
+  const std::filesystem::path ui_dir =
+      std::filesystem::absolute(run_dir) / "ui_dist";
   std::filesystem::remove_all(cfg_dir);
   std::filesystem::copy(repo_root / "config", cfg_dir,
                         std::filesystem::copy_options::recursive);
@@ -309,6 +316,10 @@ int main(int argc, char** argv) {
   (void)acquisition_sys.stop();
   (void)hardware_sys.stop();
   (void)config_sys.stop();
+  if (auto r = bus.stop_and_drain(); !r) {
+    std::cerr << "Bus drain failed: " << ws::format_bus_error(r.error()) << '\n';
+    return 1;
+  }
   return 0;
 }
 EOF

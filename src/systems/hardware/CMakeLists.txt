@@ -3,6 +3,7 @@
 add_library(ws-sys-hardware STATIC
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/device_profile.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/mock_driver.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/mock_motion.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/lease_lock.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/hardware_worker.cpp"
   "${CMAKE_SOURCE_DIR}/src/systems/hardware/hardware_system.cpp"

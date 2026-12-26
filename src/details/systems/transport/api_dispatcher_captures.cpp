@@ -210,12 +210,8 @@ void append_comma_separated_tokens(std::string_view val,
     return {};
   }
   if (key == "source") {
-    if (val == "ui") {
-      out.is_agent_source = false;
-      return {};
-    }
-    if (val == "agent") {
-      out.is_agent_source = true;
+    if (const auto source = ws::parse_request_source(val); source.has_value()) {
+      out.is_agent_source = source == ws::RequestSource::Agent;
       return {};
     }
     return std::unexpected(map_transport_error(ws::make_error(
@@ -344,6 +340,7 @@ HttpResponse ApiDispatcher::handle_post_capture(
       .holder_id = std::move(parsed->holder_id),
       .request_id = std::move(parsed->request_id),
       .persist = parsed->persist,
+      .source = parsed->source,
   };
 
   auto sub_bus = bus_.send_request<acq::RequestCapture::Response>(

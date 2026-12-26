@@ -15,6 +15,8 @@ cd scope-lab-v0.1.0-linux-x86_64
 ./install.sh --user
 ```
 
+The package includes the browser UI, which `scoped` serves itself. It is still being built.
+
 | Command | Installs | Where |
 |---|---|---|
 | `./install.sh --user` | everything, for you | `~/.local` |
@@ -42,6 +44,8 @@ In a second terminal:
 ```bash
 scope-cli status --pretty
 ```
+
+The browser UI is at <http://127.0.0.1:20700>.
 
 Stop `scoped` with Ctrl+C. If port 20700 is taken, `scoped` says so and stops; choose another one as shown under [Settings](#settings).
 
@@ -83,6 +87,8 @@ Put your settings in `config/user.config.json` below the installation: `~/.local
 
 Each file in `config/systems/` describes the settings of one part. Settings marked `"user_override": true` can go in `user.config.json`. Those marked `"requires_restart": true` need a restart; the others apply at once.
 
+The simulated oscilloscope returns the same picture every time. With `"hardware": {"mock_motion": true}` it adds a little noise and slow changes, so that a live view moves.
+
 | Environment variable | Used by | Meaning |
 |---|---|---|
 | `SCOPED_DATA_DIR` | `scoped` | where captures are saved |
@@ -122,7 +128,7 @@ scope-cli status --profile lab
 
 ## Upgrade
 
-Stop `scoped` and run `install.sh` from the new archive with the same option. Your `user.config.json` and captures stay. The other configuration files are replaced; the previous ones are kept in `config.previous/`.
+Stop `scoped` and run `install.sh` from the new archive with the same option. Your `user.config.json` and captures stay. The browser UI is replaced, and so are the other configuration files; the previous ones are kept in `config.previous/`.
 
 If `scoped` runs as a service, copy `scoped.service` again as shown under [Run It as a Service](#run-it-as-a-service), then run `systemctl --user daemon-reload` and `systemctl --user start scoped` (with `sudo` and without `--user` for the system service).
 

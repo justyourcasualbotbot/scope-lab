@@ -60,6 +60,11 @@ encode_preview_frame_shared(
     std::uint32_t heartbeat_interval_s, std::uint32_t heartbeat_timeout_s,
     std::string_view correlation_id, std::int64_t timestamp_ns);
 
+// Answers a client ping; send it to that client only.
+[[nodiscard]] nlohmann::json build_ws_pong_event(
+    std::uint64_t client_ts_ms, std::string_view correlation_id,
+    std::int64_t timestamp_ns);
+
 [[nodiscard]] nlohmann::json build_ws_error_event(
     const MappedApiError& err, std::string_view correlation_id,
     std::int64_t timestamp_ns);

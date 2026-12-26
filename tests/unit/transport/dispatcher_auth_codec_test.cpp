@@ -1518,6 +1518,13 @@ TEST_CASE("ApiDispatcher routes all 18 endpoints, errors & golden fixtures",
     const auto ui_r = dispatcher.dispatch(make_req("GET", "/api/v1/ui-config"));
     REQUIRE(ui_r.status == 200);
     CHECK(nlohmann::json::parse(ui_r.body)["theme"] == "dark");
+    CHECK(nlohmann::json::parse(ui_r.body)["unknown_keys"] ==
+          nlohmann::json::array());
+    harness.ui_cfg.unknown_keys = {"colour", "them"};
+    const auto ui_typo =
+        dispatcher.dispatch(make_req("GET", "/api/v1/ui-config"));
+    CHECK(nlohmann::json::parse(ui_typo.body)["unknown_keys"] ==
+          nlohmann::json::array({"colour", "them"}));
 
     // WS ticket
     const auto t_r =

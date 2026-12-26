@@ -2,8 +2,6 @@
   "app": {
     "name": "scoped",
     "version": "0.1.0",
-    "log_level": "debug",
-    "data_dir": "tmp/test_captures",
     "user_config": "config/user.config.json"
   },
   "systems": {

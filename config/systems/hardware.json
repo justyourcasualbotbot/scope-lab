@@ -4,6 +4,7 @@
   "values": {
     "driver": "mock",
     "mock_profile": "5444DMSO",
+    "mock_motion": false,
     "profiles_dir": "config/profiles",
     "capture_timeout_default_ms": 5000,
     "capture_timeout_max_ms": 60000,
@@ -25,6 +26,13 @@
       "user_override": true,
       "requires_restart": true,
       "description": "Hardware variant identifier emulated by MockDriver (matched against profiles_dir)."
+    },
+    "mock_motion": {
+      "type": "boolean",
+      "default": false,
+      "user_override": true,
+      "requires_restart": true,
+      "description": "Simulator only: add slight noise and slow changes from one acquisition to the next, so a live view is visibly live. The trigger stays at t = 0."
     },
     "profiles_dir": {
       "type": "string",

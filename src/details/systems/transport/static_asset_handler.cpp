@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -58,6 +59,9 @@ using ws::systems::transport::TransportErrorCode;
   if (ext == ".ico") {
     return "image/x-icon";
   }
+  if (ext == ".woff2") {
+    return "font/woff2";
+  }
   return "application/octet-stream";
 }
 
@@ -81,6 +85,17 @@ using ws::systems::transport::TransportErrorCode;
     pos = slash + 1U;
   }
   return false;
+}
+
+// True for paths below assets/, which hold the build's content-hashed files.
+[[nodiscard]] bool is_below_assets(std::string_view rel) {
+  const std::filesystem::path normal =
+      std::filesystem::path(rel).lexically_normal();
+  auto it = normal.begin();
+  if (it == normal.end() || *it != "assets") {
+    return false;
+  }
+  return std::next(it) != normal.end();
 }
 
 [[nodiscard]] bool is_path_within_root(const std::filesystem::path& root,
@@ -169,8 +184,13 @@ HttpResponse serve_static_ui_or_spa(const AuthMiddleware& auth,
         corr_id);
   }
 
+  const bool hashed_asset = is_below_assets(rel_sv);
   std::filesystem::path chosen = canonical_target;
   if (!std::filesystem::is_regular_file(chosen, fs_ec)) {
+    if (hashed_asset) {
+      return internal::transport_error_response(
+          TransportErrorCode::NotFound, "Static UI asset not found", corr_id);
+    }
     const std::filesystem::path spa_index =
         std::filesystem::weakly_canonical(dist_root / "index.html", fs_ec);
     if (fs_ec || !is_path_within_root(dist_root, spa_index) ||
@@ -193,6 +213,8 @@ HttpResponse serve_static_ui_or_spa(const AuthMiddleware& auth,
       .correlation_id = std::string(corr_id),
       .body = std::move(*bytes),
       .raw_stream = std::nullopt,
+      .cache_control =
+          hashed_asset ? "public, max-age=31536000, immutable" : "no-cache",
   };
 }
 

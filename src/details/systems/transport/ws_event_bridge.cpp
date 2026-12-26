@@ -216,6 +216,13 @@ nlohmann::json build_ws_hello_event(
                        std::move(payload));
 }
 
+nlohmann::json build_ws_pong_event(std::uint64_t client_ts_ms,
+                                   std::string_view correlation_id,
+                                   std::int64_t timestamp_ns) {
+  return make_envelope("pong", "transport", correlation_id, timestamp_ns,
+                       nlohmann::json{{"client_ts_ms", client_ts_ms}});
+}
+
 nlohmann::json build_ws_error_event(const MappedApiError& err,
                                     std::string_view correlation_id,
                                     std::int64_t timestamp_ns) {
@@ -304,7 +311,11 @@ nlohmann::json build_ws_capture_ready_event(
       {"analog_stats", serialize_analog_stats_array(s.analog_stats)},
       {"digital_summary", serialize_digital_summary_array(s.digital_summary)},
       {"persisted", s.persisted},
+      {"temporary", s.temporary},
   };
+  if (s.source.has_value()) {
+    payload["source"] = std::string(ws::to_string(*s.source));
+  }
   return make_envelope("capture.ready", "acquisition", correlation_id,
                        timestamp_ns, std::move(payload));
 }
@@ -370,6 +381,18 @@ nlohmann::json build_ws_analysis_completed_event(
       {"duration_us", std::max(0.0, ev.duration_us)},
       {"packet_count", ev.packet_count},
   };
+  if (ev.t_start_ns.has_value()) {
+    payload["t_start_ns"] = *ev.t_start_ns;
+  }
+  if (ev.t_end_ns.has_value()) {
+    payload["t_end_ns"] = *ev.t_end_ns;
+  }
+  if (!ev.channels.empty()) {
+    payload["channels"] = ev.channels;
+  }
+  if (ev.source.has_value()) {
+    payload["source"] = std::string(ws::to_string(*ev.source));
+  }
   return make_envelope("analysis.completed", "analysis", correlation_id,
                        timestamp_ns, std::move(payload));
 }
