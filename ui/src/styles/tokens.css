@@ -4,126 +4,153 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  /* Surface & background tokens (Dark-first) */
-  --scope-bg-canvas: #0b0f17;
-  --scope-bg-surface: #121826;
-  --scope-bg-elevated: #1a2234;
-  --scope-bg-inset: #070a10;
+  /* Surfaces: top bar (Zone A), and everything else (Zones B, D, E) */
+  --scope-bg-surface: #19202c;
+  --scope-bg-canvas: #0b0e14;
 
-  /* Foreground & typography tokens (>= 4.5:1 AA on dark surfaces) */
-  --scope-text-primary: #eef2f9;
-  --scope-text-secondary: #b6c2d6;
-  --scope-text-muted: #8b99b2;
+  /* Text: at least 4.5:1 on both surfaces */
+  --scope-text-primary: #e6edf3;
+  --scope-text-secondary: #cbd5e1;
+  --scope-text-muted: #94a3b8;
 
-  /* Borders & focus (>= 3:1 AA UI contrast) */
-  --scope-border-subtle: #28344a;
-  --scope-border-strong: #465775;
+  /* Lines: `control` and `seam` reach 3:1, `subtle` is decoration only */
+  --scope-border-subtle: #2b3648;
+  --scope-border-control: #64748b;
+  --scope-seam: #64748b;
   --scope-focus-ring: #60a5fa;
 
-  /* Semantic status tokens */
-  --scope-accent: #3b82f6;
-  --scope-accent-text: #ffffff;
-  --scope-ok: #22c55e;
-  --scope-warn: #f59e0b;
-  --scope-error: #ef4444;
-  --scope-stale: #f97316;
-
-  /* Oscilloscope viewport & trace tokens (readable by uPlot & digital canvas) */
-  --scope-grid-major: #263248;
-  --scope-grid-minor: #182032;
-  --scope-ch-a: #facc15;
-  --scope-ch-b: #38bdf8;
-  --scope-ch-c: #f472b6;
-  --scope-ch-d: #4ade80;
-  --scope-digital-bus: #a78bfa;
-  --scope-ghost-overlay: rgba(96, 165, 250, 0.22);
-  --scope-ghost-border: #60a5fa;
-  --scope-ruler-time: #fbbf24;
-  --scope-ruler-volt: #34d399;
-
-  /* Typography & layout geometry */
-  --scope-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --scope-font-mono:
-    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --scope-radius-sm: 0.25rem;
-  --scope-radius-md: 0.5rem;
+  --scope-accent: #60a5fa;
+  --scope-accent-text: #0b192c;
+  --scope-live: #34d399;
+  --scope-warning: #fbbf24;
+  --scope-problem: #fb7185;
 }
 
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Surface & background tokens (Light swap) */
-  --scope-bg-canvas: #f8fafc;
   --scope-bg-surface: #ffffff;
-  --scope-bg-elevated: #f1f5f9;
-  --scope-bg-inset: #e2e8f0;
+  --scope-bg-canvas: #eef2f7;
 
-  /* Foreground & typography tokens (>= 4.5:1 AA on light surfaces) */
   --scope-text-primary: #0f172a;
   --scope-text-secondary: #334155;
-  --scope-text-muted: #475569;
+  --scope-text-muted: #526077;
 
-  /* Borders & focus */
   --scope-border-subtle: #cbd5e1;
-  --scope-border-strong: #64748b;
+  --scope-border-control: #64748b;
+  --scope-seam: #64748b;
   --scope-focus-ring: #1d4ed8;
 
-  /* Semantic status tokens */
   --scope-accent: #1d4ed8;
   --scope-accent-text: #ffffff;
-  --scope-ok: #15803d;
-  --scope-warn: #b45309;
-  --scope-error: #b91c1c;
-  --scope-stale: #c2410c;
-
-  /* Oscilloscope viewport & trace tokens (high contrast on light background) */
-  --scope-grid-major: #cbd5e1;
-  --scope-grid-minor: #e2e8f0;
-  --scope-ch-a: #a16207;
-  --scope-ch-b: #0369a1;
-  --scope-ch-c: #be185d;
-  --scope-ch-d: #15803d;
-  --scope-digital-bus: #6d28d9;
-  --scope-ghost-overlay: rgba(29, 78, 216, 0.14);
-  --scope-ghost-border: #1d4ed8;
-  --scope-ruler-time: #b45309;
-  --scope-ruler-volt: #047857;
+  --scope-live: #047857;
+  --scope-warning: #92400e;
+  --scope-problem: #be123c;
 }
 
-@theme {
-  --color-bg-canvas: var(--scope-bg-canvas);
+:root {
+  /* The plot is dark in both themes: the trace colours are too pale on white. */
+  --scope-plot-bg: #19202c;
+  --scope-plot-text: #94a3b8;
+  --scope-plot-grid: #2b3546;
+  --scope-plot-grid-zero: #475569;
+  --scope-plot-cursor: #f8fafc;
+  --scope-plot-cursor-text: #0b0e14;
+  --scope-plot-agent: #60a5fa;
+  --scope-plot-agent-text: #0b192c;
+  --scope-plot-warning: #fbbf24;
+  --scope-ch-a: #fbbf24;
+  --scope-ch-b: #38bdf8;
+  --scope-ch-c: #f472b6;
+  --scope-ch-d: #4ade80;
+  --scope-digital: #cbd5e1;
+
+  --scope-font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --scope-font-mono:
+    "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+
+  --scope-radius-control: 4px;
+  --scope-control-size: 32px;
+  --scope-control-gap: 8px;
+  --scope-input-text: 13px;
+  /* Width of the invisible grab area around the seam and the cursors */
+  --scope-grab-size: 16px;
+}
+
+/* The shell sets data-touch in Classes 4 and 5; any other touch screen is matched below. */
+[data-touch="true"] {
+  --scope-control-size: 44px;
+  --scope-input-text: 16px;
+  --scope-grab-size: 44px;
+}
+
+@media (any-pointer: coarse) {
+  :root {
+    --scope-control-size: 44px;
+    --scope-input-text: 16px;
+    --scope-grab-size: 44px;
+  }
+}
+
+/* `inline` keeps the var() in each utility, so overrides on a nested element take effect. */
+@theme inline {
   --color-bg-surface: var(--scope-bg-surface);
-  --color-bg-elevated: var(--scope-bg-elevated);
-  --color-bg-inset: var(--scope-bg-inset);
+  --color-bg-canvas: var(--scope-bg-canvas);
+  --color-plot: var(--scope-plot-bg);
 
   --color-text-primary: var(--scope-text-primary);
   --color-text-secondary: var(--scope-text-secondary);
   --color-text-muted: var(--scope-text-muted);
 
   --color-border-subtle: var(--scope-border-subtle);
-  --color-border-strong: var(--scope-border-strong);
+  --color-border-control: var(--scope-border-control);
+  --color-seam: var(--scope-seam);
   --color-focus-ring: var(--scope-focus-ring);
 
   --color-accent: var(--scope-accent);
   --color-accent-text: var(--scope-accent-text);
-  --color-ok: var(--scope-ok);
-  --color-warn: var(--scope-warn);
-  --color-error: var(--scope-error);
-  --color-stale: var(--scope-stale);
+  --color-live: var(--scope-live);
+  --color-warning: var(--scope-warning);
+  --color-problem: var(--scope-problem);
 
   --color-ch-a: var(--scope-ch-a);
   --color-ch-b: var(--scope-ch-b);
   --color-ch-c: var(--scope-ch-c);
   --color-ch-d: var(--scope-ch-d);
-  --color-digital-bus: var(--scope-digital-bus);
+  --color-digital: var(--scope-digital);
 
   --font-sans: var(--scope-font-sans);
   --font-mono: var(--scope-font-mono);
+  --text-body: 13px;
+  --text-input: var(--scope-input-text);
+
+  --radius-control: var(--scope-radius-control);
+  --spacing-control: var(--scope-control-size);
+  --spacing-control-gap: var(--scope-control-gap);
+  --spacing-grab: var(--scope-grab-size);
+}
+
+@layer base {
+  body {
+    background: var(--scope-bg-canvas);
+    color: var(--scope-text-primary);
+    font-family: var(--scope-font-sans);
+    font-size: 13px;
+  }
+
+  .font-mono {
+    font-variant-numeric: tabular-nums slashed-zero;
+  }
 }
 
 :focus-visible {
   outline: 2px solid var(--scope-focus-ring);
   outline-offset: 2px;
+}
+
+/* The light theme's focus colour is too dark on the plot. */
+[data-scope-plot] {
+  --scope-focus-ring: var(--scope-plot-agent);
 }
 
 @media (prefers-reduced-motion: reduce) {

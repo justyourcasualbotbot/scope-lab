@@ -2,16 +2,19 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  globalSetup: "./tests/e2e/support/harness_server.ts",
   globalTimeout: 120_000,
   timeout: 30_000,
-  fullyParallel: true,
+  // Frame times are only meaningful when nothing else runs.
+  workers: 1,
   forbidOnly: Boolean(process.env["CI"]),
   retries: 0,
   reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
   outputDir: "test-results",
   use: {
-    baseURL: process.env["SCOPE_UI_BASE_URL"] ?? "http://127.0.0.1:20700",
-    trace: "retain-on-failure",
+    // Tracing records every frame and would slow down what is measured.
+    trace: "off",
+    screenshot: "only-on-failure",
   },
   projects: [
     {
@@ -20,7 +23,11 @@ export default defineConfig({
     },
     {
       name: "firefox",
-      use: { ...devices["Desktop Firefox"] },
+      use: {
+        ...devices["Desktop Firefox"],
+        // Firefox rounds performance.now() to 1 ms by default.
+        launchOptions: { firefoxUserPrefs: { "privacy.reduceTimerPrecision": false } },
+      },
     },
   ],
 });

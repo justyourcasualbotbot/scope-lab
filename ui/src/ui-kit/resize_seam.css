@@ -1,0 +1,120 @@
+/* The seam between the plot and the inspector (blueprint section 5). */
+.scope-seam {
+  position: relative;
+  z-index: 1;
+  background: var(--scope-seam);
+}
+
+.scope-seam[data-orientation="vertical"] {
+  width: 3px;
+}
+
+.scope-seam[data-orientation="horizontal"] {
+  height: 3px;
+}
+
+/* Wider than the line, and centred on it. */
+.scope-seam-handle {
+  --reach: calc((var(--scope-grab-size) - 3px) / 2);
+  position: absolute;
+  inset: 0 calc(-1 * var(--reach));
+}
+
+.scope-seam-handle:focus-visible {
+  outline-offset: -4px;
+}
+
+.scope-seam:has(> .scope-seam-handle:is(:hover, :focus-visible, :active)) {
+  background: var(--scope-accent);
+}
+
+.scope-seam[data-collapsed="false"] > .scope-seam-handle {
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.scope-seam[data-orientation="horizontal"] > .scope-seam-handle {
+  inset: calc(-1 * var(--reach)) 0;
+}
+
+.scope-seam[data-orientation="horizontal"][data-collapsed="false"] > .scope-seam-handle {
+  cursor: row-resize;
+}
+
+.scope-seam-dots {
+  position: absolute;
+  top: 50%;
+  left: -10px;
+  width: 8px;
+  height: 42px;
+  margin-top: -21px;
+  pointer-events: none;
+  background: radial-gradient(circle, var(--scope-seam) 1.2px, transparent 1.5px) 0 0 / 4px 6px;
+}
+
+.scope-seam[data-orientation="horizontal"] > .scope-seam-dots {
+  top: -10px;
+  left: 50%;
+  width: 42px;
+  height: 8px;
+  margin: 0 0 0 -21px;
+  background-size: 6px 4px;
+}
+
+/* Inside the panel that it hides, flush with the line. */
+.scope-seam-pill {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  display: grid;
+  width: 16px;
+  height: 52px;
+  margin-top: -26px;
+  place-items: center;
+  cursor: pointer;
+  color: var(--scope-text-secondary);
+  background: var(--scope-bg-surface);
+  border-radius: 0 var(--scope-radius-control) var(--scope-radius-control) 0;
+}
+
+.scope-seam-pill:hover {
+  color: var(--scope-accent);
+}
+
+/* It drags the line too, so a finger on it must not scroll the page. */
+.scope-seam[data-collapsed="false"] > .scope-seam-pill {
+  touch-action: none;
+}
+
+/* The touch area, larger than the pill. */
+.scope-seam-pill::before {
+  position: absolute;
+  inset: -4px calc((16px - var(--scope-control-size)) / 2) -4px -3px;
+  content: "";
+}
+
+.scope-seam[data-collapsed="true"] > .scope-seam-pill {
+  right: 3px;
+  left: auto;
+  border-radius: var(--scope-radius-control) 0 0 var(--scope-radius-control);
+}
+
+.scope-seam[data-orientation="horizontal"] > .scope-seam-pill {
+  top: 3px;
+  left: 50%;
+  width: 56px;
+  height: 16px;
+  margin: 0 0 0 -28px;
+  border-radius: 0 0 var(--scope-radius-control) var(--scope-radius-control);
+}
+
+.scope-seam[data-orientation="horizontal"] > .scope-seam-pill::before {
+  inset: -3px -4px calc((16px - var(--scope-control-size)) / 2);
+}
+
+.scope-seam[data-orientation="horizontal"][data-collapsed="true"] > .scope-seam-pill {
+  top: auto;
+  right: auto;
+  bottom: 3px;
+  border-radius: var(--scope-radius-control) var(--scope-radius-control) 0 0;
+}

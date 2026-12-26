@@ -1,0 +1,67 @@
+import type { JSX } from "solid-js";
+import type { AgentLogEntry } from "../../state/index";
+import { Button, FourState, StateMessage, VirtualList } from "../../ui-kit/index";
+import { formatTime } from "../../ui-kit/plot/index";
+import { formatClock } from "../format";
+import { useWorkspace } from "../workspace_model";
+import { ListRow, ROW_HEIGHT } from "./list_row";
+
+export function AgentLogTab(): JSX.Element {
+  const ws = useWorkspace();
+  const entries = ws.app.agentLog.entries;
+  return (
+    <FourState
+      phase={entries().length > 0 ? "data" : "empty"}
+      loading=""
+      error={null}
+      empty={
+        <StateMessage title="Nothing yet">
+          When an AI agent captures or measures something, it appears here.
+        </StateMessage>
+      }
+    >
+      <div class="flex-none pt-1.5" />
+      <VirtualList label="Agent log, newest first" items={entries()} rowHeight={ROW_HEIGHT}>
+        {(entry) => (
+          <ListRow
+            title={
+              <>
+                <span class="font-mono">{formatClock(entry.timestampNs)}</span> {titleOf(entry)}
+              </>
+            }
+            subtitle={<span title={entry.summary ?? undefined}>{subtitleOf(entry)}</span>}
+          >
+            <Button
+              aria-label={`Open the capture of ${formatClock(entry.timestampNs)}`}
+              onClick={() => ws.openCapture(entry.captureId)}
+            >
+              Open
+            </Button>
+          </ListRow>
+        )}
+      </VirtualList>
+    </FourState>
+  );
+}
+
+function titleOf(entry: AgentLogEntry): string {
+  switch (entry.kind) {
+    case "capture":
+      return "Took a capture";
+    case "analysis":
+      return `Measured ${entry.tool ?? "the signal"}`;
+    case "inspection":
+      return `Looked at a part${entry.tool === null ? "" : ` (${entry.tool})`}`;
+  }
+}
+
+/** Channels and time window, for example `A, D0 · −40 µs to 30 µs`. */
+function subtitleOf(entry: AgentLogEntry): string {
+  const { window, channels } = entry;
+  const parts = [channels.join(", ")];
+  if (window !== null) {
+    const step = Math.max(1, (window.tEndNs - window.tStartNs) / 100);
+    parts.push(`${formatTime(window.tStartNs, step)} to ${formatTime(window.tEndNs, step)}`);
+  }
+  return parts.filter((part) => part !== "").join(" · ") || entry.captureId;
+}

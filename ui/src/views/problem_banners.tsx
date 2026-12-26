@@ -1,0 +1,217 @@
+import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import type { AppState, Notice } from "../state/index";
+import { Banner, Button } from "../ui-kit/index";
+import { formatCountdown } from "./format";
+import { describeFrozen, type Problem, problemFromError } from "./problems";
+import { useWorkspace, type WorkspaceModel } from "./workspace_model";
+
+function noticeProblem(app: AppState, notice: Notice): Problem {
+  const dismiss = (): void => app.device.dismissNotice(notice.id);
+  if (notice.error !== null) {
+    return { ...problemFromError(notice.id, notice.error), dismiss };
+  }
+  return notice.kind === "restart_required"
+    ? {
+        id: notice.id,
+        tone: "info",
+        title: "Restart needed.",
+        text: "Changed settings of the daemon take effect after scoped restarts.",
+        details: notice.detail,
+        dismiss,
+      }
+    : {
+        id: notice.id,
+        tone: "warning",
+        title: "Setting rejected.",
+        text: "A configuration file was changed to something scoped does not accept. The old value stays.",
+        details: notice.detail,
+        dismiss,
+      };
+}
+
+/** Most important first. */
+function collectProblems(ws: WorkspaceModel, dismissedSettings: () => string): Problem[] {
+  const { app } = ws;
+  const problems: Problem[] = [];
+  const { phase, error } = app.connection.state();
+  if (phase === "stale") {
+    problems.push({
+      id: "stale",
+      tone: "problem",
+      title: "Stale data — reconnecting...",
+      text: "The daemon does not answer, so what you see may be old.",
+      action: { label: "Try now", run: app.connection.retryNow, busy: false },
+    });
+  } else if (phase === "connecting" && error !== null) {
+    problems.push({
+      ...problemFromError("connecting", error),
+      action: { label: "Try now", run: app.connection.retryNow, busy: false },
+    });
+  } else if (phase === "live" && error !== null) {
+    problems.push(problemFromError("partial", error));
+  }
+
+  const hardware = app.device.status()?.hardware_state;
+  if (phase === "live" && ws.usbMissing()) {
+    const text = {
+      released: "Other software can use the oscilloscope now. Saved captures still open.",
+      disconnected: "No oscilloscope was found on USB. Connect it, then press Acquire USB.",
+    };
+    problems.push({
+      id: `usb-${hardware}`,
+      tone: hardware === "error" ? "problem" : "warning",
+      title: hardware === "released" ? "USB released." : "Oscilloscope not ready.",
+      text:
+        hardware === "released" || hardware === "disconnected"
+          ? text[hardware]
+          : "The oscilloscope reported an error. Reconnect the cable, then press Acquire USB.",
+      action: {
+        label: "Acquire USB",
+        run: () => void ws.acquireUsb(),
+        busy: app.pending.isPending("usb_acquire"),
+      },
+    });
+  }
+  if (phase === "live" && ws.lockedByOther()) {
+    problems.push({
+      id: "locked",
+      tone: "warning",
+      title: "Someone else is in control.",
+      text: "You can watch. Captures and settings are locked.",
+    });
+  }
+  const failure = ws.failure();
+  if (failure !== null) {
+    problems.push(failure);
+  }
+  const source = ws.source();
+  if (source.kind === "frozen" && ws.displayClass() === "5") {
+    // The view bar, which says this elsewhere, is hidden here.
+    problems.push({
+      id: "frozen",
+      tone: "info",
+      title: "Stopped.",
+      text: describeFrozen(source.reason),
+    });
+  }
+  problems.push(...app.device.notices().map((notice) => noticeProblem(app, notice)));
+  return [...problems, ...settingsProblems(app, dismissedSettings)];
+}
+
+const settingsKey = (app: AppState): string =>
+  app.ui
+    .problems()
+    .map(({ key, message }) => `${key}: ${message}`)
+    .join("\n");
+
+function settingsProblems(app: AppState, dismissed: () => string): Problem[] {
+  const key = settingsKey(app);
+  if (key === "" || key === dismissed()) {
+    return [];
+  }
+  const all = app.ui.problems();
+  // Already a sentence for the user; the other entries are details for a bug report.
+  const unknown = all.find((problem) => problem.key === "unknown_keys");
+  const others = all.filter((problem) => problem !== unknown);
+  return [
+    {
+      id: "settings",
+      tone: "warning",
+      title: "Some display settings were not used.",
+      text: [
+        unknown?.message,
+        others.length > 0 ? "The page works with the default values instead." : null,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      details:
+        others.length > 0
+          ? others.map((problem) => `${problem.key}: ${problem.message}`).join("\n")
+          : null,
+    },
+  ];
+}
+
+/** Zone F, banners. Only the first ones are open, so that they never push the plot away. */
+export function ProblemBanners(): JSX.Element {
+  const ws = useWorkspace();
+  const [showAll, setShowAll] = createSignal(false);
+  const [dismissedSettings, setDismissedSettings] = createSignal("");
+  // A problem that went away and comes back is news again.
+  createEffect(() => {
+    if (settingsKey(ws.app) === "") {
+      setDismissedSettings("");
+    }
+  });
+  const problems = createMemo(() => collectProblems(ws, dismissedSettings));
+  const ids = createMemo(() => problems().map((problem) => problem.id), undefined, {
+    equals: (a, b) => a.join("|") === b.join("|"),
+  });
+  const limit = (): number => (ws.displayClass() === "4" || ws.displayClass() === "5" ? 1 : 2);
+  const visibleIds = (): readonly string[] => (showAll() ? ids() : ids().slice(0, limit()));
+
+  return (
+    <div
+      aria-live="polite"
+      aria-relevant="additions"
+      class="scope-banners max-h-[35dvh] overflow-y-auto overscroll-contain"
+    >
+      <For each={visibleIds()}>
+        {(id) => {
+          const problem = createMemo<Problem | undefined>(
+            (before) => problems().find((candidate) => candidate.id === id) ?? before,
+          );
+          return (
+            <Show when={problem()}>
+              {(current) => (
+                <Banner
+                  tone={current().tone}
+                  title={current().title}
+                  details={current().details}
+                  actions={
+                    <>
+                      <ProblemAction problem={current()} />
+                      <Show when={ids().length > limit() && id === visibleIds().at(-1)}>
+                        <Button aria-expanded={showAll()} onClick={() => setShowAll(!showAll())}>
+                          {showAll() ? "Show fewer" : `${ids().length - limit()} more`}
+                        </Button>
+                      </Show>
+                    </>
+                  }
+                  onDismiss={
+                    id === "settings"
+                      ? () => setDismissedSettings(settingsKey(ws.app))
+                      : current().dismiss
+                  }
+                >
+                  {current().text}
+                  <Show when={id === "locked"}>
+                    {" "}
+                    <span aria-hidden="true">
+                      Time left:{" "}
+                      <span class="font-mono">
+                        {formatCountdown(ws.app.control.lease().remainingS)}
+                      </span>
+                    </span>
+                  </Show>
+                </Banner>
+              )}
+            </Show>
+          );
+        }}
+      </For>
+    </div>
+  );
+}
+
+function ProblemAction(props: { readonly problem: Problem }): JSX.Element {
+  return (
+    <Show when={props.problem.action}>
+      {(action) => (
+        <Button busy={action().busy} onClick={() => action().run()}>
+          {action().label}
+        </Button>
+      )}
+    </Show>
+  );
+}

@@ -1,0 +1,147 @@
+/*
+ * Zone A. One row when everything fits, two rows on stacked and narrow layouts, and always one row on
+ * phones held sideways. The page order stays the same, so the focus survives every change.
+ */
+.scope-top {
+  position: relative;
+  /* Above the plot and the seam, so that the menu can open over them. */
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 48px;
+  padding: 4px 14px;
+  background: var(--scope-bg-surface);
+  border-bottom: 1px solid var(--scope-border-subtle);
+}
+
+.scope-top-id,
+.scope-top-status {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.scope-top-id {
+  flex: 0 100 auto;
+  gap: 8px;
+}
+
+.scope-top-status {
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* Room for "Capture 14:02:18", so that the buttons do not move with the text. */
+.scope-top:not([data-class="4"], [data-class="5"]) .scope-top-status {
+  min-width: 124px;
+}
+
+.scope-top-run {
+  min-width: 74px;
+}
+
+.scope-top-gap {
+  flex: 1;
+}
+
+.scope-top-break,
+.scope-top-status-short {
+  display: none;
+}
+
+/* Two rows. */
+.scope-top:is([data-class="3b"], [data-class="4"]) .scope-top-break {
+  display: block;
+  flex-basis: 100%;
+}
+
+.scope-top:is([data-class="3b"], [data-class="4"]) .scope-top-filter {
+  margin-left: -8px;
+}
+
+@container workspace (width < 1180px) {
+  .scope-top[data-class="3a"] .scope-top-break {
+    display: block;
+    flex-basis: 100%;
+  }
+
+  .scope-top[data-class="3a"] .scope-top-filter {
+    margin-left: -8px;
+  }
+}
+
+/* Phones. */
+.scope-top:is([data-class="4"], [data-class="5"]) {
+  gap: 0 6px;
+  padding: 4px 6px 4px 12px;
+}
+
+.scope-top:is([data-class="4"], [data-class="5"])
+  :is(.scope-top-mode, .scope-top-long, .scope-top-status-long) {
+  display: none;
+}
+
+.scope-top:is([data-class="4"], [data-class="5"]) .scope-top-status-short {
+  display: block;
+}
+
+.scope-top[data-class="4"] {
+  --segment-min: 44px;
+}
+
+.scope-top[data-class="4"] .scope-top-id {
+  flex: 1 100 0;
+}
+
+.scope-top[data-class="4"] .scope-top-gap-1 {
+  display: none;
+}
+
+/* Phones held sideways: one row. What does not fit is in the menu. */
+.scope-top[data-class="5"] {
+  flex-wrap: nowrap;
+  min-height: 0;
+  padding-block: 2px;
+}
+
+.scope-top[data-class="5"] .scope-top-gap-1 {
+  display: none;
+}
+
+@container workspace (width < 920px) {
+  .scope-top[data-class="5"] .scope-top-filter {
+    display: none;
+  }
+}
+
+@container workspace (width < 760px) {
+  .scope-top[data-class="5"] .scope-top-control {
+    display: none;
+  }
+}
+
+@container workspace (width < 390px) {
+  .scope-top-id > svg {
+    display: none;
+  }
+
+  .scope-top-run {
+    width: var(--scope-control-size);
+    min-width: 0;
+    padding: 0;
+  }
+
+  .scope-top-run-text {
+    display: none;
+  }
+}
+
+/* The narrowest phones: the name stays for screen readers. */
+@container workspace (width < 345px) {
+  .scope-top-id > h1 {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}

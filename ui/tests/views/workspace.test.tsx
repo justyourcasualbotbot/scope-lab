@@ -1,0 +1,507 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiError, deferred, previewFrame, uiConfig } from "../contract/fakes";
+import {
+  button,
+  captureResponse,
+  hasButton,
+  openPage,
+  plot,
+  press,
+  serveCapture,
+  setSize,
+  settle,
+  status,
+  text,
+  wait,
+} from "./app_page";
+
+vi.mock("../../src/ui-kit/plot/index", () => import("./plot_stub"));
+
+type Page = Awaited<ReturnType<typeof openPage>>;
+let page: Page;
+
+const open = async (options?: Parameters<typeof openPage>[0]): Promise<Page> => {
+  page = await openPage(options);
+  return page;
+};
+
+/** One live frame on channel A with a swing of `counts`. */
+function sendFrame(counts = 0): void {
+  const buffer = previewFrame(1);
+  const view = new DataView(buffer);
+  view.setFloat32(40, 0.001, true);
+  view.setInt16(40 + 16 + 2, counts, true);
+  page.sockets.current.binary(buffer);
+  page.draw();
+}
+
+async function run(): Promise<void> {
+  await press("Run", "header");
+  sendFrame();
+  await settle();
+}
+
+const lease = (holder: string) => ({
+  lease: { mode: "manual", holder_id: holder, remaining_s: 240 },
+});
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+});
+afterEach(() => {
+  page.dispose();
+  vi.useRealTimers();
+});
+
+describe("live view", () => {
+  it("offers Run and Single at first, then shows frames with the lanes of the configuration", async () => {
+    await open();
+    expect(text("main")).toContain("No signal yet");
+    expect(plot.frame).toBeNull();
+
+    await run();
+    expect(status()).toBe("Live");
+    expect(text("main")).not.toContain("No signal yet");
+    expect(plot.frame?.binCount).toBe(2);
+    expect(plot.lanes().analog).toEqual([
+      { channel: "A", tag: "A 10x ±2 V", minVolts: -20, maxVolts: 20 },
+    ]);
+    expect(plot.lanes().digital).toHaveLength(8);
+    await press("Analog");
+    expect(plot.lanes().digital).toHaveLength(0);
+  });
+
+  it("shows the time per division that the plot reports", async () => {
+    await open();
+    const view = (): string => text('[aria-label="View"]');
+    expect(view()).not.toContain("/ div");
+    plot.setGridStep(50_000);
+    expect(view()).toContain("50 µs / div");
+    plot.setGridStep(null);
+    expect(view()).not.toContain("/ div");
+  });
+
+  it("updates the readings about four times per second, not per frame", async () => {
+    await open();
+    await run();
+    await wait(250);
+    const chip = (): string => text('[aria-label="Readings"] li');
+    const before = chip();
+    sendFrame(2500);
+    await wait(100);
+    expect(plot.frames.length).toBeGreaterThan(1);
+    expect(chip()).toBe(before);
+    await wait(200);
+    expect(chip()).toBe("A 10x: 2.50 Vpp");
+  });
+
+  it("Stop shows the capture it took", async () => {
+    await open();
+    serveCapture(page, "cap-9");
+    const answer = deferred();
+    page.daemon.routes["POST /api/v1/capture"] = () => answer.promise;
+    await run();
+    plot.frames.length = 1;
+    await press("Stop");
+    // The last frame stays on screen until the capture is there.
+    expect(plot.frames).toHaveLength(1);
+    answer.resolve({ body: captureResponse("cap-9") });
+    await settle();
+    expect(page.daemon.last("POST /api/v1/capture").body?.["persist"]).toBe(false);
+    expect(plot.frame?.binCount).toBe(3);
+    expect(text("main")).not.toContain("not a capture");
+  });
+
+  it("Stop keeps the last frame and says why when someone else is in control", async () => {
+    await open();
+    await run();
+    page.sockets.current.event("lease.changed", lease("someone"));
+    await settle();
+    expect(button("Single", "header").disabled).toBe(true);
+    await press("Stop");
+    expect(plot.frame?.binCount).toBe(2);
+    expect(page.daemon.count("POST /api/v1/capture")).toBe(0);
+    expect(text("main")).toContain(
+      "This is the last live picture, not a capture, because someone else is in control.",
+    );
+  });
+});
+
+describe("Single", () => {
+  it("becomes Cancel while it waits, but a double click does not cancel", async () => {
+    await open();
+    const answer = deferred();
+    page.daemon.routes["POST /api/v1/capture"] = () => answer.promise;
+    page.daemon.routes["POST /api/v1/capture/cancel"] = () => ({
+      body: { request_id: "r", accepted: true },
+    });
+    await press("Single", "header");
+    await press("Single", "header");
+    expect(page.daemon.count("POST /api/v1/capture/cancel")).toBe(0);
+
+    await wait(300);
+    expect(status()).toBe("Waiting for trigger");
+    await press("Cancel", "header");
+    expect(page.daemon.last("POST /api/v1/capture/cancel").body?.["request_id"]).toBe(
+      page.daemon.last("POST /api/v1/capture").body?.["request_id"],
+    );
+    answer.resolve(apiError("CaptureAborted", 499));
+    await settle();
+    expect(hasButton("Single", "header")).toBe(true);
+    // The user asked for it, so it is not a problem.
+    expect(text(".scope-banners")).toBe("");
+  });
+
+  it("opens the capture under its own address", async () => {
+    await open();
+    serveCapture(page, "cap-7");
+    page.daemon.routes["POST /api/v1/capture"] = () => ({ body: captureResponse("cap-7") });
+    await press("Single", "header");
+    expect(location.pathname).toBe("/captures/cap-7");
+    expect(status()).toMatch(/^Capture \d\d:\d\d:\d\d$/);
+    expect(plot.frame?.binCount).toBe(3);
+    expect(plot.mounts).toBe(1);
+  });
+});
+
+describe("captures by address", () => {
+  it("stops the preview while a capture is open, and Run goes back to the live view", async () => {
+    await open();
+    serveCapture(page, "cap-7");
+    page.daemon.routes["POST /api/v1/capture"] = () => ({ body: captureResponse("cap-7") });
+    await run();
+    const sent = (): unknown[] => page.sockets.current.sent;
+    await press("Single", "header");
+    expect(location.pathname).toBe("/captures/cap-7");
+    expect(sent().at(-1)).toEqual({ type: "subscribe", preview_enabled: false });
+    // Only the capture of Single: pausing takes none.
+    expect(page.daemon.count("POST /api/v1/capture")).toBe(1);
+
+    await press("Run", "header");
+    expect(location.pathname).toBe("/");
+    expect(sent().at(-1)).toEqual({ type: "subscribe", preview_enabled: true });
+    sendFrame();
+    await settle();
+    expect(status()).toBe("Live");
+    expect(plot.frame?.binCount).toBe(2);
+  });
+
+  it("explains an unknown capture and leads back", async () => {
+    const gone = () => apiError("CaptureNotFound", 404);
+    await open({
+      path: "/captures/cap-gone",
+      prepare: ({ daemon }) => {
+        daemon.routes["GET /api/v1/captures/cap-gone"] = gone;
+        daemon.routes["GET /api/v1/captures/cap-gone/envelope"] = gone;
+      },
+    });
+    expect(text("main")).toContain("Capture not found");
+    await press("Back to live view");
+    expect(location.pathname).toBe("/");
+    expect(text("main")).toContain("No signal yet");
+  });
+});
+
+/** What the browser's Back button does. */
+async function goTo(path: string): Promise<void> {
+  window.history.replaceState(null, "", path);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await settle();
+}
+
+describe("from one capture to another", () => {
+  it("shows nothing of the first one, and can go back to it", async () => {
+    await open({
+      path: "/captures/cap-7",
+      prepare: (prepared) => {
+        serveCapture(prepared, "cap-7");
+      },
+    });
+    const readings = (): string => text('[aria-label="Readings"]');
+    expect(status()).toMatch(/^Capture \d/);
+    expect(readings()).toContain("Vpp");
+    const slow = deferred();
+    page.daemon.routes["GET /api/v1/captures/cap-gone"] = () => slow.promise;
+    page.daemon.routes["GET /api/v1/captures/cap-gone/envelope"] = () => slow.promise;
+    document.querySelector<HTMLElement>('[data-tab="json"]')?.click();
+    await goTo("/captures/cap-gone");
+    const nothingOfTheFirst = (): void => {
+      expect(readings()).not.toContain("Vpp");
+      expect(text(".scope-inspector")).not.toContain("cap-7");
+      expect(plot.frame).toBeNull();
+    };
+    expect(status()).toBe("Loading");
+    nothingOfTheFirst();
+    slow.resolve(apiError("CaptureNotFound", 404));
+    await settle();
+    expect(status()).toBe("No capture");
+    nothingOfTheFirst();
+
+    await goTo("/captures/cap-7");
+    expect(status()).toMatch(/^Capture \d/);
+    expect(text("main")).not.toContain("Capture not found");
+    expect(plot.frame?.binCount).toBe(3);
+  });
+
+  it("asks for the details of a capture once", async () => {
+    await open({
+      path: "/captures/cap-7",
+      prepare: (prepared) => {
+        serveCapture(prepared, "cap-7");
+      },
+    });
+    expect(page.daemon.count("GET /api/v1/captures/cap-7")).toBe(1);
+    expect(plot.frame?.binCount).toBe(3);
+  });
+});
+
+describe("Back", () => {
+  /** Like Open in the Captures tab, whose virtual list has no rows in the test DOM. */
+  const openFromList = async (): Promise<void> => {
+    serveCapture(page, "cap-1");
+    await goTo("/captures/cap-1");
+  };
+  const subscribed = (): unknown => page.sockets.current.sent.at(-1);
+
+  it("runs the live view again if a capture was opened from it", async () => {
+    await open();
+    await run();
+    await openFromList();
+    expect(subscribed()).toEqual({ type: "subscribe", preview_enabled: false });
+    await goTo("/");
+    expect(subscribed()).toEqual({ type: "subscribe", preview_enabled: true });
+    expect(status()).toBe("Live");
+  });
+
+  it("stays stopped after Stop", async () => {
+    await open();
+    serveCapture(page, "cap-9");
+    page.daemon.routes["POST /api/v1/capture"] = () => ({ body: captureResponse("cap-9") });
+    await run();
+    await press("Stop");
+    await openFromList();
+    await goTo("/");
+    expect(status()).toBe("Stopped");
+  });
+
+  it("stays stopped after Single, also when a capture was open before", async () => {
+    await open();
+    serveCapture(page, "cap-7");
+    page.daemon.routes["POST /api/v1/capture"] = () => ({ body: captureResponse("cap-7") });
+    await run();
+    await openFromList();
+    await press("Single", "header");
+    expect(location.pathname).toBe("/captures/cap-7");
+    await goTo("/");
+    expect(status()).toBe("Stopped");
+  });
+});
+
+describe("the ... menu", () => {
+  it("keeps the focus while the lease counts down and while entries change", async () => {
+    await open({ size: [360, 800] });
+    page.sockets.current.event("lease.changed", lease(page.app.control.holderId));
+    await settle();
+    await press("More", "header");
+    const entry = (name: string): HTMLButtonElement => button(name, '[role="menu"]');
+    const theme = entry("Light or dark theme");
+    theme.focus();
+    await wait(2500);
+    expect(document.activeElement).toBe(theme);
+    page.sockets.current.event("hardware.released", {});
+    await settle();
+    expect(entry("Acquire USB").disabled).toBe(false);
+    expect(document.activeElement).toBe(theme);
+  });
+});
+
+describe("inspector", () => {
+  it("grows to half of an enlarged window, and keeps nothing per resize step", async () => {
+    await open({ size: [1700, 900] });
+    page.page.resize(1700, 900);
+    await settle();
+    setSize(2400, 900);
+    page.page.resize(2400, 900);
+    await settle();
+    const seam = document.querySelector<HTMLElement>('[role="separator"]');
+    expect(seam?.getAttribute("aria-valuemax")).toBe("1200");
+    // Solid warns about a computation that nothing will ever dispose.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    seam?.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await settle();
+    expect(seam?.getAttribute("aria-valuenow")).toBe("1200");
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("has the Close button of the drawer before the tab content", async () => {
+    await open({ size: [1000, 700] });
+    await press("Inspector", "header");
+    const close = button("Close inspector");
+    const panel = document.querySelector('[role="tabpanel"]') as HTMLElement;
+    expect(panel.contains(close)).toBe(false);
+    expect(close.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  });
+});
+
+describe("Release USB", () => {
+  it("asks first", async () => {
+    await open();
+    page.daemon.routes["POST /api/v1/hardware/release"] = () => ({
+      body: { hardware_state: "released", released: true, message: "" },
+    });
+    const sent = (): number => page.daemon.count("POST /api/v1/hardware/release");
+    await press("Release USB", "header");
+    await press("Cancel", "dialog");
+    expect(sent()).toBe(0);
+
+    await press("Release USB", "header");
+    await press("Release USB", "dialog");
+    expect(sent()).toBe(1);
+    expect(text(".scope-banners")).toContain("USB released.");
+    expect(hasButton("Acquire USB", ".scope-banners")).toBe(true);
+  });
+});
+
+describe("resizing", () => {
+  it("keeps the plot, the open tab, and the focus through every display class", async () => {
+    await open();
+    await run();
+    const tab = (): HTMLElement | null => document.querySelector('[data-tab="captures"]');
+    tab()?.click();
+    tab()?.focus();
+    const seen: (string | undefined)[] = [];
+    for (const [width, height] of [
+      [1300, 800],
+      [1000, 700],
+      [700, 900],
+      [360, 800],
+      [800, 400],
+      [1600, 900],
+    ] as const) {
+      setSize(width, height);
+      await settle();
+      const workspace = document.querySelector<HTMLElement>(".scope-workspace");
+      seen.push(workspace?.dataset["class"]);
+      expect(document.querySelector<HTMLElement>(".scope-inspector")?.hidden).toBe(false);
+      expect(document.activeElement).toBe(tab());
+      expect(tab()?.getAttribute("aria-selected")).toBe("true");
+    }
+    expect(seen).toEqual(["2", "3a", "3b", "4", "5", "1"]);
+    expect(plot.mounts).toBe(1);
+  });
+});
+
+describe("problems", () => {
+  it("shows an error code that this build does not know, with what a bug report needs", async () => {
+    await open();
+    page.daemon.routes["POST /api/v1/capture"] = () => apiError("BrandNewError", 500);
+    await press("Single", "header");
+    expect(text(".scope-banners")).toContain("Something went wrong.");
+    expect(text(".scope-banners details")).toContain("Code: BrandNewError");
+    expect(text(".scope-banners details")).toContain("Correlation ID: c");
+    await press("Dismiss");
+    expect(text(".scope-banners")).toBe("");
+  });
+
+  it("marks the picture as old while reconnecting", async () => {
+    await open();
+    await run();
+    page.daemon.routes["GET /api/v1/status"] = () => Promise.reject(new TypeError("offline"));
+    page.sockets.current.drop();
+    await settle();
+    expect(text(".scope-banners")).toContain("Stale data — reconnecting...");
+    expect(text("main")).toContain("Old data");
+    expect(plot.frame?.binCount).toBe(2);
+  });
+
+  it("says when display settings were not usable", async () => {
+    await open({
+      prepare: ({ daemon }) => {
+        daemon.routes["GET /api/v1/ui-config"] = () => ({
+          body: { ...uiConfig(), theme: "purple" },
+        });
+      },
+    });
+    expect(text(".scope-banners")).toContain("Some display settings were not used.");
+    expect(document.documentElement.dataset["theme"]).toBe("dark");
+  });
+
+  it("names unknown ui.json keys and follows a live edit of the file", async () => {
+    let unknown = ["colour"];
+    await open({
+      prepare: ({ daemon }) => {
+        daemon.routes["GET /api/v1/ui-config"] = () => ({
+          body: { ...uiConfig(), unknown_keys: unknown },
+        });
+      },
+    });
+    const banner = "config/ui.json has settings that scoped does not know: colour.";
+    const edit = async (keys: string[]): Promise<void> => {
+      unknown = keys;
+      page.sockets.current.event("config.changed", { target: "ui" });
+      await settle();
+    };
+    expect(text(".scope-banners")).toContain(banner);
+    await edit([]);
+    expect(text(".scope-banners")).toBe("");
+    await edit(["colour"]);
+    await press("Dismiss");
+    expect(text(".scope-banners")).toBe("");
+    // Gone and back again is news again.
+    await edit([]);
+    await edit(["colour"]);
+    expect(text(".scope-banners")).toContain(banner);
+  });
+
+  it("shows a page with a way out when a view crashes", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await open({
+      prepare: (prepared) => {
+        // A configuration that no daemon would send.
+        prepared.daemon.routes["GET /api/v1/config"] = () => ({
+          body: { config_revision: 1, config: { channels: 5 } },
+        });
+      },
+    });
+    expect(text()).toContain("This page stopped working");
+    expect(hasButton("Reload")).toBe(true);
+    log.mockRestore();
+  });
+});
+
+describe("token dialog", () => {
+  async function submit(token: string): Promise<void> {
+    const input = document.querySelector<HTMLInputElement>("dialog input");
+    if (input === null) {
+      throw new Error("no token dialog");
+    }
+    input.value = token;
+    input.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+  }
+
+  it("asks again after a wrong token, and never stores or shows it", async () => {
+    const store = vi.spyOn(Storage.prototype, "setItem");
+    await open({
+      prepare: ({ daemon }) => {
+        daemon.token = "s3cret-token";
+      },
+    });
+    expect(document.querySelector("dialog input")?.getAttribute("type")).toBe("password");
+    await submit("wrong-token");
+    expect(text("dialog [role=alert]")).toContain("This token is wrong.");
+
+    await submit("s3cret-token");
+    page.sockets.current.hello();
+    await settle();
+    expect(document.querySelector("dialog")).toBeNull();
+    expect(status()).toBe("Stopped");
+    const written = JSON.stringify([store.mock.calls, page.storage.writes, { ...sessionStorage }]);
+    expect(written).not.toMatch(/(s3cret|wrong)-token/);
+    expect(location.href + document.body.innerHTML).not.toContain("s3cret-token");
+    store.mockRestore();
+  });
+});
