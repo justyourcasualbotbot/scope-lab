@@ -3,7 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests/e2e",
   globalSetup: "./tests/e2e/support/harness_server.ts",
-  globalTimeout: 120_000,
+  // The suite takes about a minute; shared CI machines are slower.
+  globalTimeout: process.env["CI"] ? 300_000 : 120_000,
   timeout: 30_000,
   // Frame times are only meaningful when nothing else runs.
   workers: 1,

@@ -16,11 +16,19 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 
 | `transport.mode` | Listeners & Security Posture | Auth Requirement |
 |---|---|---|
-| `local` *(default)* | Loopback HTTP/WS (`127.0.0.1:20700`) + `0660` UDS (`/run/scoped/scoped.sock`, fallback `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`). `Host`/`Origin` validated against `allowed_origins`. | Off on UDS (`0660` POSIX permissions); **optional** on HTTP/WS if `SCOPED_API_TOKEN` is set in daemon environment. |
-| `lan` | Configurable LAN/VPN bind (`bind_host:http_port`). **Fail-closed startup:** `scoped` refuses to start with `TransportErrorCode::InvalidTransportConfig` unless `SCOPED_API_TOKEN` is set **AND** either native OpenSSL TLS (`tls_enabled: true` + `tls_cert_path` + `tls_key_path`) or `behind_tls_proxy: true` is configured. Optional `allowed_cidrs` peer filtering + `Host`/`Origin` allowlist. | **Mandatory** on all HTTP/WS endpoints (`Authorization: Bearer <token>` via constant-time `CRYPTO_memcmp`). UDS remains local-only `0660`. |
+| `local` *(default)* | Loopback HTTP/WS (`127.0.0.1:20700`) + `0660` UDS (`/run/scoped/scoped.sock`, fallback `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`). `Host` must be a loopback name (any port) or a name from `allowed_origins`; `Origin` see below. | Off on UDS (`0660` POSIX permissions); **optional** on HTTP/WS if `SCOPED_API_TOKEN` is set in daemon environment. |
+| `lan` | Configurable LAN/VPN bind (`bind_host:http_port`). **Fail-closed startup:** `scoped` refuses to start with `TransportErrorCode::InvalidTransportConfig` unless `SCOPED_API_TOKEN` is set **AND** either native OpenSSL TLS (`tls_enabled: true` + `tls_cert_path` + `tls_key_path`) or `behind_tls_proxy: true` is configured. Optional `allowed_cidrs` peer filtering. `Host` must be `bind_host` or a name from `allowed_origins`; `Origin` see below. | **Mandatory** on all HTTP/WS endpoints (`Authorization: Bearer <token>` via constant-time `CRYPTO_memcmp`). UDS remains local-only `0660`. |
 | `relay_client` | Post-MVP outbound `wss://` relay seam. Returns `TransportErrorCode::UnsupportedTransportMode` during MVP Phases 0–5. | Outbound mTLS/Bearer (post-MVP). |
 
 The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser UI, and it skips the `Host`, `Origin`, and `allowed_cidrs` checks.
+
+### `Host` and `Origin`
+Both are checked on every TCP request, including static files and the WebSocket upgrade. A refused request gets `403 ForbiddenOrigin`.
+
+- `Host` is checked first and stops DNS rebinding: a foreign name that points at this machine is refused. A missing, malformed or repeated `Host` is refused too.
+- `Origin` may be absent (`scope-cli`, `curl`). Otherwise it must be listed in `allowed_origins`, or be the page's own origin: scheme, host and port match the address in `Host`. This is why the page also works through a forwarded port such as `http://127.0.0.1:8080`.
+- The scheme must be `https` with `tls_enabled` or `behind_tls_proxy`, otherwise `http`. A missing port means `443` or `80`. `localhost` and `127.0.0.1` are different origins. `Origin: null` is always refused.
+- A proxy that changes `Host` needs its public address in `allowed_origins`.
 
 ### WebSocket Auth (`ws-ticket`) Rule
 - Long-lived Bearer tokens **must never** appear in URL query strings or browser `localStorage`.
@@ -39,6 +47,8 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
 | Any other existing file, and `/index.html` | the file | `no-cache` |
 | Any other path, such as `/captures/abc` | `index.html` (SPA route) | `no-cache` |
 
+Every response carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`, so no website can show the page in a frame.
+
 API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files are served as `font/woff2`.
 
 ### Request Body & Path Safety
@@ -56,9 +66,9 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 | `GET /api/v1/capabilities` | Per mode | Yes | — | `CapabilitiesResponse` | `GetCapabilities` + `GetAcquisitionLimits` + `ListPlugins` | — |
 | `GET /api/v1/config` | Per mode | Yes | — | `HardwareConfigResponse` | `GetHardwareStatus` / active config | — |
 | `PUT /api/v1/config` (`?dry_run=true`) | Per mode | With `expected_config_revision` | `UpdateHardwareConfigRequest` | `UpdateHardwareConfigResponse` | `ValidateHardwareConfig` / `ApplyHardwareConfig` | `hardware.config_applied` (when `!dry_run`) |
-| `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` |
+| `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` or, if saving fails, `capture.failed` with `capture_id` |
 | `POST /api/v1/capture/cancel` | Per mode | Yes | `CancelCaptureRequest` | `CancelCaptureResponse` | `CancelCapture` | `capture.failed` (`CaptureAborted`) |
-| `GET /api/v1/captures` | Per mode | Yes | — | `CaptureListResponse` | `ListCaptures` | — |
+| `GET /api/v1/captures` | Per mode | Yes | Query: `limit` (`1` to `10000`): only the newest entries. Without it, all. Newest first | `CaptureListResponse` | `ListCaptures` | — |
 | `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
 | `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `transitions=true`, `source=ui\|agent`, `source_tool` (name shown in `agent.inspection_recorded`) | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
 | `GET /api/v1/captures/{id}/raw` | Per mode | Yes | Query: `part=bin\|json` (`RawDownloadQuery`) | `application/octet-stream` (`part=bin`) or `CaptureRawSidecar` (`part=json`) | `OpenCaptureRawStream` | — |
@@ -125,6 +135,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 - Acquiring `manual` via `POST /api/v1/lock` (`action: "acquire"`) grants exclusive write control to `holder_id` (optionally tied to `ws_client_id`).
 - While `manual` is active, foreign mutating `PUT /api/v1/config` or `POST /api/v1/capture` requests fail fast with `409 Conflict` (`HardwareErrorCode::ManualLockActive`).
 - Automatic expiry reverts `manual` → `observe` after `manual_lock_idle_timeout_s` (`300 s`, CI `5 s`) of inactivity, or `ws_disconnect_grace_s` (`15 s`, CI `2 s`) after the lock-holding WS client disconnects.
+- `lease.changed` is also sent when the holder renews the lease (`reason: "renewed"`), directly or through a change or capture. A renewal is announced only if it moves the end by at least `1 s`, so there is at most one per second.
 - `LeaseStatus.acquired_at_ns` and `expires_at_ns` are Unix time in nanoseconds; use `remaining_s` when the client clock may differ from the daemon's.
 - `POST /api/v1/lock/force-release` allows admin recovery over UDS or with a valid `SCOPED_API_TOKEN`.
 
@@ -164,6 +175,10 @@ Every server-to-client text frame conforms to `WsServerEvent`:
   }
 }
 ```
+
+`capture.failed` has two meanings:
+- Without `capture_id`: the capture did not happen.
+- With `capture_id` and the error `PersistenceFailed`: the capture succeeded, `capture.ready` was sent before, but it could not be saved. It stays in memory only, until newer captures replace it. `request_id` is present if the request had one. Do not treat the capture request as failed.
 
 `analysis.completed` also carries:
 - `t_start_ns`, `t_end_ns`: the window that was analysed (the whole capture when the request gave none).

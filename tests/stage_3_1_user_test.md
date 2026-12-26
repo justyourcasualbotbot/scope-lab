@@ -78,6 +78,14 @@ start
 - [ ] Without a reload the banner disappears and the live view continues.
 - [ ] The page now shows the start configuration, because `scoped` does not keep applied settings across restarts.
 
+Use the page through another local port, as over SSH:
+
+```bash
+ssh -N -L 8080:127.0.0.1:$PORT localhost   # or another tunnel or TCP proxy
+```
+
+- [ ] `http://127.0.0.1:8080` works like the direct address, in Chromium and Firefox.
+
 ---
 
 ## 3. Several Users
@@ -93,13 +101,17 @@ Open the page in a second window. Then:
 
 ---
 
-## 4. Settings File
+## 4. Settings File and Storage
 
 With the page open, edit `$S/config/ui.json`:
 
 - [ ] `"theme": "light"` changes the open page, unless you chose a theme in this browser before.
 - [ ] An extra key such as `"colour": "red"` shows a banner that names it. Removing the key removes the banner.
 - [ ] A broken value such as `"stream_max_fps": "fast"` never breaks the page.
+
+Make the capture folder read-only (`chmod 500 "$S/var/captures"`), take a **Single**, then undo it with `chmod 700`:
+
+- [ ] A banner says that the capture could not be saved, and the list marks it, also after a reload.
 
 ---
 

@@ -9,12 +9,12 @@ export type CaptureEntry = ApiWire.CaptureListItem;
 
 export interface Notice {
   readonly id: string;
-  readonly kind: "stream_error" | "restart_required" | "config_rejected";
+  readonly kind: "stream_error" | "restart_required" | "config_rejected" | "not_saved";
   readonly detail: string;
   readonly error: CommonWire.ApiError | null;
 }
 
-const MAX_CAPTURES = 2000;
+export const MAX_CAPTURES = 2000;
 const MAX_METADATA = 200;
 const MAX_NOTICES = 20;
 
@@ -29,6 +29,9 @@ export function createProjectionStore() {
   const [captures, setCaptures] = createSignal<readonly CaptureEntry[]>([]);
   const [notices, setNotices] = createSignal<readonly Notice[]>([]);
   const metadata = new Map<string, CommonWire.SampleMetadata>();
+  /** Captures that Stop made in this tab, only to show a still picture. */
+  const [stopCaptures, setStopCaptures] = createSignal<ReadonlySet<string>>(new Set());
+  let stopPending = false;
   let noticeSequence = 0;
 
   function patchStatus(change: Partial<DaemonStatus>): void {
@@ -74,10 +77,18 @@ export function createProjectionStore() {
     );
   }
 
+  function hideStopCapture(captureId: string): void {
+    setStopCaptures((current) => new Set(current).add(captureId));
+  }
+
   function addNotice(kind: Notice["kind"], detail: string, error: Notice["error"] = null): void {
     noticeSequence += 1;
-    const notice = { id: `notice-${noticeSequence}`, kind, detail, error };
-    setNotices((current) => [notice, ...current].slice(0, MAX_NOTICES));
+    // A full disk fails every capture: one banner says it, not one for each.
+    const id = kind === "not_saved" ? "not-saved" : `notice-${noticeSequence}`;
+    const notice = { id, kind, detail, error };
+    setNotices((current) =>
+      [notice, ...current.filter((other) => other.id !== id)].slice(0, MAX_NOTICES),
+    );
   }
 
   function applyCaptureReady(payload: {
@@ -90,6 +101,10 @@ export function createProjectionStore() {
   }): void {
     const { metadata: sample } = payload;
     rememberMetadata(sample);
+    // The event can overtake the answer to Stop, which names its capture.
+    if (stopPending && payload.temporary && payload.source === "ui") {
+      hideStopCapture(payload.capture_id);
+    }
     const entry: CaptureEntry = {
       capture_id: payload.capture_id,
       captured_at_ns: sample.captured_at_ns,
@@ -139,6 +154,12 @@ export function createProjectionStore() {
       case "capture.persisted":
         updateCapture(event.payload.capture_id, { persisted: true, temporary: false });
         break;
+      case "capture.failed":
+        // With an ID the capture exists, in memory only. Without one nothing was captured.
+        if (event.payload.capture_id !== undefined) {
+          updateCapture(event.payload.capture_id, { persisted: false, temporary: true });
+        }
+        break;
       default:
         break;
     }
@@ -150,6 +171,11 @@ export function createProjectionStore() {
       addNotice("restart_required", event.payload.fields.join(", "));
     } else if (event.type === "config.rejected") {
       addNotice("config_rejected", `${event.payload.field_path}: ${event.payload.reason}`);
+    } else if (event.type === "capture.failed") {
+      // Other failures belong to whoever asked for the capture.
+      if (event.payload.error.code === "PersistenceFailed") {
+        addNotice("not_saved", event.payload.capture_id ?? "", event.payload.error);
+      }
     } else if (event.type === "error") {
       addNotice("stream_error", event.payload.error.message, event.payload.error);
     }
@@ -161,9 +187,24 @@ export function createProjectionStore() {
     config,
     captures,
     notices,
-    /** Captures to list: temporary ones are hidden unless an agent made them. */
-    visibleCaptures: (): readonly CaptureEntry[] =>
-      captures().filter((item) => !item.temporary || item.source === "agent"),
+    /**
+     * Captures to list: all but those that Stop made here. After a reload they are listed too,
+     * as not saved: the daemon lists them like captures it failed to save.
+     */
+    visibleCaptures: (): readonly CaptureEntry[] => {
+      const hidden = stopCaptures();
+      return captures().filter((item) => !hidden.has(item.capture_id));
+    },
+    /** Around the capture of Stop; `captureId` is null when it failed. */
+    beginStopCapture(): void {
+      stopPending = true;
+    },
+    endStopCapture(captureId: string | null): void {
+      stopPending = false;
+      if (captureId !== null) {
+        hideStopCapture(captureId);
+      }
+    },
     applyStatus(response: ApiWire.StatusResponse): void {
       const { lease: _lease, control_mode: _mode, ...rest } = response;
       setStatus(rest);

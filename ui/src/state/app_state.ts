@@ -23,6 +23,7 @@ import { createFrameMailbox, type FrameSource } from "./frame_mailbox";
 import { createLease } from "./lease";
 import { createLiveControl } from "./live";
 import { createPendingCommands } from "./pending_commands";
+import { createPreviewWatch } from "./preview_watch";
 import { createProjectionStore } from "./projection_store";
 import { createUiSettings } from "./ui_config";
 import { createViewSettings } from "./view_settings";
@@ -95,10 +96,25 @@ export function createAppState(deps: AppStateDeps = {}) {
     defaultTimeoutMs: () => view.settings().singleTimeoutMs,
     delay: (ms) => new Promise((resolve) => timers.setTimeout(resolve, ms)),
   });
+  const watch = createPreviewWatch({
+    timers,
+    received: () => mailbox.stats().received,
+    paused: () => {
+      const hardware = projections.status()?.hardware_state;
+      // Also a capture of somebody else holds the preview back.
+      const busy = hardware !== undefined && hardware !== "idle" && hardware !== "previewing";
+      return !online() || capture.active() !== null || busy;
+    },
+    config: () => projections.config()?.config,
+    check: () => connection.retryNow(),
+  });
   const live = createLiveControl({
     mailbox,
     capture,
-    setPreview: (enabled) => connection.setPreview(enabled),
+    setPreview: (enabled) => {
+      connection.setPreview(enabled);
+      watch.setRunning(enabled);
+    },
     lease: lease.view,
     online,
   });
@@ -106,6 +122,7 @@ export function createAppState(deps: AppStateDeps = {}) {
     http,
     pending,
     projections,
+    timers,
     replayed: (load, apply, repeats) => connection.replayed(load, apply, repeats),
   });
 
@@ -128,9 +145,6 @@ export function createAppState(deps: AppStateDeps = {}) {
     if (snapshot.config !== null) {
       projections.resetConfig(snapshot.config);
     }
-    if (snapshot.captures !== null) {
-      projections.replaceCaptures(snapshot.captures);
-    }
   }
 
   const connection = createConnection({
@@ -141,6 +155,14 @@ export function createAppState(deps: AppStateDeps = {}) {
     random: deps.random,
     hooks: {
       applySnapshot,
+      applyResources({ capabilities, config }) {
+        if (capabilities !== null) {
+          projections.setCapabilities(capabilities);
+        }
+        if (config !== null) {
+          projections.applyConfig(config);
+        }
+      },
       applyEvent(event) {
         if (event.type === "lease.changed") {
           lease.apply(event.payload.lease);
@@ -150,6 +172,10 @@ export function createAppState(deps: AppStateDeps = {}) {
       recordEvent(event) {
         agentLog.record(event);
         projections.recordNotice(event);
+        // Saving a capture can delete the oldest ones, and no event says that.
+        if (event.type === "capture.persisted") {
+          captures.refreshSoon();
+        }
         if (event.type === "config.rejected" && event.payload.target === "ui") {
           uiSettings.reportRejectedConfig(event.payload.field_path, event.payload.reason);
         }
@@ -159,6 +185,7 @@ export function createAppState(deps: AppStateDeps = {}) {
         applyUiSettings();
       },
       onFrame: live.onFrame,
+      onConnected: () => void captures.refresh(),
       onLive: lease.afterReconnect,
     },
   });
@@ -192,6 +219,7 @@ export function createAppState(deps: AppStateDeps = {}) {
         stop();
       }
       connection.dispose();
+      watch.setRunning(false);
       pending.abortAll();
       captures.dispose();
       lease.dispose();
@@ -226,6 +254,8 @@ export function createAppState(deps: AppStateDeps = {}) {
       run: live.run,
       stop: live.stop,
       pause: live.pause,
+      /** Why the running preview stands still, if it does. */
+      quiet: watch.quiet,
       frames,
     },
     capture,

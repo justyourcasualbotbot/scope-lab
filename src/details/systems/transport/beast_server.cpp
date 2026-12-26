@@ -500,7 +500,7 @@ struct BeastServer::Impl {
           .method = std::string_view(method_sv.data(), method_sv.size()),
           .path = raw_path,
           .remote_ip = remote_ip_,
-          .host_header = beast_header_or_empty(req, http::field::host),
+          .host_header = host_header_or_empty(req),
           .origin_header = beast_header_or_empty(req, http::field::origin),
           .authorization_header =
               beast_header_or_empty(req, http::field::authorization),
@@ -568,7 +568,7 @@ struct BeastServer::Impl {
           .method = std::string(method_sv.data(), method_sv.size()),
           .raw_path = std::string(raw_path),
           .remote_ip = remote_ip_,
-          .host = std::string(beast_header_or_empty(req, http::field::host)),
+          .host = std::string(host_header_or_empty(req)),
           .origin =
               std::string(beast_header_or_empty(req, http::field::origin)),
           .authorization = std::string(
@@ -684,7 +684,7 @@ struct BeastServer::Impl {
           .method = std::string_view(method_sv.data(), method_sv.size()),
           .path = "/ws/stream",
           .remote_ip = remote_ip_,
-          .host_header = beast_header_or_empty(req, http::field::host),
+          .host_header = host_header_or_empty(req),
           .origin_header = beast_header_or_empty(req, http::field::origin),
           .authorization_header =
               beast_header_or_empty(req, http::field::authorization),

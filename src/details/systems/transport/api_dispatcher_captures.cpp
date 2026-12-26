@@ -107,6 +107,8 @@ class WaitSlot {
   return val;
 }
 
+constexpr std::uint32_t kMaxCaptureListLimit = 10'000;
+
 [[nodiscard]] std::optional<std::uint32_t> parse_u32_str(std::string_view sv) {
   if (sv.empty()) {
     return std::nullopt;
@@ -408,8 +410,28 @@ HttpResponse ApiDispatcher::handle_post_capture_cancel(
                  corr_id);
 }
 
-HttpResponse ApiDispatcher::handle_get_captures(std::string_view corr_id,
+HttpResponse ApiDispatcher::handle_get_captures(std::string_view query,
+                                                std::string_view corr_id,
                                                 ws::CorrelationId bus_corr) {
+  const auto params = parse_query_params(query);
+  if (!params.has_value()) {
+    return error_response(map_transport_error(params.error()), corr_id);
+  }
+  std::optional<std::uint32_t> limit;
+  for (const auto& [key, val] : *params) {
+    if (key != "limit") {
+      continue;
+    }
+    limit = parse_u32_str(val);
+    if (!limit.has_value() || *limit == 0U || *limit > kMaxCaptureListLimit) {
+      return transport_error_response(
+          tx::TransportErrorCode::BadRequest,
+          "Query parameter 'limit' must be an integer from 1 to " +
+              std::to_string(kMaxCaptureListLimit),
+          corr_id);
+    }
+  }
+
   auto bus_res = bus_.send_request<acq::ListCaptures::Response>(
       acq::ListCaptures{}, make_cmd_options(bus_corr),
       config_.metadata_timeout);
@@ -419,6 +441,10 @@ HttpResponse ApiDispatcher::handle_get_captures(std::string_view corr_id,
   }
   if (!bus_res->has_value()) {
     return error_response(map_acquisition_error(bus_res->error()), corr_id);
+  }
+  auto& captures = (*bus_res)->captures;  // Newest first.
+  if (limit.has_value() && captures.size() > *limit) {
+    captures.resize(*limit);
   }
   return json_ok(build_capture_list_response_json(**bus_res), corr_id);
 }

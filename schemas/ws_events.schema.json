@@ -275,6 +275,11 @@
       "required": ["error"],
       "properties": {
         "request_id": { "type": "string" },
+        "capture_id": {
+          "description": "Present when the capture itself succeeded but could not be saved (PersistenceFailed). It stays in memory only.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
         "error": { "$ref": "./common.schema.json#/definitions/ApiError" }
       }
     },

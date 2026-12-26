@@ -117,10 +117,18 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
       return { tone: "problem", text: "Token needed", short: "Token" };
     }
     if (phase === "stale") return { tone: "problem", text: "Reconnecting", short: "Offline" };
-    if (waiting()) return { tone: "waiting", text: "Waiting for trigger", short: "Waiting" };
+    const awaitsTrigger: WorkspaceStatus = {
+      tone: "waiting",
+      text: "Waiting for trigger",
+      short: "Waiting",
+    };
+    if (waiting()) return awaitsTrigger;
     if (running()) {
-      return usbMissing()
-        ? { tone: "problem", text: "No signal", short: "No signal" }
+      if (usbMissing()) return { tone: "problem", text: "No signal", short: "No signal" };
+      const quiet = app.live.quiet();
+      if (quiet === "trigger") return awaitsTrigger;
+      return quiet === "no_data"
+        ? { tone: "waiting", text: "No new data", short: "No data" }
         : { tone: "live", text: "Live", short: "Live" };
     }
     const capture = picture.details();

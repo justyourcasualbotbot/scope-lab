@@ -90,6 +90,22 @@ inline void set_beast_response_status(boost::beast::http::response<Body>& res,
   return {sv.data(), sv.size()};
 }
 
+// A repeated Host is ambiguous. It counts as missing, which is refused.
+[[nodiscard]] inline std::string_view host_header_or_empty(
+    const boost::beast::http::request<boost::beast::http::string_body>& req) {
+  if (req.count(boost::beast::http::field::host) != 1U) {
+    return {};
+  }
+  return beast_header_or_empty(req, boost::beast::http::field::host);
+}
+
+// No website may show the page in a frame, and no browser may guess a type.
+template <typename Body>
+inline void set_security_headers(boost::beast::http::response<Body>& res) {
+  res.set("Content-Security-Policy", "frame-ancestors 'none'");
+  res.set("X-Content-Type-Options", "nosniff");
+}
+
 [[nodiscard]] inline HttpRequest build_dispatcher_request(
     const boost::beast::http::request<boost::beast::http::string_body>& req,
     RequestChannel channel, std::string remote_ip) {
@@ -100,8 +116,7 @@ inline void set_beast_response_status(boost::beast::http::response<Body>& res,
       .method = std::string(method_sv.data(), method_sv.size()),
       .target = std::string(target_sv.data(), target_sv.size()),
       .remote_ip = std::move(remote_ip),
-      .host_header = std::string(
-          beast_header_or_empty(req, boost::beast::http::field::host)),
+      .host_header = std::string(host_header_or_empty(req)),
       .origin_header = std::string(
           beast_header_or_empty(req, boost::beast::http::field::origin)),
       .authorization_header = std::string(
@@ -123,6 +138,7 @@ make_beast_api_error_response(const MappedApiError& err,
   const std::string corr = resolve_correlation_id(correlation_id);
   http::response<http::string_body> res;
   set_beast_response_status(res, err.http_status, http_version);
+  set_security_headers(res);
   res.set(http::field::content_type, "application/json");
   res.set(http::field::cache_control, "no-store");
   res.set("X-Correlation-Id", corr);
@@ -166,6 +182,7 @@ build_beast_string_response(HttpResponse&& response, unsigned http_version,
   namespace http = boost::beast::http;
   http::response<http::string_body> res;
   set_beast_response_status(res, response.status, http_version);
+  set_security_headers(res);
   res.set(http::field::content_type, response.content_type);
   res.set(http::field::cache_control, response.cache_control);
   if (!response.correlation_id.empty()) {
@@ -191,6 +208,7 @@ build_beast_raw_header_response(std::uint16_t status,
   namespace http = boost::beast::http;
   http::response<http::empty_body> res;
   set_beast_response_status(res, status, http_version);
+  set_security_headers(res);
   res.set(http::field::content_type, content_type);
   res.set(http::field::cache_control, "no-store");
   if (!correlation_id.empty()) {

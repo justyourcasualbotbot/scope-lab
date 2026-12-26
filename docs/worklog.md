@@ -721,3 +721,15 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Gates 1–3:** 161 C++ tests in debug, ASan, TSan, and Clang builds; minimal build, lint, and benchmarks; 170 UI tests; 40 browser tests in Chromium and Firefox; package and installation test.
 - **Not checked yet:** real phones and touch screens, a screen reader, Safari, and the browser tests on GitHub.
 - **Lead decisions after the first look (`2026-12-26`):** ranges are shown at the probe tip (`A 10x ±20 V`), and `trigger.threshold_v` is the voltage at the probe tip. The API values did not change.
+
+### Stage `3.1` Gate 3.5 — Audit by Opus 5.6 (`2026-12-27`)
+
+- **Requested once by the lead**, in addition to the AI Studio review. Result: no blocker, 5 major and 6 minor findings and 1 question, nearly all reproduced on the running app. 11 are fixed, and 1 is planned for Stage 3.2 (backlog 27: no limit on idle connections, older than this stage).
+- **Forwarded ports:** a page opened through another local port was blank in Chromium. `scoped` now accepts a page's own address as `Origin`, after the `Host` check. Foreign websites stay refused.
+- **Captures that cannot be saved** are reported (`capture.failed` with `capture_id`) and marked in the UI; before, they silently disappeared.
+- **UI:** a slow capture list no longer keeps the page offline, a dead connection is noticed right after waking up, "Hide inspector" works in portrait and phone layouts, and keyboard focus survives new list entries. `layout.spec.ts` now checks every display class.
+- **Protected paths:** `acquisition` reports failed writes; `hardware` announces a renewed manual lease at most once per second.
+
+### Stage `3.1` — Smoother Traces (`2026-12-27`)
+
+- **Found by the lead:** sine waves looked jerky, because traces were drawn on whole pixels. They are now drawn with partly covered pixels and move by fractions of a pixel. Drawing takes about 2 ms longer per picture; the slowest case is zooming in Firefox at double density with about 10 of 16.6 ms.

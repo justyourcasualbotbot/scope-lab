@@ -252,6 +252,12 @@ export function fakePage() {
   const size = { width: 1600, height: 900 };
   const activity = new Set<() => void>();
   const resize = new Set<() => void>();
+  const wake = new Set<() => void>();
+  const fire = (set: Set<() => void>) => () => {
+    for (const callback of set) {
+      callback();
+    }
+  };
   const subscribe = (set: Set<() => void>) => (callback: () => void) => {
     set.add(callback);
     return () => set.delete(callback);
@@ -260,15 +266,13 @@ export function fakePage() {
     viewport: () => ({ ...size }),
     onResize: subscribe(resize),
     onActivity: subscribe(activity),
-    onWake: () => () => {},
+    onWake: subscribe(wake),
   };
   return {
     env,
-    act: () => {
-      for (const callback of activity) {
-        callback();
-      }
-    },
+    act: fire(activity),
+    /** The page became visible, or the network came back. */
+    wake: fire(wake),
     resize(width: number, height: number) {
       Object.assign(size, { width, height });
       for (const callback of resize) {

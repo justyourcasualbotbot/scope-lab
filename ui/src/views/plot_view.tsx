@@ -18,8 +18,12 @@ export function PlotView(): JSX.Element {
       : lanesFor(setup, ws.filter(), ws.app.ui.view().hiddenDigitalMask);
   });
   const noRows = (): boolean => lanes().analog.length + lanes().digital.length === 0;
-  const stale = (): boolean =>
-    ws.app.connection.state().phase === "stale" && picture.phase() === "data";
+  const stale = (): boolean => {
+    const old =
+      ws.app.connection.state().phase === "stale" ||
+      (ws.source().kind === "live" && ws.app.live.quiet() === "no_data");
+    return old && picture.phase() === "data";
+  };
   const label = (): string =>
     ws.source().kind === "live" ? "Live signal" : `Signal, ${ws.status().text}`;
 

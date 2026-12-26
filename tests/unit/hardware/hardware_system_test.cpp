@@ -1835,6 +1835,81 @@ TEST_CASE(
   REQUIRE(hw.stop().has_value());
 }
 
+TEST_CASE("Lease renewals are announced, at most once per second",
+          "[hardware][lease]") {
+  FakeClock clock;
+  ws::Bus bus;
+  HardwareBusObserver observer(bus);
+  HardwareSystemOptions opts;
+  opts.clock_now = clock.fn();
+  opts.tier1_overrides_json = R"({"manual_lock_idle_timeout_s":60})";
+  HardwareSystem hw(bus, std::move(opts));
+  REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
+  REQUIRE(hw.start().has_value());
+
+  const auto apply_config = [&](std::optional<std::string> holder) {
+    return must_request<HardwareResult<HardwareConfigOperationResult>>(
+               bus, ApplyHardwareConfig{.config = default_acquisition_config(),
+                                        .holder_id = std::move(holder)})
+        .has_value();
+  };
+  const auto lock = [&](bool renew_only) {
+    return must_request<HardwareResult<LeaseOperationResult>>(
+               bus, AcquireLease{.holder_id = "ui-1", .renew_only = renew_only})
+        .has_value();
+  };
+  std::vector<std::int16_t> samples(default_acquisition_config().num_samples);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(samples);
+  const auto capture = [&] {
+    return must_request<HardwareResult<CapturedBlockMetadata>>(
+               bus, ExecuteBlockCapture{.target = target,
+                                        .holder_id = "ui-1",
+                                        .request_id = "renew"})
+        .has_value();
+  };
+
+  REQUIRE(lock(false));
+  // Each way to renew, with a burst that must stay silent after it.
+  clock.advance_s(40);
+  for (int i = 0; i < 20; ++i) {
+    REQUIRE(apply_config("ui-1"));
+  }
+  clock.advance_ms(999);
+  REQUIRE(capture());
+  clock.advance_ms(1);
+  REQUIRE(capture());
+  clock.advance_s(30);
+  REQUIRE(lock(true));
+  REQUIRE(lock(true));
+  // Someone else's refused change renews nothing.
+  clock.advance_s(10);
+  REQUIRE_FALSE(apply_config(std::nullopt));
+  REQUIRE(must_request<HardwareResult<LeaseOperationResult>>(
+              bus, ReleaseLease{.holder_id = "ui-1"})
+              .has_value());
+  // No longer locked, so there is nothing to renew.
+  REQUIRE(apply_config("ui-1"));
+
+  REQUIRE(observer.lease_changed.wait_for_count(
+      5, std::chrono::milliseconds{2000}));
+  REQUIRE(hw.stop().has_value());
+  REQUIRE(bus.stop_and_drain().has_value());
+  const auto events = observer.lease_changed.snapshot();
+  std::vector<std::string> reasons;
+  reasons.reserve(events.size());
+  for (const auto& ev : events) {
+    reasons.push_back(ev.reason);
+  }
+  REQUIRE(reasons == std::vector<std::string>{"acquired", "renewed", "renewed",
+                                              "renewed", "released"});
+  for (std::size_t i = 1; i <= 3; ++i) {
+    CHECK(events[i].lease.mode == ControlMode::Manual);
+    CHECK(events[i].lease.holder_id == "ui-1");
+    CHECK(events[i].lease.remaining_s == 60.0);
+  }
+}
+
 TEST_CASE("HardwareSystem tier1_overrides_json merges before Tier-2 whitelist",
           "[hardware][config]") {
   ws::Bus bus;

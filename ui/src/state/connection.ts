@@ -29,17 +29,26 @@ export interface Snapshot {
   readonly uiConfig: ApiWire.UiConfigResponse | null;
   readonly capabilities: ApiWire.CapabilitiesResponse | null;
   readonly config: ApiWire.HardwareConfigResponse | null;
-  readonly captures: readonly ApiWire.CaptureListItem[] | null;
 }
+
+/** What a snapshot can lack when the daemon refused it. */
+export type Resources = Pick<Snapshot, "capabilities" | "config">;
+
+/** A refused resource is asked for again after these delays. */
+const RESOURCE_RETRY_MS = [1000, 3000, 9000] as const;
 
 export interface ConnectionHooks {
   applySnapshot(snapshot: Snapshot): void;
+  /** Resources that arrived after their snapshot. */
+  applyResources(resources: Resources): void;
   /** State changes of an event. Called again when a snapshot replaces the state. */
   applyEvent(event: StreamEvent): void;
   /** Called once per received event, for the log. */
   recordEvent(event: StreamEvent): void;
   applyUiConfig(config: ApiWire.UiConfigResponse): void;
   onFrame(frame: PlotFrame): void;
+  /** A new socket is up; for what loads beside the snapshot. */
+  onConnected(): void;
   onLive(): void;
 }
 
@@ -55,7 +64,7 @@ export function createConnection(options: {
   readonly createSocket?: SocketFactory | undefined;
   readonly random?: (() => number) | undefined;
 }) {
-  const { http, hooks } = options;
+  const { http, hooks, timers } = options;
   const [state, setState] = createSignal<ConnectionState>({ phase: "connecting", error: null });
   const [wsClientId, setWsClientId] = createSignal<string | null>(null);
   let hasData = false;
@@ -68,6 +77,9 @@ export function createConnection(options: {
   let uiApplied = 0;
   let tokenSequence = 0;
   let disposed = false;
+  let resourceTimer: unknown;
+  // The daemon answered a request with an `Origin` header, so that is not why the socket fails.
+  let originAccepted = false;
 
   const waiting = (error: ClientError | null): void => {
     setState({ phase: hasData ? "stale" : "connecting", error });
@@ -91,24 +103,41 @@ export function createConnection(options: {
 
   const ws = createWsClient({
     url: options.wsUrl,
-    timers: options.timers,
+    timers,
     ...(options.createSocket === undefined ? {} : { createSocket: options.createSocket }),
     ...(options.random === undefined ? {} : { random: options.random }),
-    async ticket(signal) {
+    async ticket(signal, failures) {
       if (http.hasToken()) {
         const ticket = await http.createWsTicket({ signal });
         return ticket.ok ? ok(ticket.value.ticket) : ticket;
       }
       // The browser cannot see why an upgrade failed, so ask over HTTP first.
       const status = await http.getStatus({ signal });
-      return status.ok ? ok(null) : status;
+      if (!status.ok) {
+        return status;
+      }
+      // That GET carries no `Origin`, the socket does. After two failures, a POST finds out
+      // whether the daemon refuses the address. A ticket that it gets is used.
+      if (failures >= 2 && !originAccepted) {
+        const ticket = await http.createWsTicket({ signal });
+        if (ticket.ok) {
+          originAccepted = true;
+          return ok(ticket.value.ticket);
+        }
+        if (ticket.error.code === "ForbiddenOrigin") {
+          return ticket;
+        }
+      }
+      return ok(null);
     },
     handlers: {
       onStatus,
       onHello(hello) {
         epoch += 1;
+        originAccepted = false;
         setWsClientId(hello.ws_client_id);
         void loadSnapshot();
+        hooks.onConnected();
       },
       onEvent(event) {
         for (const journal of journals) {
@@ -150,6 +179,7 @@ export function createConnection(options: {
     snapshotSequence += 1;
     const sequence = snapshotSequence;
     const isCurrentUiConfig = orderUiConfig();
+    timers.clearTimeout(resourceTimer);
     await replayed(
       () =>
         Promise.all([
@@ -157,14 +187,13 @@ export function createConnection(options: {
           http.getStatus(),
           http.getCapabilities(),
           http.getConfig(),
-          http.listCaptures(),
         ]),
-      ([uiConfig, status, capabilities, config, captures]) => {
+      ([uiConfig, status, capabilities, config]) => {
         // A newer snapshot or socket owns the state now.
         if (startEpoch !== epoch || sequence !== snapshotSequence) {
           return false;
         }
-        const failed = [status, capabilities, config, captures].flatMap((result) =>
+        const failed = [status, capabilities, config].flatMap((result) =>
           result.ok ? [] : [result.error],
         );
         if (failed.some(isUnauthorized)) {
@@ -181,18 +210,64 @@ export function createConnection(options: {
           uiConfig: uiConfig.ok && isCurrentUiConfig() ? uiConfig.value : null,
           capabilities: capabilities.ok ? capabilities.value : null,
           config: config.ok ? config.value : null,
-          captures: captures.ok ? (captures.value.captures ?? []) : null,
         });
         hasData = true;
         ws.markStable();
         // A single resource the daemon refused stays empty; its reason is kept here.
         setState({ phase: "live", error: failed[0] ?? null });
+        if (failed.length > 0) {
+          retryResources(sequence, { capabilities: !capabilities.ok, config: !config.ok }, 0);
+        }
         return true;
       },
     );
     if (startEpoch === epoch && sequence === snapshotSequence && state().phase === "live") {
       hooks.onLive();
     }
+  }
+
+  function retryResources(
+    sequence: number,
+    missing: { readonly capabilities: boolean; readonly config: boolean },
+    tries: number,
+  ): void {
+    const delay = RESOURCE_RETRY_MS[tries];
+    if (delay === undefined) {
+      return;
+    }
+    const startEpoch = epoch;
+    const isOutdated = (): boolean => startEpoch !== epoch || sequence !== snapshotSequence;
+    resourceTimer = timers.setTimeout(() => {
+      void replayed(
+        () =>
+          Promise.all([
+            missing.capabilities ? http.getCapabilities() : null,
+            missing.config ? http.getConfig() : null,
+          ]),
+        ([capabilities, config]) => {
+          if (isOutdated() || state().phase !== "live") {
+            return false;
+          }
+          hooks.applyResources({
+            capabilities: capabilities?.ok ? capabilities.value : null,
+            config: config?.ok ? config.value : null,
+          });
+          const failed = [capabilities, config].flatMap((result) =>
+            result === null || result.ok ? [] : [result.error],
+          );
+          setState({ phase: "live", error: failed[0] ?? null });
+          if (failed.length > 0) {
+            const still = {
+              capabilities: capabilities?.ok === false,
+              config: config?.ok === false,
+            };
+            retryResources(sequence, still, tries + 1);
+          }
+          return true;
+        },
+        (event) => event.type === "hardware.config_applied",
+      );
+    }, delay);
   }
 
   function markUnauthorized(): void {
@@ -277,6 +352,7 @@ export function createConnection(options: {
     },
     dispose(): void {
       disposed = true;
+      timers.clearTimeout(resourceTimer);
       ws.close();
     },
   };

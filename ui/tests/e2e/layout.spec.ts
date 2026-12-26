@@ -1,0 +1,115 @@
+import type { Page } from "@playwright/test";
+import { appPage, status } from "./support/app_plot_page";
+import { expect, test } from "./support/app_test";
+
+/** Blueprint section 2: the smallest and the largest size of every display class. */
+const SIZES = [
+  ["1", 1600, 900],
+  ["1", 2560, 1080],
+  ["2", 1280, 720],
+  ["2", 1599, 900],
+  ["3a", 900, 640],
+  ["3a", 1279, 800],
+  ["3b", 640, 900],
+  ["3b", 899, 900],
+  ["3b", 1080, 1920],
+  ["4", 360, 800],
+  ["4", 639, 900],
+  ["4", 320, 640],
+  ["5", 800, 480],
+  ["5", 1280, 500],
+] as const;
+
+/** What a browser writes itself when a request or a socket fails. */
+const FAILED_REQUEST = /Failed to load resource|WebSocket connection to|establish a connection/;
+
+/**
+ * What is wrong with the layout on screen, in words. `buttons` limits which buttons must be
+ * clickable: an open drawer covers the others.
+ */
+const faults = (page: Page, buttons: string): Promise<string[]> =>
+  page.evaluate((scope) => {
+    const found: string[] = [];
+    const workspace = document.querySelector(".scope-workspace") as HTMLElement;
+    for (const element of [document.documentElement, workspace]) {
+      const extra = element.scrollWidth - element.clientWidth;
+      if (extra > 0) found.push(`${extra} px wider than the window`);
+    }
+    for (const button of document.querySelectorAll<HTMLElement>(scope)) {
+      const box = button.getBoundingClientRect();
+      if (box.width === 0 || getComputedStyle(button).visibility === "hidden") continue;
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      // What is scrolled out of a scrolling area can be scrolled into it.
+      let scrolledOut = false;
+      for (let area = button.parentElement; area !== null; area = area.parentElement) {
+        const style = getComputedStyle(area);
+        if (/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) {
+          const view = area.getBoundingClientRect();
+          scrolledOut ||= x < view.left || x > view.right || y < view.top || y > view.bottom;
+        }
+      }
+      // A tab has to work up to its top edge too: the seam's pill lies right above the tabs.
+      const heights = button.role === "tab" ? [y, box.top + 1] : [y];
+      if (!scrolledOut && !heights.every((h) => button.contains(document.elementFromPoint(x, h)))) {
+        const name = button.getAttribute("aria-label") ?? button.textContent;
+        found.push(`"${name}" cannot be clicked`);
+      }
+    }
+    const sizeOf = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+    // The smallest screens with a banner still have to show some of the signal and the panel.
+    const plot = sizeOf('[aria-label="Waveform"]');
+    if (plot === undefined || plot.width < innerWidth / 2 - 8 || plot.height < 120) {
+      found.push(`plot of ${plot?.width} x ${plot?.height} px`);
+    }
+    const inspector = sizeOf('[aria-label="Inspector"]');
+    if (inspector !== undefined && inspector.width > 0) {
+      const { width, height } = inspector;
+      if (width < Math.min(320, innerWidth) || height < 160 || width > innerWidth) {
+        found.push(`inspector of ${width} x ${height} px`);
+      }
+    }
+    return found;
+  }, buttons);
+
+test("every size can be used, also after resizing into it", async ({ page, daemon }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !FAILED_REQUEST.test(message.text())) {
+      errors.push(message.text());
+    }
+  });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await appPage(daemon).openLive(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const problems: string[] = [];
+
+  for (const [displayClass, width, height] of SIZES) {
+    const size = `class ${displayClass}, ${width} x ${height}`;
+    await page.setViewportSize({ width, height });
+    await expect(page.locator(".scope-workspace")).toHaveAttribute("data-class", displayClass);
+    // Two display frames, so that the plot has followed.
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    const check = async (state: string, buttons = "button"): Promise<void> => {
+      problems.push(...(await faults(page, buttons)).map((fault) => `${size}${state}: ${fault}`));
+    };
+    await check("");
+    if (displayClass === "3a" || displayClass === "5") {
+      await button("Inspector").click();
+      await check(", drawer open", '[aria-label="Inspector"] button');
+      await button("Close inspector").click();
+    } else if (problems.length === 0) {
+      // Hidden and shown again: the button for that must be reachable both ways.
+      await button("Hide inspector").click({ timeout: 2000 });
+      await check(", inspector hidden");
+      await button("Show inspector").click({ timeout: 2000 });
+    }
+  }
+
+  expect(problems).toEqual([]);
+  await expect(status(page)).toHaveAttribute("title", "Live");
+  expect(errors).toEqual([]);
+});

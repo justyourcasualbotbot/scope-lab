@@ -34,7 +34,8 @@ function collectProblems(ws: WorkspaceModel, dismissedSettings: () => string): P
   const { app } = ws;
   const problems: Problem[] = [];
   const { phase, error } = app.connection.state();
-  if (phase === "stale") {
+  // A refused address is not a daemon that does not answer.
+  if (phase === "stale" && error?.code !== "ForbiddenOrigin") {
     problems.push({
       id: "stale",
       tone: "problem",
@@ -42,7 +43,7 @@ function collectProblems(ws: WorkspaceModel, dismissedSettings: () => string): P
       text: "The daemon does not answer, so what you see may be old.",
       action: { label: "Try now", run: app.connection.retryNow, busy: false },
     });
-  } else if (phase === "connecting" && error !== null) {
+  } else if ((phase === "connecting" || phase === "stale") && error !== null) {
     problems.push({
       ...problemFromError("connecting", error),
       action: { label: "Try now", run: app.connection.retryNow, busy: false },

@@ -110,7 +110,8 @@ class ApiDispatcher {
       const ws::systems::acquisition::CaptureSubmission& submission,
       std::optional<std::uint32_t> timeout_ms, ws::CorrelationId bus_corr,
       std::chrono::steady_clock::time_point start_deadline);
-  [[nodiscard]] HttpResponse handle_get_captures(std::string_view corr_id,
+  [[nodiscard]] HttpResponse handle_get_captures(std::string_view query,
+                                                 std::string_view corr_id,
                                                  ws::CorrelationId bus_corr);
   [[nodiscard]] HttpResponse handle_get_capture_metadata(
       std::string_view raw_id, std::string_view corr_id,

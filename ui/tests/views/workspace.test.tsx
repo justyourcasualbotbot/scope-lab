@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiError, deferred, previewFrame, uiConfig } from "../contract/fakes";
+import { apiError, deferred, listItem, previewFrame, uiConfig } from "../contract/fakes";
 import {
   button,
   captureResponse,
@@ -95,6 +95,18 @@ describe("live view", () => {
     expect(chip()).toBe(before);
     await wait(200);
     expect(chip()).toBe("A 10x: 2.50 Vpp");
+  });
+
+  it("says calmly when no picture arrives, and marks the old one", async () => {
+    await open();
+    await run();
+    await wait(3500);
+    expect(status()).toBe("No new data");
+    expect(text("main")).toContain("Old data");
+    sendFrame();
+    await wait(500);
+    expect(status()).toBe("Live");
+    expect(text("main")).not.toContain("Old data");
   });
 
   it("Stop shows the capture it took", async () => {
@@ -346,6 +358,45 @@ describe("inspector", () => {
   });
 });
 
+describe("captures tab", () => {
+  const row = '[aria-label="Captures"] [role="listitem"]';
+  // The test DOM has no layout, and the list renders the rows that fit its height.
+  beforeEach(() => vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300));
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reads the list again when it opens, and marks what is not saved", async () => {
+    await open();
+    page.daemon.routes["GET /api/v1/captures"] = () => ({
+      body: {
+        captures: [
+          listItem("cap-2", { num_samples: 100, temporary: true, persisted: false, source: "ui" }),
+        ],
+      },
+    });
+    await press("Captures");
+    expect(text(row)).toContain("cap-2");
+    expect(text(row)).toContain("NOT SAVED");
+  });
+
+  it("says that the list did not arrive, and offers another try", async () => {
+    let fine = false;
+    await open({
+      prepare: ({ daemon }) => {
+        daemon.routes["GET /api/v1/captures"] = () =>
+          fine
+            ? { body: { captures: [listItem("cap-1", { num_samples: 100 })] } }
+            : apiError("QueueFull", 503);
+      },
+    });
+    await press("Captures");
+    expect(text("aside")).toContain("No capture list");
+    expect(status()).toBe("Stopped");
+    fine = true;
+    await press("Try again", "aside");
+    expect(text(row)).toContain("cap-1");
+  });
+});
+
 describe("Release USB", () => {
   it("asks first", async () => {
     await open();
@@ -415,6 +466,19 @@ describe("problems", () => {
     expect(text(".scope-banners")).toContain("Stale data — reconnecting...");
     expect(text("main")).toContain("Old data");
     expect(plot.frame?.binCount).toBe(2);
+  });
+
+  it("names a refused page address, also after the page was live", async () => {
+    await open();
+    page.daemon.routes["POST /api/v1/auth/ws-ticket"] = () => apiError("ForbiddenOrigin", 403);
+    for (const delay of [500, 1000, 2000]) {
+      page.sockets.current.drop();
+      await wait(delay);
+      await settle();
+    }
+    expect(text(".scope-banners")).toContain("Page address not allowed.");
+    expect(text(".scope-banners")).toContain("allowed_origins");
+    expect(text(".scope-banners")).not.toContain("does not answer");
   });
 
   it("says when display settings were not usable", async () => {

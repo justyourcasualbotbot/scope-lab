@@ -37,8 +37,14 @@ export interface WsHandlers {
 export interface WsClientOptions {
   /** Full `ws:` or `wss:` URL of `/ws/stream`, without a ticket. */
   readonly url: string;
-  /** A fresh single-use ticket, or null when the daemon needs none. */
-  readonly ticket: (signal: AbortSignal) => Promise<Result<string | null, ClientError>>;
+  /**
+   * A fresh single-use ticket, or null when the daemon needs none. `failures` counts the
+   * attempts since the last connection that proved usable.
+   */
+  readonly ticket: (
+    signal: AbortSignal,
+    failures: number,
+  ) => Promise<Result<string | null, ClientError>>;
   readonly handlers: WsHandlers;
   readonly createSocket?: SocketFactory;
   readonly timers?: Timers;
@@ -55,6 +61,8 @@ export const BACKOFF = { baseMs: 500, maxMs: 10_000 } as const;
 const HELLO_TIMEOUT_MS = 10_000;
 /** How long a ping may stay without any answer. */
 const PONG_TIMEOUT_MS = 5_000;
+/** Shorter when something says the connection may be gone, for example after sleep. */
+const CHECK_TIMEOUT_MS = 2_000;
 
 export type WsClient = ReturnType<typeof createWsClient>;
 
@@ -72,6 +80,7 @@ export function createWsClient(options: WsClientOptions) {
   let attempts = 0;
   let previewWanted = false;
   let lastReceivedAt = 0;
+  let received = 0;
   let heartbeatMs = 15_000;
   let retryTimer: unknown;
   let helloTimer: unknown;
@@ -115,7 +124,7 @@ export function createWsClient(options: WsClientOptions) {
     const current = generation;
     ticketAbort = new AbortController();
     setStatus("connecting");
-    const ticket = await options.ticket(ticketAbort.signal);
+    const ticket = await options.ticket(ticketAbort.signal, attempts);
     if (current !== generation) {
       return;
     }
@@ -155,6 +164,7 @@ export function createWsClient(options: WsClientOptions) {
 
   function receive(data: unknown): void {
     lastReceivedAt = timers.now();
+    received += 1;
     if (data instanceof ArrayBuffer) {
       const decoded = decodeEnvelopeFrame(data);
       if (decoded.ok && decoded.value.kind === "preview") {
@@ -187,22 +197,28 @@ export function createWsClient(options: WsClientOptions) {
   // Browsers hide protocol pings, so a silent socket is asked for a `pong`.
   function watch(delayMs: number): void {
     watchTimer = timers.setTimeout(() => {
-      const heardAt = lastReceivedAt;
-      const silentMs = timers.now() - heardAt;
+      const silentMs = timers.now() - lastReceivedAt;
       if (silentMs < heartbeatMs) {
         watch(heartbeatMs - silentMs);
-        return;
+      } else {
+        ping(PONG_TIMEOUT_MS);
       }
-      send({ type: "ping", client_ts_ms: Math.round(timers.now()) });
-      watchTimer = timers.setTimeout(() => {
-        // Anything that arrived meanwhile proves the connection.
-        if (lastReceivedAt === heardAt) {
-          retryLater(networkError());
-        } else {
-          watch(0);
-        }
-      }, PONG_TIMEOUT_MS);
     }, delayMs);
+  }
+
+  /** Asks for a sign of life and reconnects when none comes in time. */
+  function ping(timeoutMs: number): void {
+    timers.clearTimeout(watchTimer);
+    const heard = received;
+    send({ type: "ping", client_ts_ms: Math.round(timers.now()) });
+    watchTimer = timers.setTimeout(() => {
+      // Anything that arrived meanwhile proves the connection.
+      if (received === heard) {
+        retryLater(networkError());
+      } else {
+        watch(0);
+      }
+    }, timeoutMs);
   }
 
   function send(message: Readonly<Record<string, unknown>>): void {
@@ -223,10 +239,15 @@ export function createWsClient(options: WsClientOptions) {
         void openSocket();
       }
     },
-    /** Skips the current backoff delay, for example when the page becomes visible. */
+    /**
+     * For example when the page becomes visible: skips the backoff delay, or checks that an
+     * open connection still answers.
+     */
     retryNow(): void {
       if (status === "waiting") {
         void openSocket();
+      } else if (status === "open") {
+        ping(CHECK_TIMEOUT_MS);
       }
     },
     /** Drops the current connection and tries again after the backoff delay. */

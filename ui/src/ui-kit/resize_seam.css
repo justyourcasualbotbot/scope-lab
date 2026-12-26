@@ -1,7 +1,10 @@
 /* The seam between the plot and the inspector (blueprint section 5). */
+/*
+ * No stacking context of its own, so that the handle and the pill order with the tabs of the panel:
+ * the tabs lie over the wide grab area (z 2), and the pill lies over the tab row.
+ */
 .scope-seam {
   position: relative;
-  z-index: 1;
   background: var(--scope-seam);
 }
 
@@ -17,6 +20,7 @@
 .scope-seam-handle {
   --reach: calc((var(--scope-grab-size) - 3px) / 2);
   position: absolute;
+  z-index: 1;
   inset: 0 calc(-1 * var(--reach));
 }
 
@@ -28,6 +32,14 @@
   background: var(--scope-accent);
 }
 
+/*
+ * A hidden panel leaves the line at the edge of the window: nothing may reach past it, or the page
+ * can be scrolled. The line cannot be dragged then anyway.
+ */
+.scope-seam[data-collapsed="true"] > .scope-seam-handle {
+  right: 0;
+}
+
 .scope-seam[data-collapsed="false"] > .scope-seam-handle {
   cursor: col-resize;
   touch-action: none;
@@ -35,6 +47,10 @@
 
 .scope-seam[data-orientation="horizontal"] > .scope-seam-handle {
   inset: calc(-1 * var(--reach)) 0;
+}
+
+.scope-seam[data-orientation="horizontal"][data-collapsed="true"] > .scope-seam-handle {
+  bottom: 0;
 }
 
 .scope-seam[data-orientation="horizontal"][data-collapsed="false"] > .scope-seam-handle {
@@ -64,6 +80,7 @@
 /* Inside the panel that it hides, flush with the line. */
 .scope-seam-pill {
   position: absolute;
+  z-index: 3;
   top: 50%;
   left: 3px;
   display: grid;
@@ -93,6 +110,10 @@
   content: "";
 }
 
+.scope-seam[data-collapsed="true"] > .scope-seam-pill::before {
+  inset: -4px -3px -4px calc(19px - var(--scope-control-size));
+}
+
 .scope-seam[data-collapsed="true"] > .scope-seam-pill {
   right: 3px;
   left: auto;
@@ -108,8 +129,9 @@
   border-radius: 0 0 var(--scope-radius-control) var(--scope-radius-control);
 }
 
+/* The touch area reaches up, short of the tabs 2 px below the pill. */
 .scope-seam[data-orientation="horizontal"] > .scope-seam-pill::before {
-  inset: -3px -4px calc((16px - var(--scope-control-size)) / 2);
+  inset: calc(18px - var(--scope-control-size)) -4px -2px;
 }
 
 .scope-seam[data-orientation="horizontal"][data-collapsed="true"] > .scope-seam-pill {
@@ -117,4 +139,8 @@
   right: auto;
   bottom: 3px;
   border-radius: var(--scope-radius-control) var(--scope-radius-control) 0 0;
+}
+
+.scope-seam[data-orientation="horizontal"][data-collapsed="true"] > .scope-seam-pill::before {
+  inset: calc(19px - var(--scope-control-size)) -4px -3px;
 }

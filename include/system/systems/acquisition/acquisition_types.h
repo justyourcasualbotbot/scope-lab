@@ -857,11 +857,14 @@ struct CaptureReady {
   [[nodiscard]] bool operator==(const CaptureReady&) const = default;
 };
 
+// Without capture_id the capture never happened. With it, the capture succeeded
+// (CaptureReady came first) but could not be saved: error is PersistenceFailed.
 struct CaptureFailed {
   std::optional<std::string> request_id = std::nullopt;
   AcquisitionError error;
   std::optional<std::string> upstream_domain = std::nullopt;
   std::optional<std::string> upstream_code = std::nullopt;
+  std::optional<CaptureId> capture_id = std::nullopt;
 
   [[nodiscard]] bool is_upstream_error() const noexcept {
     return upstream_code.has_value() && !upstream_code->empty();

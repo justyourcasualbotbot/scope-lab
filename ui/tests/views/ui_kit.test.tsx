@@ -2,13 +2,23 @@
 import { createSignal, type JSX, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Banner, Dialog, FourState, ResizeSeam, type ViewPhase } from "../../src/ui-kit/index";
+import {
+  Banner,
+  Dialog,
+  FourState,
+  ResizeSeam,
+  type ViewPhase,
+  VirtualList,
+} from "../../src/ui-kit/index";
 import { layoutLanes } from "../../src/ui-kit/plot/lane_layout";
 import type { PlotScene } from "../../src/ui-kit/plot/plot_geometry";
 import { PlotHandles } from "../../src/ui-kit/plot/plot_handles";
 
 let dispose = (): void => {};
-afterEach(() => dispose());
+afterEach(() => {
+  dispose();
+  vi.restoreAllMocks();
+});
 
 function show(view: () => JSX.Element): HTMLElement {
   const root = document.createElement("div");
@@ -124,6 +134,37 @@ describe("ResizeSeam", () => {
     pointer("lostpointercapture", 101);
     click();
     expect(collapse).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("VirtualList", () => {
+  it("keeps the focus and the place while entries arrive above", async () => {
+    // The test DOM has no layout, and the list renders the rows that fit its height.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(100);
+    const [items, setItems] = createSignal([{ id: "b" }, { id: "a" }]);
+    const root = show(() => (
+      <VirtualList label="List" items={items()} itemKey={(item) => item.id} rowHeight={20}>
+        {(item) => <button type="button">{item().id}</button>}
+      </VirtualList>
+    ));
+    const named = (id: string) =>
+      [...root.querySelectorAll("button")].find((button) => button.textContent === id);
+    const focused = named("a");
+    focused?.focus();
+
+    setItems([{ id: "c" }, ...items()]);
+    expect(named("a")).toBe(focused);
+    expect(document.activeElement).toBe(focused);
+
+    // At the top, new entries are wanted; scrolled down, the same rows stay in view.
+    const scroller = root.firstElementChild as HTMLElement;
+    scroller.scrollTop = 30;
+    setItems([{ id: "d" }, ...items()]);
+    expect(scroller.scrollTop).toBe(50);
+    // A list that was read again holds new objects for the same entries.
+    setItems(items().map((item) => ({ ...item })));
+    expect(document.activeElement).toBe(focused);
+    expect(scroller.scrollTop).toBe(50);
   });
 });
 

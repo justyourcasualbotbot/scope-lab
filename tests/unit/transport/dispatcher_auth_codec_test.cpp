@@ -561,22 +561,24 @@ struct MockBusHarness {
         ep,
         [](const acq::ListCaptures&)
             -> acq::AcquisitionResult<acq::CaptureListResult> {
-          return acq::CaptureListResult{
-              .captures =
-                  {
-                      acq::CaptureListItem{
-                          .capture_id = "cap-20261223-0001",
-                          .captured_at_ns = 1'734'950'000'000'000'000ULL,
-                          .config_revision = 3,
-                          .sample_rate_hz = 10'000'000.0,
-                          .num_samples = 4096,
-                          .analog_channels = {acq::kChannelA},
-                          .digital_ports = {acq::kDigitalPort0},
-                          .persisted = true,
-                          .in_ram = true,
-                      },
-                  },
+          acq::CaptureListItem item{
+              .capture_id = "cap-20261223-0001",
+              .captured_at_ns = 1'734'950'000'000'000'000ULL,
+              .config_revision = 3,
+              .sample_rate_hz = 10'000'000.0,
+              .num_samples = 4096,
+              .analog_channels = {acq::kChannelA},
+              .digital_ports = {acq::kDigitalPort0},
+              .persisted = true,
+              .in_ram = true,
           };
+          acq::CaptureListResult list;
+          list.captures.reserve(3U);
+          for (const char* id : {"cap-3", "cap-2", "cap-1"}) {
+            item.capture_id = id;
+            list.captures.push_back(item);
+          }
+          return list;
         }));
     add(bus.register_request_handler<acq::GetCaptureMetadata>(
         ep,
@@ -995,6 +997,115 @@ TEST_CASE("AuthMiddleware Bearer, CIDR, Host/Origin, UDS & single-use tickets",
   }
 }
 
+TEST_CASE("AuthMiddleware accepts a page's own origin, but no other",
+          "[transport][auth]") {
+  struct Case {
+    std::string_view host;
+    std::string_view origin;
+    bool allowed;
+  };
+  const auto check_all = [](const tx::TransportSettings& settings,
+                            const std::vector<Case>& cases) {
+    auto auth = dt::AuthMiddleware::create(settings, "token", 20700);
+    REQUIRE(auth.has_value());
+    for (const auto& c : cases) {
+      CAPTURE(c.host, c.origin);
+      const dt::AuthRequestMeta req{
+          .channel = dt::RequestChannel::Http,
+          .method = "GET",
+          .path = "/",
+          .remote_ip = "127.0.0.1",
+          .host_header = c.host,
+          .origin_header = c.origin,
+          .authorization_header = "Bearer token",
+      };
+      const auto ticket = auth->issue_ws_ticket();
+      REQUIRE(ticket.has_value());
+      const auto http = auth->authorize_http(req);
+      const auto ws = auth->authorize_ws_upgrade(req, ticket->ticket);
+      CHECK(http.has_value() == c.allowed);
+      CHECK(ws.has_value() == c.allowed);
+      if (!http.has_value()) {
+        CHECK(http.error().code == tx::TransportErrorCode::ForbiddenOrigin);
+      }
+      if (!ws.has_value()) {
+        CHECK(ws.error().code == tx::TransportErrorCode::ForbiddenOrigin);
+      }
+    }
+  };
+
+  tx::TransportSettings local;
+  local.mode = tx::TransportMode::Local;
+  local.bind_host = "127.0.0.1";
+  local.http_port = 20700;
+
+  SECTION("local mode without TLS") {
+    check_all(
+        local,
+        {
+            // A forwarded port, a default port, IPv6 and letter case.
+            {"127.0.0.1:8080", "http://127.0.0.1:8080", true},
+            {"LocalHost:8080", "HTTP://localhost:8080", true},
+            {"[::1]:8080", "http://[::1]:8080", true},
+            {"localhost", "http://localhost", true},
+            {"localhost:80", "http://localhost", true},
+            {"localhost", "http://localhost:80", true},
+            // Another name, port or scheme is another origin.
+            {"127.0.0.1:8080", "http://localhost:8080", false},
+            {"[::1]:8080", "http://127.0.0.1:8080", false},
+            {"127.0.0.1:8080", "http://127.0.0.1:3000", false},
+            {"127.0.0.1:8080", "http://127.0.0.1", false},
+            {"127.0.0.1", "http://127.0.0.1:8080", false},
+            {"127.0.0.1:8080", "https://127.0.0.1:8080", false},
+            {"127.0.0.1:443", "https://127.0.0.1", false},
+            // Foreign websites, also with DNS pointing at this machine.
+            {"127.0.0.1:20700", "https://evil.example", false},
+            {"127.0.0.1:8080", "http://evil.example:8080", false},
+            {"127.0.0.1:8080", "http://127.0.0.1.evil.example:8080", false},
+            {"127.0.0.1:8080", "http://127.0.0.1:8080@evil.example", false},
+            {"evil.example:8080", "http://evil.example:8080", false},
+            {"evil.example:20700", "http://127.0.0.1:20700", false},
+            // Sandboxed frames and broken headers.
+            {"127.0.0.1:8080", "null", false},
+            {"null", "null", false},
+            {"", "http://127.0.0.1:8080", false},
+            {"127.0.0.1:", "http://127.0.0.1", false},
+            {"::1:8080", "http://[::1]:8080", false},
+        });
+  }
+
+  SECTION("HTTPS, from scoped itself or from a proxy") {
+    tx::TransportSettings lan;
+    lan.mode = tx::TransportMode::Lan;
+    lan.bind_host = "0.0.0.0";
+    lan.http_port = 20700;
+    lan.allowed_origins = {"https://bench.lan:20700"};
+    auto native_tls = lan;
+    native_tls.tls_enabled = true;
+    native_tls.tls_cert_path = "cert.pem";
+    native_tls.tls_key_path = "key.pem";
+    auto proxy = lan;
+    proxy.behind_tls_proxy = true;
+    for (const auto& settings : {native_tls, proxy}) {
+      CAPTURE(settings.behind_tls_proxy);
+      check_all(settings,
+                {
+                    {"bench.lan:20700", "https://bench.lan:20700", true},
+                    {"bench.lan:8443", "https://bench.lan:8443", true},
+                    {"bench.lan", "https://bench.lan", true},
+                    {"bench.lan:443", "https://bench.lan", true},
+                    {"bench.lan", "http://bench.lan", false},
+                    {"bench.lan:8443", "http://bench.lan:8443", false},
+                    {"bench.lan:80", "https://bench.lan", false},
+                    {"bench.lan:20700", "https://evil.example", false},
+                    // The name is not in allowed_origins.
+                    {"other.lan:20700", "https://other.lan:20700", false},
+                    {"192.168.1.5:20700", "https://192.168.1.5:20700", false},
+                });
+    }
+  }
+}
+
 TEST_CASE("Binary SCPF WS codec layout, round-trip, validation & golden bin",
           "[transport][codec]") {
   SECTION(
@@ -1341,7 +1452,25 @@ TEST_CASE("ApiDispatcher routes all 18 endpoints, errors & golden fixtures",
     const auto list_r =
         dispatcher.dispatch(make_req("GET", "/api/v1/captures"));
     REQUIRE(list_r.status == 200);
-    CHECK(nlohmann::json::parse(list_r.body)["captures"].size() == 1U);
+    CHECK(nlohmann::json::parse(list_r.body)["captures"].size() == 3U);
+
+    for (const auto& [limit, expected] :
+         {std::pair{"1", 1U}, {"2", 2U}, {"3", 3U}, {"10000", 3U}}) {
+      CAPTURE(limit);
+      const auto limited = dispatcher.dispatch(
+          make_req("GET", "/api/v1/captures?limit=" + std::string(limit)));
+      REQUIRE(limited.status == 200);
+      const auto items = nlohmann::json::parse(limited.body)["captures"];
+      REQUIRE(items.size() == expected);
+      CHECK(items[0]["capture_id"] == "cap-3");
+    }
+    for (const std::string bad : {"0", "10001", "-1", "abc", "2x", ""}) {
+      CAPTURE(bad);
+      const auto refused =
+          dispatcher.dispatch(make_req("GET", "/api/v1/captures?limit=" + bad));
+      REQUIRE(refused.status == 400);
+      CHECK(nlohmann::json::parse(refused.body)["code"] == "BadRequest");
+    }
 
     // Get metadata
     const auto meta_r = dispatcher.dispatch(

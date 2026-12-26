@@ -347,7 +347,7 @@ HttpResponse ApiDispatcher::dispatch_capture_or_core_route(
       });
     case RouteKind::CapturesList:
       return require_method(
-          "GET", [&] { return handle_get_captures(corr_id, bus_corr); });
+          "GET", [&] { return handle_get_captures(query, corr_id, bus_corr); });
     case RouteKind::CaptureMetadata:
       return require_method("GET", [&] {
         return handle_get_capture_metadata(route.capture_id_raw, corr_id,

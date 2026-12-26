@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -141,6 +142,7 @@ HardwareResult<LeaseMutationResult> LeaseLock::acquire(
                       static_cast<std::int64_t>(current_ns);
     expires_at_ns_ =
         add_ns_saturated(current_ns, seconds_to_ns(idle_timeout_s_));
+    announced_expires_at_ns_ = expires_at_ns_;
     ws_grace_active_ = false;
 
     return LeaseMutationResult{
@@ -274,6 +276,18 @@ HardwareResult<void> LeaseLock::check_write_allowed(
       HardwareErrorCode::ManualLockActive,
       "Write blocked by active Manual control lease held by '" +
           holder_id_.value_or(std::string("unknown")) + "'"));
+}
+
+void LeaseLock::announce_renewal(
+    const std::function<void(LeaseStatus)>& publish) {
+  std::scoped_lock lock(mutex_);
+  const auto [earlier, later] =
+      std::minmax({expires_at_ns_, announced_expires_at_ns_});
+  if (mode_ != ControlMode::Manual || later - earlier < kNsPerSecond) {
+    return;
+  }
+  announced_expires_at_ns_ = expires_at_ns_;
+  publish(build_status_locked(now_ns()));
 }
 
 LeaseExpiryResult LeaseLock::evaluate_expiry() {

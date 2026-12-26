@@ -49,6 +49,8 @@ ssh -f -N -L 20700:127.0.0.1:20700 you@bench
 scope-cli status --url http://127.0.0.1:20700
 ```
 
+The browser page is then at `http://127.0.0.1:20700`. If that port is taken on your machine, forward another one, for example `-L 8080:127.0.0.1:20700`, and open `http://127.0.0.1:8080`; no setting is needed.
+
 ### Who else can use the tunnel
 
 Every user of the server can connect to the forwarded port. If you share the server, set a token before starting `scoped`:
@@ -118,7 +120,7 @@ rm server-key.pem
 }
 ```
 
-- `allowed_origins`: every address that clients use. Others get `ForbiddenOrigin`.
+- `allowed_origins`: every address that clients use. Names and IP addresses that are not listed get `ForbiddenOrigin`.
 - `allowed_cidrs`: networks that may connect. Others get `ForbiddenCidr`. Leave it out to allow all.
 - If a reverse proxy handles HTTPS, set `"behind_tls_proxy": true` instead of the three `tls_` settings.
 
@@ -159,7 +161,7 @@ A [profile](installation.md#connect-to-more-than-one-daemon) saves typing this e
 |---|---|
 | `ConnectionFailed` | `scoped` or the tunnel is not running, or the address is wrong |
 | `Unauthorized` | `SCOPED_TOKEN` is missing or differs from the daemon's `SCOPED_API_TOKEN` |
-| `ForbiddenOrigin` | the address you use is not in `allowed_origins` |
+| `ForbiddenOrigin` | the address you use is not in `allowed_origins`, or another website tried to use `scoped` |
 | `ForbiddenCidr` | your network is not in `allowed_cidrs` |
 | `TlsFailed` | the certificate is not trusted (`--ca-cert`), or does not contain the name you use |
 | `Refusing to send the token unencrypted` | use `https://` or an SSH tunnel |

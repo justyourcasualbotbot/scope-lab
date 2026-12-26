@@ -8,6 +8,8 @@ import {
   harness,
   listItem,
   metadata,
+  previewFrame,
+  type Route,
   uiConfig,
 } from "./fakes";
 
@@ -251,7 +253,7 @@ describe("sign-in", () => {
 });
 
 describe("captures and agent log", () => {
-  it("lists temporary captures only when an agent made them", async () => {
+  it("lists every capture but those that Stop took here, also unsaved ones", async () => {
     const h = harness();
     const older = listItem("old-daemon", { captured_at_ns: 0 }) as Record<string, unknown>;
     delete older["temporary"];
@@ -259,16 +261,54 @@ describe("captures and agent log", () => {
       body: {
         captures: [
           older,
-          listItem("mine", { temporary: true, source: "ui", captured_at_ns: 3 }),
-          listItem("agent", { temporary: true, source: "agent", captured_at_ns: 2 }),
+          // Stop before a reload, or a save that failed: this tab cannot tell.
+          listItem("unsaved", { temporary: true, source: "ui", captured_at_ns: 2 }),
         ],
       },
     });
+    const answer = deferred();
+    h.daemon.routes["POST /api/v1/capture"] = () => answer.promise;
     await h.live();
+    const visible = () => h.app.captures.visible().map((item) => item.capture_id);
+    expect(visible()).toEqual(["unsaved", "old-daemon"]);
+
+    h.app.live.run();
+    const stopped = h.app.live.stop();
+    // The event can overtake the answer.
+    h.sockets.current.event("capture.ready", {
+      capture_id: "stop",
+      metadata: metadata("stop"),
+      source: "ui",
+      temporary: true,
+    });
+    expect(visible()).toEqual(["unsaved", "old-daemon"]);
+    answer.resolve({ body: { capture_id: "stop", metadata: metadata("stop") } });
+    await stopped;
+    expect(visible()).toEqual(["unsaved", "old-daemon"]);
     expect(h.app.captures.all()).toHaveLength(3);
-    expect(h.app.captures.visible().map((item) => item.capture_id)).toEqual([
-      "agent",
-      "old-daemon",
+  });
+
+  it("marks a capture that could not be saved, and says so once", async () => {
+    const h = harness();
+    await h.live();
+    const socket = h.sockets.current;
+    const failed = (payload: Record<string, unknown>, code: string) =>
+      socket.event("capture.failed", {
+        ...payload,
+        error: { code, message: code, source: "test", severity: "degraded", correlation_id: "c" },
+      });
+    for (const id of ["c1", "c2"]) {
+      socket.event("capture.ready", { capture_id: id, metadata: metadata(id), source: "ui" });
+      failed({ capture_id: id }, "PersistenceFailed");
+    }
+    failed({ request_id: "r" }, "CaptureTimeout");
+
+    expect(h.app.captures.visible().map((item) => [item.temporary, item.persisted])).toEqual([
+      [true, false],
+      [true, false],
+    ]);
+    expect(h.app.device.notices()).toMatchObject([
+      { kind: "not_saved", error: { code: "PersistenceFailed" } },
     ]);
   });
 
@@ -307,5 +347,191 @@ describe("captures and agent log", () => {
     expect(next).toHaveLength(3);
     expect(next[1]).toBe(first[0]);
     expect(next[0]?.id).not.toBe(first[0]?.id);
+  });
+});
+
+describe("capture list", () => {
+  it("never holds up the connection, and retries on its own", async () => {
+    const h = harness();
+    const fine = h.daemon.routes["GET /api/v1/captures"] as Route;
+    h.daemon.routes["GET /api/v1/captures"] = () => deferred().promise;
+    await h.live();
+    expect(h.app.connection.state().phase).toBe("live");
+    expect(h.app.captures.list()).toEqual({ loading: true, loaded: false, error: null });
+    expect(h.daemon.last("GET /api/v1/captures").query.get("limit")).toBe("2000");
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.app.captures.list()).toMatchObject({ loading: false, error: { kind: "timeout" } });
+    expect(h.app.connection.state()).toMatchObject({ phase: "live", error: null });
+    expect(h.sockets.all).toHaveLength(1);
+
+    h.daemon.routes["GET /api/v1/captures"] = fine;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.app.captures.list()).toEqual({ loading: false, loaded: true, error: null });
+    expect(h.daemon.count("GET /api/v1/captures")).toBe(2);
+  });
+
+  it("is read again after captures were saved, once for a burst", async () => {
+    const h = harness();
+    await h.live();
+    for (const id of ["a", "b", "c"]) {
+      h.sockets.current.event("capture.persisted", { capture_id: id });
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    // The daemon deletes the oldest at its storage limit without saying so.
+    expect(h.daemon.count("GET /api/v1/captures")).toBe(2);
+  });
+});
+
+describe("a resource the daemon refused", () => {
+  it("is asked for again, a few times", async () => {
+    const h = harness();
+    let asked = 0;
+    h.daemon.routes["GET /api/v1/config"] = () => {
+      asked += 1;
+      return asked === 1 ? apiError("QueueFull", 503) : { body: config(3) };
+    };
+    h.daemon.routes["GET /api/v1/capabilities"] = () => apiError("QueueFull", 503);
+    await h.live();
+    expect(h.app.device.config()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.device.config()?.config_revision).toBe(3);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.daemon.count("GET /api/v1/config")).toBe(2);
+    expect(h.daemon.count("GET /api/v1/capabilities")).toBe(4);
+    expect(h.app.connection.state()).toMatchObject({ phase: "live", error: { code: "QueueFull" } });
+  });
+});
+
+describe("a socket that cannot be opened", () => {
+  /** HTTP works, the socket is refused: two attempts fail. */
+  async function failTwice(ticket: Route) {
+    const h = harness();
+    h.daemon.routes["POST /api/v1/auth/ws-ticket"] = ticket;
+    h.app.start();
+    await flush();
+    h.sockets.current.drop();
+    await vi.advanceTimersByTimeAsync(500);
+    h.sockets.current.drop();
+    await vi.advanceTimersByTimeAsync(1000);
+    return h;
+  }
+
+  it("names a refused page address, and recovers when it is allowed", async () => {
+    let allowed = false;
+    const h = await failTwice(() =>
+      allowed ? { body: { ticket: "t" } } : apiError("ForbiddenOrigin", 403),
+    );
+    expect(h.app.connection.state()).toMatchObject({
+      phase: "connecting",
+      error: { code: "ForbiddenOrigin" },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.sockets.all).toHaveLength(2);
+
+    allowed = true;
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(h.sockets.current.url).toContain("ticket=t");
+  });
+
+  it("asks for one ticket only when the address is not the reason", async () => {
+    const h = await failTwice(() => ({ body: { ticket: "t" } }));
+    for (const delay of [2000, 4000, 8000]) {
+      h.sockets.current.drop();
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    expect(h.sockets.all).toHaveLength(6);
+    expect(h.daemon.count("POST /api/v1/auth/ws-ticket")).toBe(1);
+  });
+});
+
+describe("waking up", () => {
+  it("checks an open socket with a short wait, and reconnects without the backoff", async () => {
+    const h = harness();
+    await h.live();
+    const socket = h.sockets.current;
+    socket.answersPings = false;
+    h.page.wake();
+    expect(socket.sent.at(-1)).toMatchObject({ type: "ping" });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(socket.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.closed).toBe(true);
+    expect(h.app.connection.state().phase).toBe("stale");
+
+    h.page.wake();
+    await flush();
+    expect(h.sockets.all).toHaveLength(2);
+  });
+
+  it("keeps a socket that answers", async () => {
+    const h = harness();
+    await h.live();
+    h.page.wake();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.sockets.current.closed).toBe(false);
+    expect(h.sockets.all).toHaveLength(1);
+  });
+});
+
+describe("a preview without pictures", () => {
+  /** Running, with one picture. */
+  async function running(trigger: Record<string, unknown> = {}) {
+    const h = harness();
+    h.daemon.routes["GET /api/v1/config"] = () => ({
+      body: {
+        config_revision: 3,
+        config: {
+          sample_rate_hz: 1e6,
+          num_samples: 1000,
+          trigger: { mode: "auto", source: "A", auto_trigger_ms: 100, ...trigger },
+        },
+      },
+    });
+    await h.live();
+    h.app.live.run();
+    h.sockets.current.binary(previewFrame());
+    const pings = () =>
+      h.sockets.current.sent.filter((m) => (m as { type: string }).type === "ping").length;
+    return { h, pings };
+  }
+
+  it("is reported after two seconds, checks the connection, and recovers", async () => {
+    const { h, pings } = await running();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.app.live.quiet()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.live.quiet()).toBe("no_data");
+    expect(pings()).toBe(1);
+
+    h.sockets.current.binary(previewFrame());
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.app.live.quiet()).toBeNull();
+  });
+
+  it("is normal while the trigger is awaited", async () => {
+    const { h } = await running({ mode: "normal" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.app.live.quiet()).toBe("trigger");
+  });
+
+  it("is normal while a picture takes that long, during a capture, and when stopped", async () => {
+    const slow = await running({ auto_trigger_ms: 10_000 });
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(slow.h.app.live.quiet()).toBeNull();
+
+    const { h } = await running();
+    h.sockets.current.event("hardware.status_changed", { hardware_state: "capturing" });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(h.app.live.quiet()).toBeNull();
+    h.sockets.current.event("hardware.status_changed", { hardware_state: "idle" });
+    h.daemon.routes["POST /api/v1/capture"] = () => deferred().promise;
+    void h.app.capture.take();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(h.app.live.quiet()).toBeNull();
+    h.app.live.pause();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(h.app.live.quiet()).toBeNull();
   });
 });

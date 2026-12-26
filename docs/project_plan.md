@@ -792,4 +792,5 @@ Line savings are estimates from reading the code.
 
 25. **License texts for the C++ libraries** — The package contains the license texts of the UI libraries and fonts, but none for the libraries linked into `scoped` and `scope-cli`, and the project itself has no `LICENSE`. **Trigger:** Before the first release.
 26. **Replacing a capture ID while it is being saved** — `CaptureStore` finds the record of a finished write by ID only, so a replaced capture could get the state of the old one. `scoped` never reuses IDs, so only direct callers can reach this. **Trigger:** The next change to the persistence worker.
+27. **No limit on idle connections** — Connections without a complete request are unlimited, and `allowed_cidrs` is checked only after a request arrived. With 1100 silent connections a request took 28 s and a capture could not be saved ("Too many open files"). Check the network when accepting, limit connections in total and per address, and shorten the wait for the first request. **Trigger:** Stage `3.2`, together with items 14 and 17 (same code).
 

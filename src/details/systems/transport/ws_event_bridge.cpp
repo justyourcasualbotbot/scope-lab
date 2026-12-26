@@ -347,6 +347,9 @@ nlohmann::json build_ws_capture_failed_event(
   if (ev.request_id.has_value() && !ev.request_id->empty()) {
     payload["request_id"] = *ev.request_id;
   }
+  if (ev.capture_id.has_value()) {
+    payload["capture_id"] = *ev.capture_id;
+  }
   return make_envelope("capture.failed", "acquisition", corr, timestamp_ns,
                        std::move(payload));
 }

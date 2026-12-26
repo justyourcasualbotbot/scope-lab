@@ -10,6 +10,8 @@ export const TIMEOUT_MS = {
   query: 15_000,
   /** Not in the projection: opening a USB device may take longer than a status read. */
   hardware: 15_000,
+  /** Not in the projection: a long capture list takes the daemon a while. */
+  list: 30_000,
   /** Not in the projection: raw files can be tens of MiB on a slow link. */
   download: 300_000,
   captureDefault: 5_000,
@@ -119,8 +121,13 @@ export function createHttpClient(options: HttpClientOptions = {}) {
     cancelCapture: (body: ApiWire.CancelCaptureRequest, o?: CallOptions) =>
       json<ApiWire.CancelCaptureResponse>("POST", "/api/v1/capture/cancel", { ...o, body }),
 
-    listCaptures: (o?: CallOptions) =>
-      json<ApiWire.CaptureListResponse>("GET", "/api/v1/captures", o),
+    /** Newest first; `limit` as far as the daemon supports it. */
+    listCaptures: (o: CallOptions & { readonly limit?: number } = {}) =>
+      json<ApiWire.CaptureListResponse>(
+        "GET",
+        o.limit === undefined ? "/api/v1/captures" : `/api/v1/captures?limit=${o.limit}`,
+        { ...o, timeoutMs: TIMEOUT_MS.list },
+      ),
     getCapture: (captureId: string, o?: CallOptions) =>
       withCapture(captureId, (base) => json<ApiWire.CaptureMetadataResponse>("GET", base, o)),
     getEnvelope: (captureId: string, query: EnvelopeQuery = {}, o?: CallOptions) =>

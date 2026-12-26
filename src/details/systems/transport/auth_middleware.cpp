@@ -395,6 +395,7 @@ struct AuthMiddleware::State {
   std::string bind_host;
   std::uint16_t configured_http_port = 20700;
   bool tls_enabled = false;
+  bool behind_tls_proxy = false;
   std::string api_token;
   ClockNowFn clock_now;
   std::chrono::steady_clock::time_point base_steady;
@@ -470,9 +471,10 @@ struct AuthMiddleware::State {
     return false;
   }
 
-  [[nodiscard]] TransportResult<void> check_host_locked(
+  // Returns the accepted address, which check_origin_locked() relies on.
+  [[nodiscard]] TransportResult<ParsedHostPort> check_host_locked(
       std::string_view host_header) const {
-    const auto parsed = parse_host_port(host_header);
+    auto parsed = parse_host_port(host_header);
     if (!parsed.has_value() || parsed->host.empty()) {
       return std::unexpected(
           make_auth_error(TransportErrorCode::ForbiddenOrigin,
@@ -484,7 +486,21 @@ struct AuthMiddleware::State {
                           "Disallowed Host header: '" +
                               std::string(trim_ascii(host_header)) + "'"));
     }
-    return {};
+    return std::move(*parsed);
+  }
+
+  // True when the page came from the very address this request was sent to, for
+  // example through a forwarded port. Only safe with a Host that passed
+  // check_host_locked(): DNS rebinding makes a foreign page look same-origin.
+  // Host names no scheme, so it follows from how browsers reach this daemon.
+  [[nodiscard]] bool is_same_origin(const ParsedOrigin& origin,
+                                    const ParsedHostPort& accepted_host) const {
+    const bool https = tls_enabled || behind_tls_proxy;
+    const std::uint16_t default_port = https ? 443U : 80U;
+    return origin.scheme == (https ? "https" : "http") &&
+           origin.host == accepted_host.host &&
+           origin.port.value_or(default_port) ==
+               accepted_host.port.value_or(default_port);
   }
 
   [[nodiscard]] bool matches_ephemeral_local_origin_locked(
@@ -504,7 +520,8 @@ struct AuthMiddleware::State {
   }
 
   [[nodiscard]] TransportResult<void> check_origin_locked(
-      std::string_view origin_header) const {
+      std::string_view origin_header,
+      const ParsedHostPort& accepted_host) const {
     const std::string_view trimmed = trim_ascii(origin_header);
     if (trimmed.empty()) {
       return {};
@@ -520,7 +537,8 @@ struct AuthMiddleware::State {
         return {};
       }
     }
-    if (matches_ephemeral_local_origin_locked(*parsed)) {
+    if (is_same_origin(*parsed, accepted_host) ||
+        matches_ephemeral_local_origin_locked(*parsed)) {
       return {};
     }
     return std::unexpected(make_auth_error(
@@ -665,6 +683,7 @@ TransportResult<AuthMiddleware> AuthMiddleware::create(
   state->bind_host = settings.bind_host;
   state->configured_http_port = settings.http_port;
   state->tls_enabled = settings.tls_enabled;
+  state->behind_tls_proxy = settings.behind_tls_proxy;
   state->api_token = std::move(resolved_api_token);
   state->clock_now = std::move(clock_now);
   state->base_steady = state->now();
@@ -750,10 +769,12 @@ TransportResult<void> AuthMiddleware::authorize_http(
   if (auto r = state_->check_cidr_locked(req.remote_ip); !r.has_value()) {
     return r;
   }
-  if (auto r = state_->check_host_locked(req.host_header); !r.has_value()) {
-    return r;
+  const auto host = state_->check_host_locked(req.host_header);
+  if (!host.has_value()) {
+    return std::unexpected(host.error());
   }
-  if (auto r = state_->check_origin_locked(req.origin_header); !r.has_value()) {
+  if (auto r = state_->check_origin_locked(req.origin_header, *host);
+      !r.has_value()) {
     return r;
   }
   if (!req.is_public_boot_route &&
@@ -778,10 +799,11 @@ TransportResult<void> AuthMiddleware::authorize_ws_upgrade(
     if (auto r = state_->check_cidr_locked(req.remote_ip); !r.has_value()) {
       return r;
     }
-    if (auto r = state_->check_host_locked(req.host_header); !r.has_value()) {
-      return r;
+    const auto host = state_->check_host_locked(req.host_header);
+    if (!host.has_value()) {
+      return std::unexpected(host.error());
     }
-    if (auto r = state_->check_origin_locked(req.origin_header);
+    if (auto r = state_->check_origin_locked(req.origin_header, *host);
         !r.has_value()) {
       return r;
     }

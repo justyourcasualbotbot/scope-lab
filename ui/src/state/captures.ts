@@ -1,15 +1,31 @@
+import { createSignal } from "solid-js";
 import { err, ok, type Result } from "ws-error-typescript";
 import {
   abortedError,
   type EnvelopeQuery,
   envelopeToPlotFrame,
   type HttpClient,
+  isUnauthorized,
   type StreamEvent,
   TIMEOUT_MS,
+  type Timers,
 } from "../client/index";
 import type { ApiWire, ClientError, PlotFrame } from "../types/index";
 import type { CommandResult, PendingCommands } from "./pending_commands";
-import type { ProjectionStore } from "./projection_store";
+import { MAX_CAPTURES, type ProjectionStore } from "./projection_store";
+
+/** Loading of the list, which is not part of the connection snapshot. */
+export interface CaptureListState {
+  readonly loading: boolean;
+  /** A list arrived at least once. */
+  readonly loaded: boolean;
+  /** Why the last try failed; another one follows by itself. */
+  readonly error: ClientError | null;
+}
+
+const RETRY_MS = { first: 2000, max: 30_000 } as const;
+/** Several saved captures in a row are read back with one request. */
+const SOON_MS = 1000;
 
 export interface EnvelopeRequest extends EnvelopeQuery {
   readonly captureId: string;
@@ -38,6 +54,7 @@ export function createCaptures(options: {
   readonly http: HttpClient;
   readonly pending: PendingCommands;
   readonly projections: ProjectionStore;
+  readonly timers: Timers;
   /** Applies a loaded value without losing events that arrive while it loads. */
   readonly replayed: <T>(
     load: () => Promise<T>,
@@ -45,7 +62,18 @@ export function createCaptures(options: {
     repeats: (event: StreamEvent) => boolean,
   ) => Promise<T>;
 }) {
-  const { http, pending, projections } = options;
+  const { http, pending, projections, timers } = options;
+  const [list, setList] = createSignal<CaptureListState>({
+    loading: false,
+    loaded: false,
+    error: null,
+  });
+  const listAbort = new AbortController();
+  let listRequest: Promise<Result<void, ClientError>> | null = null;
+  let listAgain = false;
+  let listFailures = 0;
+  let retryTimer: unknown;
+  let soonTimer: unknown;
   const slots = new Map<string, AbortController>();
   /** Metadata requests on the way, so that a picture and its envelope share one. */
   const metadataRequests = new Map<string, CommandResult<ApiWire.CaptureMetadataResponse>>();
@@ -77,6 +105,58 @@ export function createCaptures(options: {
       metadataRequests.set(captureId, request);
     }
     return request;
+  }
+
+  async function readList(): Promise<Result<void, ClientError>> {
+    const result = await options.replayed(
+      () => http.listCaptures({ limit: MAX_CAPTURES, signal: listAbort.signal }),
+      (loaded) => {
+        if (loaded.ok) {
+          projections.replaceCaptures(loaded.value.captures ?? []);
+        }
+        return loaded.ok;
+      },
+      // Old events of other kinds, such as a lease, must not come back.
+      (event) => event.type.startsWith("capture."),
+    );
+    return result.ok ? ok() : result;
+  }
+
+  async function loadList(): Promise<Result<void, ClientError>> {
+    setList((current) => ({ ...current, loading: true }));
+    let result: Result<void, ClientError>;
+    do {
+      listAgain = false;
+      result = await readList();
+    } while (listAgain && result.ok);
+    listRequest = null;
+    if (listAbort.signal.aborted) {
+      return result;
+    }
+    if (result.ok) {
+      listFailures = 0;
+      setList({ loading: false, loaded: true, error: null });
+    } else {
+      const { error } = result;
+      setList((current) => ({ ...current, loading: false, error }));
+      if (!isUnauthorized(error)) {
+        const delay = Math.min(RETRY_MS.max, RETRY_MS.first * 2 ** listFailures);
+        listFailures += 1;
+        retryTimer = timers.setTimeout(() => void refresh(), delay);
+      }
+    }
+    return result;
+  }
+
+  /** Never two requests at once: a call during one asks for another one after it. */
+  function refresh(): Promise<Result<void, ClientError>> {
+    timers.clearTimeout(retryTimer);
+    if (listRequest === null) {
+      listRequest = loadList();
+    } else {
+      listAgain = true;
+    }
+    return listRequest;
   }
 
   async function loadEnvelope(
@@ -117,19 +197,13 @@ export function createCaptures(options: {
   }
 
   return {
-    async refresh(): CommandResult<void> {
-      const result = await options.replayed(
-        () => http.listCaptures(),
-        (loaded) => {
-          if (loaded.ok) {
-            projections.replaceCaptures(loaded.value.captures ?? []);
-          }
-          return loaded.ok;
-        },
-        // Old events of other kinds, such as a lease, must not come back.
-        (event) => event.type === "capture.ready" || event.type === "capture.persisted",
-      );
-      return result.ok ? ok() : result;
+    list,
+    refresh,
+    refreshSoon(): void {
+      soonTimer ??= timers.setTimeout(() => {
+        soonTimer = undefined;
+        void refresh();
+      }, SOON_MS);
     },
     loadMetadata,
     loadEnvelope,
@@ -155,6 +229,9 @@ export function createCaptures(options: {
     fetchSidecar: (captureId: string, signal?: AbortSignal) =>
       http.getRawSidecar(captureId, { signal }),
     dispose(): void {
+      listAbort.abort();
+      timers.clearTimeout(retryTimer);
+      timers.clearTimeout(soonTimer);
       for (const controller of slots.values()) {
         controller.abort();
       }

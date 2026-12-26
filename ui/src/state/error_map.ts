@@ -183,8 +183,8 @@ const map = createErrorDisplayMap<Code, Text>({
     ),
     ForbiddenOrigin: text(
       "Page address not allowed",
-      "The daemon does not accept this web address.",
-      "Use the configured address, or add this one to allowed_origins.",
+      "scoped does not accept the web address this page was opened with.",
+      "Open its configured address, or add this one to allowed_origins in the transport settings.",
     ),
     BadRequest: text(
       "Request not understood",

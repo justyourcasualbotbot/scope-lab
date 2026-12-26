@@ -423,6 +423,10 @@ export interface WsCaptureFailedEvent {
  */
 export interface WsCaptureFailedPayload {
   request_id?: string;
+  /**
+   * Present when the capture itself succeeded but could not be saved (PersistenceFailed). It stays in memory only.
+   */
+  capture_id?: string;
   error: ApiError;
 }
 /**

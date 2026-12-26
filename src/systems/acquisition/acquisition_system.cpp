@@ -1044,9 +1044,74 @@ struct AcquisitionSystem::Impl {
     return "cap-" + std::to_string(epoch_ms) + "-" + std::to_string(seq);
   }
 
+  // A capture that is being saved, kept to report a failed write.
+  struct PendingSave {
+    std::optional<std::string> request_id;
+    ws::CorrelationId correlation_id = ws::kNoCorrelationId;
+    bool announced = false;  // CaptureReady was published.
+    std::optional<AcquisitionError> failure = std::nullopt;
+  };
+
+  void publish_save_failed(const CaptureId& capture_id,
+                           PendingSave save) const {
+    if (!save.failure.has_value()) {
+      return;
+    }
+    publish_event(
+        CaptureFailed{
+            .request_id = std::move(save.request_id),
+            .error = std::move(*save.failure),
+            .capture_id = capture_id,
+        },
+        save.correlation_id);
+  }
+
+  // Ends the wait for a write. Returns the capture if its failure can be
+  // reported now; before CaptureReady it is left for announce_pending_save().
+  [[nodiscard]] std::optional<PendingSave> finish_pending_save(
+      const CaptureId& capture_id, std::optional<AcquisitionError> failure) {
+    std::scoped_lock lk(pending_saves_mutex);
+    const auto it = pending_saves.find(capture_id);
+    if (it == pending_saves.end()) {
+      return std::nullopt;
+    }
+    it->second.failure = std::move(failure);
+    if (it->second.failure.has_value() && !it->second.announced) {
+      return std::nullopt;
+    }
+    PendingSave save = std::move(it->second);
+    pending_saves.erase(it);
+    return save;
+  }
+
+  // Call after CaptureReady: reports a write that has already failed.
+  void announce_pending_save(const CaptureId& capture_id) {
+    std::optional<PendingSave> failed;
+    {
+      std::scoped_lock lk(pending_saves_mutex);
+      const auto it = pending_saves.find(capture_id);
+      if (it == pending_saves.end()) {
+        return;
+      }
+      it->second.announced = true;
+      if (!it->second.failure.has_value()) {
+        return;
+      }
+      failed = std::move(it->second);
+      pending_saves.erase(it);
+    }
+    publish_save_failed(capture_id, std::move(*failed));
+  }
+
   void handle_persist_completed(const CaptureId& capture_id, bool success,
                                 std::uint64_t bytes_written,
                                 std::optional<AcquisitionError> error) {
+    if (!success && !error.has_value()) {
+      error =
+          make_acq_error(AcquisitionErrorCode::PersistenceFailed,
+                         "Disk write failed for capture '" + capture_id + "'");
+    }
+    auto save = finish_pending_save(capture_id, error);
     bool should_publish = false;
     {
       std::scoped_lock lk(state_mutex);
@@ -1062,16 +1127,9 @@ struct AcquisitionSystem::Impl {
           };
         }
       } else {
-        const std::string detail_msg =
-            error.has_value()
-                ? format_acquisition_error(*error)
-                : std::string(
-                      "[acquisition] PersistenceFailed: disk write "
-                      "failed for capture '" +
-                      capture_id + "'");
         health = ws::systems::HealthStatus{
             .state = ws::systems::Health::Degraded,
-            .detail = detail_msg,
+            .detail = format_acquisition_error(*error),
         };
       }
     }
@@ -1081,6 +1139,9 @@ struct AcquisitionSystem::Impl {
           .capture_id = capture_id,
           .bytes_written = bytes_written,
       });
+    }
+    if (should_publish && save.has_value()) {
+      publish_save_failed(capture_id, std::move(*save));
     }
   }
 
@@ -1279,8 +1340,20 @@ struct AcquisitionSystem::Impl {
           CaptureError::from_acquisition(std::move(summary_res.error())));
     }
 
+    // Registered first, because the write may end before store_capture returns.
+    const CaptureId capture_id = summary_res->capture_id;
+    {
+      std::scoped_lock lk(pending_saves_mutex);
+      pending_saves.emplace(capture_id,
+                            PendingSave{.request_id = req.request_id,
+                                        .correlation_id = correlation_id});
+    }
     auto stored = capture_store->store_capture(
         std::move(slab), std::move(*summary_res), req.persist);
+    if (!stored.has_value() || stored->temporary) {
+      std::scoped_lock lk(pending_saves_mutex);
+      pending_saves.erase(capture_id);
+    }
     if (!stored.has_value()) {
       return std::unexpected(
           CaptureError::from_acquisition(std::move(stored.error())));
@@ -1369,8 +1442,10 @@ struct AcquisitionSystem::Impl {
       if (job.owner_guard.has_value()) {
         job.owner_guard->complete_success(*res);
       }
+      const CaptureId capture_id = res->capture_id;
       publish_event(CaptureReady{.summary = *res}, job.correlation_id);
       job.owner_promise.set_value(std::move(*res));
+      announce_pending_save(capture_id);
     }
 
     std::deque<CaptureJob> remaining;
@@ -2527,6 +2602,9 @@ struct AcquisitionSystem::Impl {
   std::unique_ptr<detail::SlabPool> slab_pool;
   std::unique_ptr<detail::CaptureStore> capture_store;
   std::unique_ptr<detail::RequestIdCache> request_id_cache;
+
+  std::mutex pending_saves_mutex;
+  std::unordered_map<CaptureId, PendingSave> pending_saves;
 
   // Bounded asynchronous capture execution queue (decouples acquisition.work
   // admission from blocking hardware waits).

@@ -352,6 +352,15 @@ struct HardwareSystem::Impl {
     }
   }
 
+  void publish_renewal(detail::LeaseLock& lock,
+                       ws::CorrelationId correlation_id) const {
+    lock.announce_renewal([&](LeaseStatus lease) {
+      publish_event(
+          LeaseChanged{.lease = std::move(lease), .reason = "renewed"},
+          correlation_id);
+    });
+  }
+
   void check_lease_expiry_and_publish() const {
     std::shared_ptr<detail::LeaseLock> lock_ref;
     {
@@ -494,6 +503,7 @@ struct HardwareSystem::Impl {
     if (!allowed.has_value()) {
       return std::unexpected(std::move(allowed.error()));
     }
+    publish_renewal(*lock_ref, correlation_id);
 
     if (req.expected_config_revision.has_value() &&
         *req.expected_config_revision != current_rev) {
@@ -581,6 +591,7 @@ struct HardwareSystem::Impl {
     if (!allowed.has_value()) {
       return fail(std::move(allowed.error()));
     }
+    publish_renewal(*lock_ref, correlation_id);
 
     if (req.expected_config_revision.has_value() &&
         *req.expected_config_revision != current_rev) {
@@ -731,6 +742,8 @@ struct HardwareSystem::Impl {
               .reason = res->change_reason,
           },
           correlation_id);
+    } else {
+      publish_renewal(*lock_ref, correlation_id);
     }
     return LeaseOperationResult{
         .lease = std::move(res->status),

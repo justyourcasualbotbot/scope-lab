@@ -21,19 +21,24 @@ export function AgentLogTab(): JSX.Element {
       }
     >
       <div class="flex-none pt-1.5" />
-      <VirtualList label="Agent log, newest first" items={entries()} rowHeight={ROW_HEIGHT}>
+      <VirtualList
+        label="Agent log, newest first"
+        items={entries()}
+        itemKey={(entry) => entry.id}
+        rowHeight={ROW_HEIGHT}
+      >
         {(entry) => (
           <ListRow
             title={
               <>
-                <span class="font-mono">{formatClock(entry.timestampNs)}</span> {titleOf(entry)}
+                <span class="font-mono">{formatClock(entry().timestampNs)}</span> {titleOf(entry())}
               </>
             }
-            subtitle={<span title={entry.summary ?? undefined}>{subtitleOf(entry)}</span>}
+            subtitle={<span title={entry().summary ?? undefined}>{subtitleOf(entry())}</span>}
           >
             <Button
-              aria-label={`Open the capture of ${formatClock(entry.timestampNs)}`}
-              onClick={() => ws.openCapture(entry.captureId)}
+              aria-label={`Open the capture of ${formatClock(entry().timestampNs)}`}
+              onClick={() => ws.openCapture(entry().captureId)}
             >
               Open
             </Button>

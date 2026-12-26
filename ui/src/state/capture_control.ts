@@ -50,12 +50,20 @@ export function createCaptureControl(options: {
       ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
     };
     setActive({ requestId, cancelling: false });
+    // Only Stop takes a capture that is not to be kept.
+    const discarded = request.persist === false;
+    if (discarded) {
+      projections.beginStopCapture();
+    }
     const result = await pending.run(
       "capture",
       requestId,
       (timeoutMs ?? TIMEOUT_MS.captureDefault) + TIMEOUT_MS.captureMargin,
       (signal) => http.capture(body, { signal, correlationId: requestId }),
     );
+    if (discarded) {
+      projections.endStopCapture(result.ok ? result.value.capture_id : null);
+    }
     setActive(null);
     if (result.ok) {
       projections.rememberMetadata(result.value.metadata);

@@ -153,6 +153,8 @@ struct ClientHttpResponse {
   std::string content_type;
   std::string correlation_id;
   std::string cache_control;
+  std::string content_security_policy;
+  std::string content_type_options;
   std::string body;
 };
 
@@ -160,6 +162,7 @@ struct ClientHttpRequest {
   http::verb method = http::verb::get;
   std::string target{"/api/v1/status"};
   std::string host;
+  std::string second_host;
   std::string origin;
   std::string authorization;
   std::string correlation_id;
@@ -179,6 +182,9 @@ http::request<http::string_body> make_beast_req(const ClientHttpRequest& r,
   http::request<http::string_body> req{r.method, r.target, 11};
   req.set(http::field::host,
           r.host.empty() ? std::string(default_host) : r.host);
+  if (!r.second_host.empty()) {
+    req.insert(http::field::host, r.second_host);
+  }
   req.set(http::field::connection, "close");
   if (!r.origin.empty()) {
     req.set(http::field::origin, r.origin);
@@ -210,6 +216,8 @@ ClientHttpResponse from_beast_res(
   if (const auto it = res.find(http::field::cache_control); it != res.end()) {
     out.cache_control = std::string(it->value());
   }
+  out.content_security_policy = std::string(res["Content-Security-Policy"]);
+  out.content_type_options = std::string(res["X-Content-Type-Options"]);
   out.body = res.body();
   return out;
 }
@@ -879,6 +887,102 @@ TEST_CASE("Security 4 & 5: Live Host, Origin, and allowed_cidrs guardrails",
   }
 }
 
+TEST_CASE("The page works through a forwarded port, foreign pages do not",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(
+      make_tx_opts({{"mode", "local"},
+                    {"bind_host", "127.0.0.1"},
+                    {"http_port", 0},
+                    {"ui_dist_dir", fx.tmp.ui_dist_dir().string()}}));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+
+  // What Chromium sends after `ssh -L 8080:127.0.0.1:<port>`.
+  const auto status_of = [port](std::string target, std::string origin,
+                                std::string second_host = "") {
+    ClientHttpRequest req;
+    req.target = std::move(target);
+    req.host = "127.0.0.1:8080";
+    req.second_host = std::move(second_host);
+    req.origin = std::move(origin);
+    return send_plain_http(port, req).status;
+  };
+  const auto ws_opens = [port](const std::string& origin) {
+    asio::io_context ioc;
+    websocket::stream<tcp::socket> ws(ioc);
+    ws.next_layer().connect(
+        tcp::endpoint(asio::ip::address_v4::loopback(), port));
+    ws.set_option(websocket::stream_base::decorator(
+        [&origin](websocket::request_type& req) {
+          req.set(http::field::origin, origin);
+        }));
+    beast::error_code ec;
+    ws.handshake("127.0.0.1:8080", "/ws/stream", ec);
+    return !ec;
+  };
+
+  const std::string own = "http://127.0.0.1:8080";
+  for (const char* target : {"/", "/assets/app.js", "/api/v1/status"}) {
+    CAPTURE(target);
+    CHECK(status_of(target, own) == 200U);
+    CHECK(status_of(target, own, "evil.example") == 403U);
+    CHECK(status_of(target, "", "127.0.0.1:8080") == 403U);
+  }
+  CHECK(ws_opens(own));
+
+  for (const std::string foreign :
+       {"https://evil.example", "http://evil.example:8080",
+        "http://127.0.0.1:3000", "null"}) {
+    CAPTURE(foreign);
+    CHECK(status_of("/assets/app.js", foreign) == 403U);
+    CHECK(status_of("/api/v1/status", foreign) == 403U);
+    CHECK_FALSE(ws_opens(foreign));
+  }
+}
+
+TEST_CASE("Clients learn that a capture could not be saved",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(make_tx_opts(
+      {{"mode", "local"}, {"bind_host", "127.0.0.1"}, {"http_port", 0}}));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+  // A file in place of the directory: no write can succeed, not even as root.
+  std::filesystem::remove_all(fx.tmp.data_dir());
+  std::ofstream(fx.tmp.data_dir()) << "not a directory";
+
+  asio::io_context ioc;
+  websocket::stream<tcp::socket> ws(ioc);
+  connect_ws(ws, port);
+
+  ClientHttpRequest req;
+  req.method = http::verb::post;
+  req.target = "/api/v1/capture";
+  req.body = R"({"persist":true,"num_samples":1024,"request_id":"full-disk"})";
+  const auto res = send_plain_http(port, req);
+  REQUIRE(res.status == 200U);
+  const auto capture_id = nlohmann::json::parse(res.body).at("capture_id");
+
+  bool ready = false;
+  for (;;) {
+    const auto event = read_ws_json(ws);
+    if (event.at("type") == "capture.ready") {
+      ready = true;
+    }
+    if (event.at("type") != "capture.failed") {
+      continue;
+    }
+    require_schema(event, "ws_events.schema.json", "WsCaptureFailedEvent");
+    const auto& payload = event.at("payload");
+    CHECK(payload.at("capture_id") == capture_id);
+    CHECK(payload.at("request_id") == "full-disk");
+    CHECK(payload.at("error").at("code") == "PersistenceFailed");
+    CHECK(payload.at("error").dump().find(fx.tmp.root().string()) ==
+          std::string::npos);
+    break;
+  }
+  CHECK(ready);
+}
+
 TEST_CASE("Static UI files: no token in lan mode, caching and missing assets",
           "[security][transport]") {
   FiveSystemFixture fx;
@@ -907,11 +1011,15 @@ TEST_CASE("Static UI files: no token in lan mode, caching and missing assets",
     REQUIRE(res.status == 200U);
     REQUIRE(res.body.find("scoped-spa-test") != std::string::npos);
     REQUIRE(res.cache_control == "no-cache");
+    REQUIRE(res.content_security_policy == "frame-ancestors 'none'");
+    REQUIRE(res.content_type_options == "nosniff");
   }
 
   const auto js = get("/assets/app.js");
   REQUIRE(js.status == 200U);
   REQUIRE(js.cache_control == kImmutable);
+  REQUIRE(js.content_security_policy == "frame-ancestors 'none'");
+  REQUIRE(js.content_type_options == "nosniff");
   const auto font = get("/assets/font.woff2");
   REQUIRE(font.status == 200U);
   REQUIRE(font.content_type == "font/woff2");
@@ -929,6 +1037,7 @@ TEST_CASE("Static UI files: no token in lan mode, caching and missing assets",
   const auto api = get("/api/v1/status");
   REQUIRE(api.status == 401U);
   REQUIRE(api.cache_control == "no-store");
+  REQUIRE(api.content_type_options == "nosniff");
 
   ClientHttpRequest evil_origin;
   evil_origin.target = "/assets/app.js";

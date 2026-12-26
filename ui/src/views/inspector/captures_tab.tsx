@@ -1,4 +1,4 @@
-import { type JSX, Show } from "solid-js";
+import { createMemo, type JSX, onMount, Show } from "solid-js";
 import type { CaptureEntry } from "../../state/index";
 import { Badge, Button, FourState, StateMessage, VirtualList } from "../../ui-kit/index";
 import { formatClock, formatCount } from "../format";
@@ -7,13 +7,37 @@ import { ListRow, ROW_HEIGHT } from "./list_row";
 
 export function CapturesTab(): JSX.Element {
   const ws = useWorkspace();
-  const captures = ws.app.captures.visible;
-  const loaded = (): boolean => ws.app.device.status() !== null;
+  // The list reads this once per row, and it filters all captures.
+  const captures = createMemo(ws.app.captures.visible);
+  const list = ws.app.captures.list;
+  const reload = (): void => void ws.app.captures.refresh();
+  // The daemon deletes old captures without saying so.
+  onMount(() => {
+    if (ws.online()) {
+      reload();
+    }
+  });
+  const phase = (): "data" | "error" | "empty" | "loading" => {
+    if (captures().length > 0) return "data";
+    if (list().error !== null) return "error";
+    return list().loaded ? "empty" : "loading";
+  };
   return (
     <FourState
-      phase={captures().length > 0 ? "data" : loaded() ? "empty" : "loading"}
+      phase={phase()}
       loading="Loading captures"
-      error={null}
+      error={
+        <StateMessage
+          title="No capture list"
+          actions={
+            <Button busy={list().loading} onClick={reload}>
+              Try again
+            </Button>
+          }
+        >
+          The list did not arrive. The page tries again by itself.
+        </StateMessage>
+      }
       empty={
         <StateMessage title="No captures yet">
           Press Single to take one. Captures by an AI agent appear here too.
@@ -21,10 +45,22 @@ export function CapturesTab(): JSX.Element {
       }
     >
       <p class="flex-none pr-4 pl-5 pt-2.5 pb-1 text-xs text-text-muted">
-        The oldest are deleted when the storage limit is reached.
+        <Show
+          when={list().error === null}
+          fallback={<span class="text-warning">The list is old: it could not be read again.</span>}
+        >
+          {list().loaded
+            ? "The oldest are deleted when the storage limit is reached."
+            : "Loading older captures"}
+        </Show>
       </p>
-      <VirtualList label="Captures" items={captures()} rowHeight={ROW_HEIGHT}>
-        {(capture) => <CaptureRow capture={capture} />}
+      <VirtualList
+        label="Captures"
+        items={captures()}
+        itemKey={(capture) => capture.capture_id}
+        rowHeight={ROW_HEIGHT}
+      >
+        {(capture) => <CaptureRow capture={capture()} />}
       </VirtualList>
     </FourState>
   );
@@ -49,6 +85,11 @@ function CaptureRow(props: { readonly capture: CaptureEntry }): JSX.Element {
       }
       subtitle={<span class="font-mono">{id()}</span>}
     >
+      <Show when={props.capture.temporary}>
+        <Badge title="Only in memory: it is not on disk and is lost when scoped stops">
+          NOT SAVED
+        </Badge>
+      </Show>
       <Show when={props.capture.source === "agent"}>
         <Badge title="Taken by an AI agent or a script">AGENT</Badge>
       </Show>
