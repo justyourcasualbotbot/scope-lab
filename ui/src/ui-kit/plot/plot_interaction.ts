@@ -194,9 +194,11 @@ export class PlotInteraction {
 
   private grabHandle(handle: HandleId, x: number, y: number): void {
     const { target } = this;
+    const marker = handle === "trigger" ? target.trigger() : null;
+    // The marker of a digital pin is only a label.
+    if (marker?.kind === "digital") return;
     target.handles.elements[handle].focus({ preventScroll: true });
     if (handle === "trigger") {
-      const marker = target.trigger();
       if (marker?.kind === "analog" && !marker.locked) {
         this.gesture = { kind: "handle", handle, offset: 0 };
         this.updateLevelLine();
@@ -311,7 +313,11 @@ export class PlotInteraction {
     const handle = focusedHandle(target);
     const scale = target.timeScale();
     if (handle === "trigger") {
-      this.setTriggerFrom(at.y);
+      // A tap elsewhere is not meant for the level.
+      const lane = target.triggerLane();
+      if (lane !== null && target.inLane(lane, at.y)) {
+        this.setTriggerFrom(at.y);
+      }
     } else if (handle === "V1" || handle === "V2") {
       // A tap elsewhere is not meant for this cursor.
       const lane = target.voltageLane();

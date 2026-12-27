@@ -3,7 +3,7 @@ import { render } from "solid-js/web";
 import { vi } from "vitest";
 import { AppShell } from "../../src/shell/app_shell";
 import type { PlotFrame } from "../../src/types/index";
-import type { OscilloscopePlotProps, PlotLanes } from "../../src/ui-kit/plot/index";
+import type { OscilloscopePlotProps, PlotLanes, TriggerMarker } from "../../src/ui-kit/plot/index";
 import { flush, harness, listItem, metadata } from "../contract/fakes";
 
 /** The width of the stand-in's time axis. */
@@ -18,6 +18,9 @@ export const plot = {
   /** The live props of the plot: reading one gives what the page passes now. */
   props: {} as OscilloscopePlotProps,
   detail: null as PlotFrame | null,
+  /** The marker as the plot shows it: its own copy, not the prop. */
+  marker: null as TriggerMarker | null,
+  dragTrigger: (_levelVolts: number): void => {},
   get frame(): PlotFrame | null {
     return plot.frames.at(-1) ?? null;
   },
@@ -106,6 +109,7 @@ export async function openPage(
   plot.mounts = 0;
   plot.frames = [];
   plot.detail = null;
+  plot.marker = null;
   const page = harness();
   page.daemon.routes["GET /api/v1/status"] = () => ({ body: fixture("status.json") });
   page.daemon.routes["GET /api/v1/capabilities"] = () => ({ body: fixture("capabilities.json") });

@@ -792,3 +792,9 @@ Line savings are estimates from reading the code.
 26. **Replacing a capture ID while it is being saved** — `CaptureStore` finds the record of a finished write by ID only, so a replaced capture could get the state of the old one. `scoped` never reuses IDs, so only direct callers can reach this. **Trigger:** The next change to the persistence worker.
 27. ~~**No limit on idle connections**~~ — **Resolved (`2026-12-27`):** `allowed_cidrs` is checked on accept, TCP and Unix socket connections are limited, and the first request header must arrive within 10 s. Limits are in `docs/api_projection.md`.
 
+
+**From Stage `3.2` (`2026-12-27`)**
+
+28. **No level limit for the EXT trigger** — `scoped` accepts any level for the source EXT, for example 5000 V. Add the range of the EXT input to the device profile and the capabilities, and check it in `validate_trigger`. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
+29. **Capabilities do not name the longest automatic trigger time** — The UI uses the limit of the API schema (60 s); a lower limit of a device shows up only as a refusal. Add `auto_trigger_ms_max` to `CapabilitiesResponse`. **Trigger:** With item 28.
+30. **Refused settings name no field** — The UI finds the field with up to four more dry runs, and not at all when two fields are wrong. Add an optional `field_path` to `ApiError`. **Trigger:** The next change to the validation in `device_profile.cpp`.

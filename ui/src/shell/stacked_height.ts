@@ -47,7 +47,7 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
       let around = 0;
       // Parts come and go with the display class; observing one twice does nothing.
       for (const part of root.querySelectorAll<HTMLElement>(
-        ".scope-banners, .scope-top, .scope-seam",
+        ".scope-banners, .scope-top, .scope-seam, .scope-unsaved",
       )) {
         observer.observe(part);
         free -= part.offsetHeight;

@@ -10,6 +10,7 @@ import {
   ProblemBanners,
   Readings,
   TopBar,
+  UnsavedBar,
   ViewBar,
   WorkspaceDialogs,
   WorkspaceProvider,
@@ -104,6 +105,7 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
         ref={root}
         class="scope-workspace"
         data-class={ws.displayClass()}
+        data-inspector-hidden={!drawer() && !visible() ? "" : undefined}
         style={{ "--inspector-size": visible() ? `${size()}px` : "0px" }}
       >
         <ProblemBanners />
@@ -140,6 +142,7 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
         >
           <Inspector onCloseDrawer={() => ws.setDrawerOpen(false)} />
         </aside>
+        <UnsavedBar />
       </div>
       <WorkspaceDialogs />
       <Toast message={ws.toast()} />

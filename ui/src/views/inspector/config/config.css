@@ -1,0 +1,65 @@
+/*
+ * One column is 340 px at most, and two only where they fit. A wider control is no easier to use,
+ * and this keeps dragging the seam smooth: the form is then moved, not laid out again.
+ */
+.scope-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  column-gap: 36px;
+  align-items: start;
+  /* 340 px below 616 px of room, no limit from there on. */
+  max-width: max(340px, (100% - 615px) * 9999);
+}
+
+.scope-form + .scope-group {
+  max-width: 340px;
+}
+
+/* The trigger level slider: a thin track, and a grab area as high as the other controls. */
+.scope-level-slider {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: var(--scope-control-size);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.scope-level-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.scope-level-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--scope-border-control);
+}
+
+.scope-level-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--scope-border-control);
+}
+
+.scope-level-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--scope-grab-size);
+  max-width: 24px;
+  height: var(--scope-grab-size);
+  max-height: 24px;
+  margin-top: calc((4px - min(var(--scope-grab-size), 24px)) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: var(--scope-accent);
+}
+
+.scope-level-slider::-moz-range-thumb {
+  width: min(var(--scope-grab-size), 24px);
+  height: min(var(--scope-grab-size), 24px);
+  border: 0;
+  border-radius: 50%;
+  background: var(--scope-accent);
+}

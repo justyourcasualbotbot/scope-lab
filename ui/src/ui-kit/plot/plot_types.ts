@@ -46,8 +46,16 @@ export type TriggerMarker =
       readonly channel: AnalogChannelId;
       readonly levelVolts: number;
       readonly locked: boolean;
+      /** A level that is not applied yet: its line and voltage stay on screen. */
+      readonly unsaved?: boolean | undefined;
+      /** Its name if it is more than a marker: why it is locked, for example. */
+      readonly note?: string | undefined;
     }
-  | { readonly kind: "digital"; readonly bit: number };
+  | {
+      readonly kind: "digital";
+      readonly bit: number;
+      readonly note?: string | undefined;
+    };
 
 export interface AgentWindow extends TimeWindow {
   /** For example `AGENT timing_edges`. */

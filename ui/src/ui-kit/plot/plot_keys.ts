@@ -1,7 +1,7 @@
-import { CURSOR_IDS, cursorKeyStep, type HandleId, levelKeyStep } from "./plot_handles";
+import { CURSOR_IDS, cursorKeyStep, type HandleId } from "./plot_handles";
 import type { InteractionTarget } from "./plot_interaction";
 import type { TimeCursorId, VoltageCursorId } from "./plot_types";
-import { panWindow, zoomWindow } from "./time_axis";
+import { levelKeyStep, panWindow, zoomWindow } from "./time_axis";
 
 const KEY_ZOOM_FACTOR = 0.8;
 
@@ -68,7 +68,8 @@ function voltageKey(target: InteractionTarget, event: KeyboardEvent, id: Voltage
   if (current === null || lane === null) {
     return false;
   }
-  return levelKey(event, current, lane, (volts) => target.moveCursor(id, volts));
+  const step = levelKeyStep(lane.maxVolts - lane.minVolts);
+  return levelKey(event, current, lane, step, (volts) => target.moveCursor(id, volts));
 }
 
 function triggerKey(target: InteractionTarget, event: KeyboardEvent): boolean {
@@ -77,16 +78,23 @@ function triggerKey(target: InteractionTarget, event: KeyboardEvent): boolean {
   if (marker?.kind !== "analog" || marker.locked || lane === null) {
     return false;
   }
-  return levelKey(event, marker.levelVolts, lane, (volts) => target.moveTriggerLevel(volts));
+  const { levelVolts } = marker;
+  // A level outside the lane, before a new range is applied: a key must not throw it back in.
+  const limits = {
+    minVolts: Math.min(lane.minVolts, levelVolts),
+    maxVolts: Math.max(lane.maxVolts, levelVolts),
+  };
+  const step = levelKeyStep(lane.maxVolts - lane.minVolts);
+  return levelKey(event, levelVolts, limits, step, (volts) => target.moveTriggerLevel(volts));
 }
 
 function levelKey(
   event: KeyboardEvent,
   current: number,
   { minVolts, maxVolts }: { readonly minVolts: number; readonly maxVolts: number },
+  step: number,
   move: (volts: number) => void,
 ): boolean {
-  const step = levelKeyStep(maxVolts - minVolts);
   const next = keyedValue(event, current, minVolts, maxVolts, step);
   if (next === null) {
     return false;

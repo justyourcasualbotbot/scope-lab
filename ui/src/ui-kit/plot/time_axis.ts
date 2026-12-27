@@ -116,6 +116,22 @@ export function formatTime(tNs: number, stepNs: number, largestNs = Math.abs(tNs
   return `${sign}${text} ${unit.name}`;
 }
 
+export function levelKeyStep(spanVolts: number): number {
+  return niceStep(spanVolts / 200);
+}
+
+/** The trigger level next to its marker: as fine as dragging sets it, and finer if it is. */
+export function formatTriggerLevel(volts: number, spanVolts: number): string {
+  const decimals = String(Number(volts.toFixed(6))).split(".")[1]?.length ?? 0;
+  return formatVolts(volts, Math.min(levelKeyStep(spanVolts) / 10, 10 ** -decimals));
+}
+
+export function formatVolts(volts: number, stepVolts: number): string {
+  const decimals = Math.min(9, Math.max(0, -Math.floor(Math.log10(stepVolts) + 1e-9)));
+  const text = Math.abs(volts).toFixed(decimals);
+  return `${volts < 0 && Number(text) !== 0 ? "−" : ""}${text} V`;
+}
+
 export interface TimeTicks {
   readonly stepNs: number;
   readonly ticks: readonly { readonly tNs: number; readonly label: string }[];

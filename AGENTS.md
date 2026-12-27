@@ -4,8 +4,8 @@
 
 ## Current State on `dev`
 
-- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`, `ws::sys::transport` — HTTP/HTTPS/WebSocket + `0660` UDS), the `scoped` daemon (`app/main.cpp` on `ws::App` from `include/user/user_api.h`, implemented in `src/app/`; built to `build/<preset>/scoped`), its command-line client `scope-cli` (`cli/`, alias `scope`), portable OS shims under `src/details/platform/`, 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, `ws_encode_bench`, and the browser UI in `ui/` (client, state, plot engine, app shell with live view, captures with zoom, cursors and Agent view; served by `scoped` and part of the release package).
-- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and the remaining Stage 3.2 parts of the UI (settings form, trigger marker, Measure).
+- **Implemented today:** Core C++23 system libraries (`ws::sys::config`, `ws::sys::hardware` with `MockDriver` only, `ws::sys::acquisition`, `ws::sys::analysis`, `ws::sys::transport` — HTTP/HTTPS/WebSocket + `0660` UDS), the `scoped` daemon (`app/main.cpp` on `ws::App` from `include/user/user_api.h`, implemented in `src/app/`; built to `build/<preset>/scoped`), its command-line client `scope-cli` (`cli/`, alias `scope`), portable OS shims under `src/details/platform/`, 3 Tier-1 stateless measurement plugins under `src/plugins/` (`basic_voltage`, `timing_edges`, `gpio_events`), `acquisition_bench`, `ws_encode_bench`, and the browser UI in `ui/` (client, state, plot engine, app shell with live view, captures with zoom, cursors and Agent view, settings form with trigger marker; served by `scoped` and part of the release package).
+- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and the remaining Stage 3.2 parts of the UI (Measure, command palette, download).
 
 ## Build, Test & Lint (Canonical Scripts Only)
 

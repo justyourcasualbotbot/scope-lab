@@ -15,4 +15,10 @@ export type {
   ViewLimits,
   VoltageCursors,
 } from "./plot_types";
-export { formatTime, limitWindow, sameWindow, zoomWindow } from "./time_axis";
+export {
+  formatTime,
+  levelKeyStep,
+  limitWindow,
+  sameWindow,
+  zoomWindow,
+} from "./time_axis";

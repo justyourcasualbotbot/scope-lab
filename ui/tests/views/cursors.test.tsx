@@ -132,7 +132,7 @@ describe("voltage cursors", () => {
     plot.props.onCursorMove?.("V2", 1.25);
     expect(chips()).toContain("ΔV A 250.0 mV");
 
-    const choice = document.querySelector("select") as HTMLSelectElement;
+    const choice = document.querySelector('[aria-label="View"] select') as HTMLSelectElement;
     choice.value = "B";
     choice.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
@@ -155,7 +155,7 @@ describe("voltage cursors", () => {
   it("go to the first channel when theirs disappears, placed anew if they do not fit", async () => {
     await openCapture();
     await press("V1 V2");
-    const choice = document.querySelector("select") as HTMLSelectElement;
+    const choice = document.querySelector('[aria-label="View"] select') as HTMLSelectElement;
     choice.value = "B";
     choice.dispatchEvent(new Event("change", { bubbles: true }));
     plot.props.onCursorMove?.("V1", 19);
@@ -163,7 +163,7 @@ describe("voltage cursors", () => {
     await press("Run", "header");
     await wait(100);
     expect(voltage()).toEqual({ channel: "A", v1Volts: 19, v2Volts: expect.any(Number) });
-    expect(document.querySelector("select")).toBeNull();
+    expect(document.querySelector('[aria-label="View"] select')).toBeNull();
   });
 });
 
@@ -172,7 +172,7 @@ describe("voltage cursors from one capture to another", () => {
     await openCapture();
     serveLongCapture(page, "cap-next");
     await press("V1 V2");
-    const choice = document.querySelector("select") as HTMLSelectElement;
+    const choice = document.querySelector('[aria-label="View"] select') as HTMLSelectElement;
     choice.value = "B";
     choice.dispatchEvent(new Event("change", { bubbles: true }));
     window.history.replaceState(null, "", "/captures/cap-next");

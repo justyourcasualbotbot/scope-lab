@@ -2,7 +2,7 @@ import { appPage } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
 import { recordFrames } from "./support/frame_times";
 import { check, DURATION_MS, LIVE_LIMITS, SEAM_LIMITS } from "./support/limits";
-import { cursorHandle, dragCursor, watchLive, zoomAndPan } from "./support/scenarios";
+import { cursorHandle, dragCursor, dragTrigger, watchLive, zoomAndPan } from "./support/scenarios";
 
 /** Smoothness of the product itself: a real daemon, its stream, and the whole page. */
 for (const deviceScaleFactor of [1, 2]) {
@@ -25,6 +25,24 @@ for (const deviceScaleFactor of [1, 2]) {
       check("cursor drag, live", deviceScaleFactor, report);
       expect(report.redraws.overlay).toBeGreaterThan(10);
       expect(report.redraws.grid).toBe(0);
+    });
+
+    test("trigger drag during live view", async ({ page, daemon }) => {
+      await appPage(daemon).openLive(page);
+      await page.getByRole("button", { name: "Switch to Manual" }).click();
+      const marker = page.getByRole("slider", { name: "Trigger marker" });
+      await expect(marker).toHaveAttribute("aria-disabled", "false");
+      const report = await recordFrames(page, () => dragTrigger(page, DURATION_MS));
+      check("trigger drag, live", deviceScaleFactor, report);
+      expect(report.redraws.overlay).toBeGreaterThan(10);
+      expect(report.redraws.grid).toBe(0);
+      expect(report.redraws.traces).toBeLessThanOrEqual(report.framesReceived + 1);
+      await expect(page.getByRole("textbox", { name: "Trigger level in volts" })).not.toHaveValue(
+        "0",
+      );
+      // The lock would outlive this page: give it back for the tests after this one.
+      await page.getByRole("region", { name: "Unsaved changes" }).getByText("Discard").click();
+      await page.getByRole("group", { name: "Control" }).getByText("Observe").click();
     });
 
     test("wheel zoom and pan on a capture", async ({ page, daemon }) => {

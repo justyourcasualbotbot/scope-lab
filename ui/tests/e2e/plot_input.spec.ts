@@ -15,10 +15,10 @@ test("cursors and trigger level work with the keyboard", async ({ page }) => {
   await page.keyboard.press("Shift+ArrowLeft");
   await expect(cursor).toHaveAttribute("aria-valuetext", "11 µs");
 
-  const trigger = page.getByRole("slider", { name: "Trigger level" });
+  const trigger = page.getByRole("slider", { name: "Trigger marker" });
   await trigger.focus();
   await page.keyboard.press("Shift+ArrowUp");
-  await expect(trigger).toHaveAttribute("aria-valuetext", "0.20 V, channel A");
+  await expect(trigger).toHaveAttribute("aria-valuetext", "0.200 V, channel A");
 });
 
 test("a tap places the cursor that was tapped before", async ({ page }) => {
@@ -37,7 +37,7 @@ test("a tap places the cursor that was tapped before", async ({ page }) => {
 
 test("dragging the trigger marker changes its level", async ({ page }) => {
   await openHarness(page);
-  const trigger = page.getByRole("slider", { name: "Trigger level" });
+  const trigger = page.getByRole("slider", { name: "Trigger marker" });
   await expect(trigger).toBeVisible();
   const box = await trigger.boundingBox();
   if (box === null) throw new Error("not visible");
@@ -64,7 +64,7 @@ test("too many channels scroll inside the plot", async ({ page }) => {
   await page.keyboard.up("Shift");
   await expect.poll(scrollTop).toBeGreaterThan(50);
   // The trigger's lane is scrolled away, and its marker with it.
-  await expect(page.getByRole("slider", { name: "Trigger level" })).toBeHidden();
+  await expect(page.getByRole("slider", { name: "Trigger marker" })).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

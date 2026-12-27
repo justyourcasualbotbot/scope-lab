@@ -11,9 +11,11 @@ import {
 import type { AppState } from "../state/index";
 import type { ClientError } from "../types/index";
 import { copyText } from "../ui-kit/index";
+import { createConfigDraft } from "./config_draft";
 import { createCursors } from "./cursors";
 import { formatClock } from "./format";
 import { lanesFor, type SignalFilter } from "./lanes";
+import { createNumber } from "./number_text";
 import { createPicture, type PictureSource } from "./picture";
 import { createPlotViewState, type ShowRequest } from "./plot_view_state";
 import { type Problem, problemFromError } from "./problems";
@@ -45,6 +47,8 @@ export interface WorkspaceOptions {
  */
 const DOUBLE_PRESS_MS = 500;
 const TOAST_MS = 3000;
+/** The most that any daemon setting allows. */
+const MAX_SINGLE_WAIT_S = 300;
 
 /** What the views of one workspace share: the picture, the view state, and the commands. */
 export function createWorkspaceModel(options: WorkspaceOptions) {
@@ -130,6 +134,44 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
   // The lease changes once per second with its countdown; the owner rarely.
   const controlOwner = createMemo(() => app.control.lease().owner);
   const lockedByOther = (): boolean => controlOwner() === "other";
+  const config = createConfigDraft({
+    app,
+    owner: controlOwner,
+    onArrived: () => notify("The settings did arrive and are active."),
+    onDropped: (names) =>
+      setFailure({
+        id: "config-dropped",
+        tone: "warning",
+        title: "Change dropped.",
+        text: `Someone else changed the settings. Your change to ${names.map((name) => `“${name}”`).join(", ")} no longer applies.`,
+        dismiss: () => setFailure(null),
+      }),
+    onApplied(warnings) {
+      notify("Settings applied");
+      if (warnings.length > 0) {
+        setFailure({
+          id: "config-warnings",
+          tone: "warning",
+          title: "Applied with warnings.",
+          text: warnings.join(" "),
+          dismiss: () => setFailure(null),
+        });
+      }
+    },
+  });
+
+  /** How long Single waits for its trigger, in seconds; null: as the daemon does. */
+  const singleWait = createNumber({
+    rule: { min: 0.1, max: MAX_SINGLE_WAIT_S, optional: true },
+    value: () => {
+      const ms = app.ui.view().singleTimeoutMs;
+      return ms === null ? null : ms / 1000;
+    },
+    set: (seconds) =>
+      app.ui.updateView({
+        singleTimeoutMs: seconds === null ? null : Math.round(seconds * 1000),
+      }),
+  });
 
   function status(): WorkspaceStatus {
     const { phase } = app.connection.state();
@@ -248,6 +290,8 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     usbMissing,
     controlOwner,
     lockedByOther,
+    config,
+    singleWait,
 
     gridStepNs,
     setGridStepNs,
@@ -271,8 +315,11 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     toast,
     toggleRun,
     single,
-    setManual: (manual: boolean): Promise<void> =>
-      attempt(manual ? app.control.acquire : app.control.release),
+    async setManual(manual: boolean): Promise<void> {
+      if (manual || !config.refuseLeave()) {
+        await attempt(manual ? app.control.acquire : app.control.release);
+      }
+    },
     releaseAsked,
     askRelease: () => setReleaseAsked(true),
     closeRelease: () => setReleaseAsked(false),

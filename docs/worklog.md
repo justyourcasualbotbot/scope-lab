@@ -774,3 +774,17 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Checks:** 277 unit tests; 85 browser tests in Chromium and Firefox, also against the new server of Task `3.2.4`; JS bundle 79 of 250 KB. An independent review (Opus) found 4 major and 9 minor points, all fixed.
 - **Known limits:** at 320×640 with a banner and both cursor pairs, the inspector has only 145 px. Cursor values are not snapped to samples.
 - **Not tested:** real touch devices, Safari, screen readers, slow networks, captures with millions of samples.
+
+---
+
+## Task `3.2.2` — Settings Form and Trigger Marker (`2026-12-27`)
+
+- **HW Config is a form:** analog channels, digital ports, trigger and time, with choices from the capabilities. It can be changed in Manual only. Nothing reaches the oscilloscope before Apply; a bar shows the number of changes, also when the inspector is closed.
+- **Trigger marker `T`** at the right edge of the plot: dragging it, the slider and the number field set the same level, and a line shows its voltage. On a capture it sets the level for the next one.
+- **Bad combinations are marked before Apply**, next to the field, by asking the daemon with a dry run.
+- **This browser only:** waiting time for Single and which digital rows are shown.
+- **Review:** the first version was sent back: an independent review (Opus) found 1 blocker, 5 major and 13 minor points, for example that a half-typed number could be applied. The draft was redesigned: only the user's choices are stored, everything else is worked out from them. A randomised test checks that Apply sends what the form shows. All points are fixed except item 28 of the backlog. **The new version was written by Opus, so a review by Neon is still open.**
+- **Smoother resizing:** moving the inspector's edge restyled the whole page; it now draws 58–59 instead of 44–54 pictures per second in Chromium at double density.
+- **Checks:** 363 unit tests; 121 browser tests in Chromium and Firefox; JS bundle 88 of 250 KB.
+- **Known limit:** at 320×568 with a tall banner, the form has no room until the banner is closed.
+- **Not tested:** real phones and their keyboards, Safari, screen readers, real hardware.

@@ -98,6 +98,11 @@ export function formatFrequency(hz: number): string {
   ]);
 }
 
+/** A setting in volts to the microvolt, without padding zeros: `1.5 V`, `−20 V`, `0.0014 V`. */
+export function formatVoltSetting(volts: number): string {
+  return `${String(Number(volts.toFixed(6))).replace("-", "−")} V`;
+}
+
 export function formatLevel(volts: number): string {
   if (Math.abs(volts) < NO_LEVEL_VOLTS) return "0 V";
   return inUnit(volts, [

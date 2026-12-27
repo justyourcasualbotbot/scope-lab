@@ -2,7 +2,7 @@ import { type Point, timeFlags, voltageFlags, voltagePosition } from "./draw_cur
 import { type OverlayState, triggerPosition } from "./draw_overlay";
 import { findLane, type PlotScene } from "./plot_geometry";
 import type { CursorId, VoltageCursors } from "./plot_types";
-import { formatTime, niceStep } from "./time_axis";
+import { formatTime, formatTriggerLevel, formatVolts, levelKeyStep, niceStep } from "./time_axis";
 
 export type HandleId = CursorId | "trigger";
 export const CURSOR_IDS = ["T1", "T2", "V1", "V2"] as const satisfies readonly CursorId[];
@@ -10,16 +10,6 @@ export const CURSOR_IDS = ["T1", "T2", "V1", "V2"] as const satisfies readonly C
 /** Size of one arrow key press; Shift multiplies it by 10. */
 export function cursorKeyStep(spanNs: number): number {
   return niceStep(spanNs / 500);
-}
-
-export function levelKeyStep(spanVolts: number): number {
-  return niceStep(spanVolts / 200);
-}
-
-export function formatVolts(volts: number, stepVolts: number): string {
-  const decimals = Math.min(9, Math.max(0, -Math.floor(Math.log10(stepVolts) + 1e-9)));
-  const text = Math.abs(volts).toFixed(decimals);
-  return `${volts < 0 && Number(text) !== 0 ? "−" : ""}${text} V`;
 }
 
 /**
@@ -69,7 +59,7 @@ export class PlotHandles {
       T2: create("T2", "Cursor T2"),
       V1: create("V1", "Cursor V1"),
       V2: create("V2", "Cursor V2"),
-      trigger: create("trigger", "Trigger level"),
+      trigger: create("trigger", "Trigger marker"),
     };
   }
 
@@ -141,19 +131,45 @@ export class PlotHandles {
       marker?.kind === "analog"
         ? scene.lanes.analog.find((candidate) => candidate.channel === marker.channel)
         : undefined;
-    if (y === null || marker?.kind !== "analog" || lane === undefined) {
+    if (y === null || marker === null || (marker.kind === "analog" && lane === undefined)) {
       this.hide(element);
       return;
     }
-    this.write(element, {
-      transform: `translateY(calc(${y.toFixed(1)}px - 50%))`,
-      height: element.style.height,
-      min: lane.minVolts,
-      max: lane.maxVolts,
-      now: marker.levelVolts,
-      text: `${formatVolts(marker.levelVolts, levelKeyStep(lane.maxVolts - lane.minVolts))}, channel ${marker.channel}`,
-      disabled: marker.locked,
-    });
+    const transform = `translateY(calc(${y.toFixed(1)}px - 50%))`;
+    if (lane === undefined || marker.kind === "digital") {
+      this.writeLabel(element, transform);
+    } else {
+      const { levelVolts, channel, locked } = marker;
+      this.write(element, {
+        transform,
+        height: element.style.height,
+        // The level can lie outside the lane until a new range is applied.
+        min: Math.min(lane.minVolts, levelVolts),
+        max: Math.max(lane.maxVolts, levelVolts),
+        now: levelVolts,
+        text: `${formatTriggerLevel(levelVolts, lane.maxVolts - lane.minVolts)}, channel ${channel}`,
+        disabled: locked,
+      });
+    }
+    const name = marker.note ?? "Trigger marker";
+    if (element.getAttribute("aria-label") !== name) {
+      element.setAttribute("aria-label", name);
+      element.title = marker.note ?? "";
+    }
+  }
+
+  /** The marker of a digital pin has a name, but nothing to move. */
+  private writeLabel(element: HTMLElement, transform: string): void {
+    if (this.written.get(element) === transform) return;
+    this.written.set(element, transform);
+    element.hidden = false;
+    element.tabIndex = -1;
+    element.setAttribute("role", "img");
+    for (const name of [...element.getAttributeNames()]) {
+      if (name.startsWith("aria-") && name !== "aria-label") element.removeAttribute(name);
+    }
+    element.style.transform = transform;
+    element.style.cursor = "";
   }
 
   private hide(element: HTMLElement): void {
@@ -183,6 +199,12 @@ export class PlotHandles {
     element.hidden = false;
     element.style.transform = next.transform;
     element.style.height = next.height;
+    if (element.tabIndex !== 0) {
+      // It was the label of a digital pin.
+      element.tabIndex = 0;
+      element.setAttribute("role", "slider");
+      element.setAttribute("aria-orientation", "vertical");
+    }
     element.setAttribute("aria-valuemin", String(next.min));
     element.setAttribute("aria-valuemax", String(next.max));
     element.setAttribute("aria-valuenow", String(next.now));

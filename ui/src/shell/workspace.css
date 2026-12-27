@@ -2,6 +2,17 @@
  * Places the zones. One structure for every display class: only the grid changes, so the plot, the
  * open tab, and the focus survive resizing and rotating.
  */
+
+/*
+ * Only the workspace itself uses this. An inherited one would make the browser work out the style
+ * of every element again on each move of the seam.
+ */
+@property --inspector-size {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .scope-workspace {
   container: workspace / inline-size;
   position: relative;
@@ -10,6 +21,7 @@
     "banners banners banners" auto
     "top top top" auto
     "main seam inspector" minmax(0, 1fr)
+    "main seam bar" auto
     / minmax(0, 1fr) auto var(--inspector-size);
   height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
@@ -48,6 +60,28 @@
   overflow: hidden;
 }
 
+/* Zone E, below the inspector, with no line between them. */
+.scope-unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: bar;
+  gap: 4px var(--scope-control-gap);
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  padding: 8px 16px 10px 20px;
+  background: var(--scope-bg-canvas);
+}
+
+/* Without the side inspector its column has no width: the bar goes under the plot. */
+.scope-workspace[data-inspector-hidden] {
+  grid-template-areas:
+    "banners banners banners"
+    "top top top"
+    "main seam inspector"
+    "bar seam inspector";
+}
+
 .scope-plot-box {
   position: relative;
   flex: 1;
@@ -70,6 +104,7 @@
     "main" minmax(0, 1fr)
     "seam" auto
     "inspector" var(--inspector-size)
+    "bar" auto
     / minmax(0, 1fr);
 }
 
@@ -87,6 +122,7 @@
     "banners" auto
     "top" auto
     "main" minmax(0, 1fr)
+    "bar" auto
     / minmax(0, 1fr);
 }
 
@@ -107,6 +143,11 @@
 
 .scope-workspace[data-class="4"] .scope-main > [aria-label="View"] {
   order: 2;
+}
+
+/* Phones are short of height. */
+.scope-workspace[data-class="4"] .scope-unsaved {
+  padding: 4px 8px 6px 12px;
 }
 
 .scope-workspace[data-class="5"] .scope-plot-box {

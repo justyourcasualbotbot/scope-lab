@@ -713,7 +713,7 @@ describe("problems", () => {
     await run();
     await press("Digital");
     expect(text("main")).toContain("No digital row to show");
-    expect(text("main")).toContain("No digital port is on; switch one on with scope-cli");
+    expect(text("main")).toContain("No digital port is on; switch one on under HW Config.");
   });
 
   it("shows a page with a way out when a view crashes", async () => {

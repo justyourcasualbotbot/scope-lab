@@ -41,6 +41,17 @@ export async function dragCursor(page: Page, durationMs: number): Promise<void> 
   await page.mouse.up();
 }
 
+/** Drags the trigger marker up and down inside its lane. */
+export async function dragTrigger(page: Page, durationMs: number): Promise<void> {
+  const handle = await boxOf(page.getByRole("slider", { name: "Trigger marker" }));
+  const x = handle.x + handle.width / 2;
+  const startY = handle.y + handle.height / 2;
+  await page.mouse.move(x, startY);
+  await page.mouse.down();
+  await swing(page, durationMs, (value) => ({ x, y: startY + value * 20 - 10 }));
+  await page.mouse.up();
+}
+
 /** Zooms in and out with the wheel, then drags the zoomed picture sideways. */
 export async function zoomAndPan(page: Page, durationMs: number): Promise<void> {
   const plot = await boxOf(plotRegion(page));

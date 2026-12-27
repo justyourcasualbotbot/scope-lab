@@ -1,8 +1,9 @@
 import { createMemo, type JSX, Match, Show, Switch } from "solid-js";
 import { describeError } from "../state/index";
 import { Button, DetailsDisclosure, StateMessage } from "../ui-kit/index";
-import { OscilloscopePlot } from "../ui-kit/plot/index";
+import { levelKeyStep, OscilloscopePlot, type PlotEngine } from "../ui-kit/plot/index";
 import { errorDetails } from "./problems";
+import { createTriggerMarker } from "./trigger_marker";
 import { useWorkspace } from "./workspace_model";
 
 /** Zone C. The plot is created once and stays; messages lie on top of it. */
@@ -18,6 +19,21 @@ export function PlotView(): JSX.Element {
     const { tStartNs, tEndNs, tool } = mark;
     return { tStartNs, tEndNs, label: tool === null ? "AGENT" : `AGENT ${tool}` };
   });
+  const trigger = createTriggerMarker(ws);
+  let engine: PlotEngine | undefined;
+  /** The plot drags within its lane, so the step of that lane rounds the value. */
+  const setTriggerLevel = (volts: number): void => {
+    const marker = trigger();
+    const lane = lanes().analog.find(
+      (candidate) => marker?.kind === "analog" && candidate.channel === marker.channel,
+    );
+    if (lane !== undefined) {
+      ws.config.setLevel(volts, levelKeyStep(lane.maxVolts - lane.minVolts) / 10);
+    }
+    // The plot has moved its own marker, and the draft may have limited or rounded the level to the
+    // one it had before: then nothing else would put the marker back.
+    engine?.setTrigger(trigger());
+  };
   const noRows = (): boolean => lanes().analog.length + lanes().digital.length === 0;
   const stale = (): boolean => {
     const old =
@@ -41,9 +57,10 @@ export function PlotView(): JSX.Element {
           lanes={lanes()}
           label={label()}
           compact={ws.displayClass() === "4" || ws.displayClass() === "5" ? true : undefined}
-          onReady={(engine) => {
-            picture.attach((next) => engine.showFrame(next));
-            view.detail.attach((next) => engine.setDetail(next));
+          onReady={(ready) => {
+            engine = ready;
+            picture.attach((next) => ready.showFrame(next));
+            view.detail.attach((next) => ready.setDetail(next));
           }}
           onGridStepChange={ws.setGridStepNs}
           onColumnsChange={view.setColumns}
@@ -56,6 +73,8 @@ export function PlotView(): JSX.Element {
           cursors={cursors.time()}
           voltageCursors={cursors.voltage()}
           onCursorMove={cursors.move}
+          trigger={trigger()}
+          onTriggerLevelChange={setTriggerLevel}
         />
       </div>
       {/* Below the flags of T1 and T2. */}
@@ -114,11 +133,11 @@ export function PlotView(): JSX.Element {
   function noDigitalReason(): string | null {
     if (ws.filter() !== "digital") return null;
     if (picture.setup()?.ports.length) {
-      return "This browser hides every digital row; clear the stored data of this site to show them again.";
+      return "This browser hides every digital row; show them again under HW Config, This browser only.";
     }
     return ws.source().kind === "capture"
-      ? "This capture was taken with no digital port on; switch one on with scope-cli, then capture again."
-      : "No digital port is on; switch one on with scope-cli config --set digital_ports.PORT0.enabled=true.";
+      ? "This capture was taken with no digital port on; switch one on under HW Config, then capture again."
+      : "No digital port is on; switch one on under HW Config.";
   }
 
   function noRowsText(): string {
