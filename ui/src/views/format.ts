@@ -53,3 +53,56 @@ export function formatDuration(ns: number): string {
 export function formatChannelScale(probe: ApiWire.ProbeAttenuation, rangeMv: number): string {
   return `${probe}x ${formatRange(rangeMv, probe)}`;
 }
+
+/** Differences below these are what is left over from adding steps, not something measured. */
+export const NO_TIME_NS = 1e-3;
+const NO_LEVEL_VOLTS = 1e-9;
+
+/** Four digits, with a real minus sign: `−12.34`. */
+function fourDigits(value: number): string {
+  // Rounded first: 9.9996 has two digits before the point, not one.
+  const rounded = Number(value.toPrecision(4));
+  const size = Math.abs(rounded);
+  const decimals = size === 0 ? 0 : Math.min(14, Math.max(0, 3 - Math.floor(Math.log10(size))));
+  const text = size.toFixed(decimals);
+  return rounded < 0 ? `−${text}` : text;
+}
+
+/** In the largest unit that the value reaches; tiny values in the smallest one. */
+function inUnit(value: number, units: readonly (readonly [string, number])[]): string {
+  const rounded = Number(value.toPrecision(4));
+  // The tolerance keeps 999.99999999 of a smaller unit out of it.
+  const [name, size] = units.find(([, size]) => Math.abs(rounded) >= size * 0.99995) ??
+    units.at(-1) ?? ["", 1];
+  return `${fourDigits(rounded / size)} ${name}`;
+}
+
+const TIME_UNITS = { s: ["s", 1e9], ms: ["ms", 1e6], us: ["µs", 1e3], ns: ["ns", 1] } as const;
+
+/** A time or a time difference, in the unit of the `ruler_units` setting. */
+export function formatMoment(ns: number, units: ApiWire.UiRulerUnits): string {
+  const measured = Math.abs(ns) < NO_TIME_NS ? 0 : ns;
+  if (units !== "auto") {
+    const [name, size] = TIME_UNITS[units];
+    return `${fourDigits(measured / size)} ${name}`;
+  }
+  return measured === 0 ? "0 ns" : inUnit(measured, Object.values(TIME_UNITS));
+}
+
+export function formatFrequency(hz: number): string {
+  return inUnit(hz, [
+    ["GHz", 1e9],
+    ["MHz", 1e6],
+    ["kHz", 1e3],
+    ["Hz", 1],
+  ]);
+}
+
+export function formatLevel(volts: number): string {
+  if (Math.abs(volts) < NO_LEVEL_VOLTS) return "0 V";
+  return inUnit(volts, [
+    ["V", 1],
+    ["mV", 1e-3],
+    ["µV", 1e-6],
+  ]);
+}

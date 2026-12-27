@@ -2,20 +2,21 @@ import { createMemo, type JSX, Match, Show, Switch } from "solid-js";
 import { describeError } from "../state/index";
 import { Button, DetailsDisclosure, StateMessage } from "../ui-kit/index";
 import { OscilloscopePlot } from "../ui-kit/plot/index";
-import { lanesFor } from "./lanes";
 import { errorDetails } from "./problems";
 import { useWorkspace } from "./workspace_model";
 
 /** Zone C. The plot is created once and stays; messages lie on top of it. */
 export function PlotView(): JSX.Element {
   const ws = useWorkspace();
-  const { picture } = ws;
+  const { picture, view, cursors, lanes } = ws;
 
-  const lanes = createMemo(() => {
-    const setup = picture.setup();
-    return setup === null
-      ? { analog: [], digital: [] }
-      : lanesFor(setup, ws.filter(), ws.app.ui.view().hiddenDigitalMask);
+  const agentWindow = createMemo(() => {
+    const mark = view.mark();
+    if (mark === null) {
+      return null;
+    }
+    const { tStartNs, tEndNs, tool } = mark;
+    return { tStartNs, tEndNs, label: tool === null ? "AGENT" : `AGENT ${tool}` };
   });
   const noRows = (): boolean => lanes().analog.length + lanes().digital.length === 0;
   const stale = (): boolean => {
@@ -40,15 +41,46 @@ export function PlotView(): JSX.Element {
           lanes={lanes()}
           label={label()}
           compact={ws.displayClass() === "4" || ws.displayClass() === "5" ? true : undefined}
-          onReady={(engine) => picture.attach((next) => engine.showFrame(next))}
+          onReady={(engine) => {
+            picture.attach((next) => engine.showFrame(next));
+            view.detail.attach((next) => engine.setDetail(next));
+          }}
           onGridStepChange={ws.setGridStepNs}
+          onColumnsChange={view.setColumns}
+          view={view.view()}
+          viewLimits={view.limits()}
+          zoomEnabled={view.zoomable()}
+          onViewChange={view.setView}
+          displayMode={view.displayMode()}
+          agentWindow={agentWindow()}
+          cursors={cursors.time()}
+          voltageCursors={cursors.voltage()}
+          onCursorMove={cursors.move}
         />
       </div>
-      <Show when={stale()}>
-        <p class="absolute top-2 right-2 rounded-control border border-problem bg-plot px-2 py-0.5 font-semibold text-problem">
-          Old data
+      {/* Below the flags of T1 and T2. */}
+      <div class="pointer-events-none absolute top-7 right-2 flex flex-col items-end gap-1">
+        <Show when={stale()}>
+          <p class="rounded-control border border-problem bg-plot px-2 py-0.5 font-semibold text-problem">
+            Old data
+          </p>
+        </Show>
+        <p role="status">
+          <Show when={view.detail.error()} keyed>
+            {(error) => (
+              <span
+                class="inline-block rounded-control border border-warning bg-plot px-2 py-0.5 text-warning"
+                title={errorDetails(error)}
+              >
+                {view.displayMode() === "agent"
+                  ? "This is not what the agent got: its view did not load."
+                  : "Coarse picture: details did not load."}{" "}
+                Zoom again to retry.
+              </span>
+            )}
+          </Show>
         </p>
-      </Show>
+      </div>
       <Switch>
         <Match when={picture.phase() === "error"}>
           <Overlay>

@@ -1,13 +1,24 @@
 import type { PlotFrame, TimeWindow } from "../../types/index";
 import { type CanvasTokens, readCanvasTokens, watchCanvasTokens } from "../canvas_tokens";
 import { drawGrid } from "./draw_grid";
-import { drawOverlay, type OverlayState } from "./draw_overlay";
+import { drawOverlay } from "./draw_overlay";
 import { TracePainter } from "./draw_traces";
 import { layoutLanes, type PlotLayout } from "./lane_layout";
 import { LayerLoop } from "./layer_loop";
-import { FONT_SIZE, type PlotScene, toDevice, voltsToY } from "./plot_geometry";
+import {
+  contentTop,
+  FONT_SIZE,
+  findLane,
+  isLaneVisible,
+  levelAt,
+  type PlacedLane,
+  type PlotScene,
+  shownLevelY,
+  toDevice,
+} from "./plot_geometry";
 import { PlotHandles } from "./plot_handles";
 import { type InteractionTarget, PlotInteraction } from "./plot_interaction";
+import { PlotMarks } from "./plot_marks";
 import {
   createPlotStats,
   LAYER_NAMES,
@@ -18,16 +29,17 @@ import {
 import { PlotSurface, type SurfaceSize } from "./plot_surface";
 import type {
   AgentWindow,
+  AnalogChannelId,
   AnalogLane,
-  CursorId,
   PlotCallbacks,
   PlotCursors,
   PlotDisplayMode,
   PlotLanes,
   TriggerMarker,
   ViewLimits,
+  VoltageCursors,
 } from "./plot_types";
-import { isUsableWindow, limitWindow, sameWindow, type TimeScale, zoomWindow } from "./time_axis";
+import { isUsableWindow, limitWindow, sameWindow, type TimeScale } from "./time_axis";
 
 const TRACES: readonly LayerName[] = ["traces"];
 const NO_LANES: PlotLanes = { analog: [], digital: [] };
@@ -66,9 +78,12 @@ export class PlotEngine {
   private scene: PlotScene | null = null;
   private spacerHeight = 0;
   private gridStepNs: number | null = null;
+  private columns = 0;
   private resizing = false;
 
   private frame: PlotFrame | null = null;
+  /** A sharper picture of a part of `frame`. */
+  private detail: PlotFrame | null = null;
   private framePending = false;
   private lanes: PlotLanes = NO_LANES;
   private compact: boolean | null = null;
@@ -76,14 +91,12 @@ export class PlotEngine {
   private view: TimeWindow | null = null;
   private limits: ViewLimits = NO_LIMITS;
   private zoomEnabled = false;
-  private cursors: PlotCursors | null = null;
-  private trigger: TriggerMarker | null = null;
+  private readonly marks = new PlotMarks(() => this.loop.invalidate("overlay"));
   private agentWindow: AgentWindow | null = null;
   private mode: PlotDisplayMode = "full";
-  private levelLine = false;
 
   private callbacks: PlotCallbacks = {};
-  private readonly changedByUser = { view: false, T1: false, T2: false, trigger: false };
+  private viewChangedByUser = false;
 
   constructor(private readonly host: HTMLElement) {
     host.dataset["scopePlot"] = "";
@@ -167,9 +180,20 @@ export class PlotEngine {
     return LAYER_NAMES;
   }
 
+  /**
+   * Draws `detail` over the frame where it covers, for example the envelope of the zoomed window.
+   * The frame stays visible around it, so that panning never shows an empty stretch.
+   */
+  setDetail(detail: PlotFrame | null): void {
+    if (detail !== this.detail) {
+      this.detail = detail;
+      this.loop.invalidate("traces");
+    }
+  }
+
   /** Sets the visible window; `null` always shows the whole frame. */
   setView(view: TimeWindow | null): void {
-    this.changedByUser.view = false;
+    this.viewChangedByUser = false;
     if (!sameWindow(view, this.view)) {
       this.view = isUsableWindow(view) ? view : null;
       this.invalidateAll();
@@ -186,15 +210,6 @@ export class PlotEngine {
       return this.view;
     }
     return isUsableWindow(this.frame) ? this.frame : null;
-  }
-
-  /** For − and + buttons: below 1 zooms in, around the middle of the view. */
-  zoomBy(factor: number): void {
-    const view = this.effectiveView();
-    if (view !== null && this.zoomEnabled) {
-      const middle = (view.tStartNs + view.tEndNs) / 2;
-      this.changeView(zoomWindow(view, factor, middle, this.limits));
-    }
   }
 
   setZoomEnabled(enabled: boolean): void {
@@ -219,18 +234,20 @@ export class PlotEngine {
   }
 
   setCursors(cursors: PlotCursors | null): void {
-    const current = this.cursors;
-    if (cursors?.t1Ns !== current?.t1Ns || cursors?.t2Ns !== current?.t2Ns) {
-      this.cursors = cursors;
-      this.loop.invalidate("overlay");
+    this.marks.setCursors(cursors);
+  }
+
+  /** Scrolls to the lane of the channel when V1 and V2 appear there, so that they can be seen. */
+  setVoltageCursors(cursors: VoltageCursors | null): void {
+    const appears = cursors !== null && cursors.channel !== this.marks.voltage?.channel;
+    this.marks.setVoltage(cursors);
+    if (appears) {
+      this.revealLane(cursors.channel);
     }
   }
 
   setTrigger(trigger: TriggerMarker | null): void {
-    if (trigger !== this.trigger) {
-      this.trigger = trigger;
-      this.loop.invalidate("overlay");
-    }
+    this.marks.setTrigger(trigger);
   }
 
   setAgentWindow(agentWindow: AgentWindow | null): void {
@@ -279,7 +296,14 @@ export class PlotEngine {
   }
 
   private drawGridLayer(): void {
-    const stepNs = drawGrid(this.surface.contexts.grid, this.getScene());
+    const scene = this.getScene();
+    const stepNs = drawGrid(this.surface.contexts.grid, scene);
+    const { plotLeft, plotRight } = scene.layout;
+    const columns = toDevice(scene, plotRight) - toDevice(scene, plotLeft);
+    if (columns !== this.columns) {
+      this.columns = columns;
+      this.callbacks.onColumnsChange?.(columns);
+    }
     if (stepNs !== this.gridStepNs) {
       this.gridStepNs = stepNs;
       this.callbacks.onGridStepChange?.(stepNs);
@@ -287,7 +311,8 @@ export class PlotEngine {
   }
 
   private drawTraces(): void {
-    this.painter.draw(this.surface.contexts.traces, this.getScene(), this.frame, this.mode);
+    const { traces } = this.surface.contexts;
+    this.painter.draw(traces, this.getScene(), this.frame, this.detail, this.mode);
     if (this.framePending) {
       this.framePending = false;
       this.stats.framesDrawn += 1;
@@ -296,13 +321,8 @@ export class PlotEngine {
 
   private drawOverlay(): void {
     const scene = this.getScene();
-    const state: OverlayState = {
-      cursors: this.cursors,
-      trigger: this.trigger,
-      showTriggerLevel: this.levelLine,
-    };
-    drawOverlay(this.surface.contexts.overlay, scene, state);
-    this.handles.update(scene, state);
+    drawOverlay(this.surface.contexts.overlay, scene, this.marks);
+    this.handles.update(scene, this.marks);
   }
 
   private beforeDraw(): void {
@@ -310,25 +330,12 @@ export class PlotEngine {
       this.spacerHeight = this.layout.overflow;
       this.surface.setOverflow(this.spacerHeight);
     }
-    const { changedByUser: changed, callbacks } = this;
-    if (changed.view) {
-      changed.view = false;
-      if (this.view !== null) callbacks.onViewChange?.(this.view);
+    if (this.viewChangedByUser) {
+      this.viewChangedByUser = false;
+      const view = this.view ?? this.limits.bounds;
+      if (view !== null) this.callbacks.onViewChange?.(view);
     }
-    if (changed.T1) {
-      changed.T1 = false;
-      if (this.cursors !== null) callbacks.onCursorMove?.("T1", this.cursors.t1Ns);
-    }
-    if (changed.T2) {
-      changed.T2 = false;
-      if (this.cursors !== null) callbacks.onCursorMove?.("T2", this.cursors.t2Ns);
-    }
-    if (changed.trigger) {
-      changed.trigger = false;
-      if (this.trigger?.kind === "analog") {
-        callbacks.onTriggerLevelChange?.(this.trigger.levelVolts);
-      }
-    }
+    this.marks.report(this.callbacks);
   }
 
   private onResize(size: SurfaceSize): void {
@@ -397,47 +404,31 @@ export class PlotEngine {
 
   private changeView(view: TimeWindow): void {
     if (!sameWindow(view, this.effectiveView())) {
-      this.view = limitWindow(view, this.limits);
-      this.changedByUser.view = true;
+      const limited = limitWindow(view, this.limits);
+      // All of it is no window of its own: the next picture brings its own.
+      this.view = sameWindow(limited, this.limits.bounds) ? null : limited;
+      this.viewChangedByUser = true;
       this.invalidateAll();
     }
   }
 
-  private moveCursor(id: CursorId, tNs: number): void {
-    const { cursors } = this;
-    if (cursors === null || tNs === (id === "T1" ? cursors.t1Ns : cursors.t2Ns)) {
-      return;
-    }
-    this.cursors =
-      id === "T1" ? { t1Ns: tNs, t2Ns: cursors.t2Ns } : { t1Ns: cursors.t1Ns, t2Ns: tNs };
-    this.changedByUser[id] = true;
-    this.loop.invalidate("overlay");
+  private placedLane(channel: AnalogChannelId): PlacedLane | null {
+    return findLane(this.lanes, this.layout, channel);
   }
 
-  private triggerLane(): { lane: AnalogLane; index: number } | null {
-    const { trigger } = this;
-    if (trigger?.kind !== "analog") {
-      return null;
+  private revealLane(channel: AnalogChannelId): void {
+    const placed = this.placedLane(channel);
+    if (placed !== null && !isLaneVisible(this.getScene(), placed.box)) {
+      this.surface.scroller.scrollTop = placed.box.top;
     }
-    const index = this.lanes.analog.findIndex((lane) => lane.channel === trigger.channel);
-    const lane = this.lanes.analog[index];
-    return lane === undefined ? null : { lane, index };
   }
 
-  private triggerLevelAt(y: number): number | null {
-    const found = this.triggerLane();
-    const box = found === null ? undefined : this.layout.analog[found.index];
-    if (found === null || box === undefined) {
-      return null;
-    }
-    const { lane } = found;
-    const scene = this.getScene();
-    const mapping = voltsToY(scene, lane, box, 1);
-    const volts = (toDevice(scene, y) - mapping.offset) / mapping.scale;
-    return Math.min(Math.max(volts, lane.minVolts), lane.maxVolts);
+  private laneOf(channel: AnalogChannelId | undefined): AnalogLane | null {
+    return channel === undefined ? null : (this.placedLane(channel)?.lane ?? null);
   }
 
   private createInteractionTarget(): InteractionTarget {
+    const { marks } = this;
     return {
       scroller: this.surface.scroller,
       handles: this.handles,
@@ -448,27 +439,31 @@ export class PlotEngine {
           ? null
           : { view, left: plotLeft, width: plotRight - plotLeft };
       },
+      lanesBottom: () => this.layout.lanesBottom,
       viewLimits: () => this.limits,
       zoomEnabled: () => this.zoomEnabled,
-      cursors: () => this.cursors,
-      trigger: () => this.trigger,
-      triggerLane: () => this.triggerLane()?.lane ?? null,
-      triggerLevelAt: (y) => this.triggerLevelAt(y),
+      cursorValue: (id) => marks.value(id),
+      voltageLane: () => this.laneOf(marks.voltage?.channel),
+      trigger: () => marks.trigger,
+      triggerLane: () =>
+        this.laneOf(marks.trigger?.kind === "analog" ? marks.trigger.channel : undefined),
+      voltsAt: (lane, y) => {
+        const placed = this.placedLane(lane.channel);
+        return placed === null ? null : levelAt(this.getScene(), placed, y);
+      },
+      yAt: (lane, volts) => {
+        const placed = this.placedLane(lane.channel);
+        return placed === null ? null : shownLevelY(this.getScene(), placed, volts);
+      },
+      inLane: (lane, y) => {
+        const box = this.placedLane(lane.channel)?.box;
+        const top = box === undefined ? 0 : contentTop(this.getScene()) + box.top;
+        return box !== undefined && y >= top && y <= top + box.height;
+      },
       changeView: (view) => this.changeView(view),
-      moveCursor: (id, tNs) => this.moveCursor(id, tNs),
-      moveTriggerLevel: (levelVolts) => {
-        if (this.trigger?.kind === "analog" && this.trigger.levelVolts !== levelVolts) {
-          this.trigger = { ...this.trigger, levelVolts };
-          this.changedByUser.trigger = true;
-          this.loop.invalidate("overlay");
-        }
-      },
-      setLevelLine: (visible) => {
-        if (visible !== this.levelLine) {
-          this.levelLine = visible;
-          this.loop.invalidate("overlay");
-        }
-      },
+      moveCursor: (id, value) => marks.move(id, value),
+      moveTriggerLevel: (volts) => marks.moveTriggerLevel(volts),
+      setLevelLine: (visible) => marks.setLevelLine(visible),
     };
   }
 }

@@ -9,7 +9,7 @@ import {
   untrack,
 } from "solid-js";
 import type { AppState } from "../state/index";
-import type { ApiWire, ClientError, PlotFrame } from "../types/index";
+import type { ApiWire, ClientError, PlotFrame, TimeWindow } from "../types/index";
 import type { ViewPhase } from "../ui-kit/index";
 import { type SignalSetup, setupFromConfig, setupFromMetadata } from "./lanes";
 import { type ChannelReading, readChannels } from "./readings_data";
@@ -27,7 +27,21 @@ export type PictureSource =
 export type CaptureDetails = ApiWire.CaptureMetadataResponse;
 export type FrameSink = (frame: PlotFrame | null) => void;
 
+/** What the frame on screen covers. It changes rarely, also in the live view. */
+export interface FrameShape extends TimeWindow {
+  readonly binCount: number;
+}
+
 const READINGS_INTERVAL_MS = 250;
+
+/**
+ * For an envelope with one bin per sample. Its times are those of the first and last sample, but
+ * each bin is as wide as one sample: widened so, every sample lies in the middle of its bin.
+ */
+export function widenToSamples(frame: PlotFrame, sampleNs: number): PlotFrame {
+  const half = sampleNs / 2;
+  return { ...frame, tStartNs: frame.tStartNs - half, tEndNs: frame.tEndNs + half };
+}
 
 /**
  * Feeds the plot. Frames go straight to the sink and never through a signal; signals only hold
@@ -36,7 +50,10 @@ const READINGS_INTERVAL_MS = 250;
 export function createPicture(app: AppState, source: Accessor<PictureSource>) {
   let sink: FrameSink = () => {};
   let frame: PlotFrame | null = null;
-  const [hasFrame, setHasFrame] = createSignal(false);
+  const [shape, setShape] = createSignal<FrameShape | null>(null, {
+    equals: (a, b) =>
+      a?.tStartNs === b?.tStartNs && a?.tEndNs === b?.tEndNs && a?.binCount === b?.binCount,
+  });
   const [details, setDetails] = createSignal<CaptureDetails | null>(null);
   const [error, setError] = createSignal<ClientError | null>(null);
   const [readings, setReadings] = createSignal<readonly ChannelReading[]>([]);
@@ -71,7 +88,11 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
     seen ||= next !== null;
     frame = next;
     sink(next);
-    setHasFrame(next !== null);
+    setShape(
+      next === null
+        ? null
+        : { tStartNs: next.tStartNs, tEndNs: next.tEndNs, binCount: next.binCount },
+    );
   }
 
   let read: PlotFrame | null = null;
@@ -98,9 +119,11 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
       return;
     }
     if (envelope.ok && metadata.ok) {
+      const { num_samples: samples, sample_interval_ns: sampleNs } = metadata.value.metadata;
+      const { frame } = envelope.value;
       batch(() => {
         setDetails(metadata.value);
-        show(envelope.value.frame);
+        show(frame.binCount < samples ? frame : widenToSamples(frame, sampleNs));
       });
       updateReadings();
     }
@@ -159,6 +182,7 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
       next(frame);
     },
     setup,
+    shape,
     readings,
     /** True once this page has shown a picture. */
     seen: (): boolean => seen,
@@ -168,7 +192,7 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
     phase(): ViewPhase {
       if (error() !== null) return "error";
       if (kind() === "none") return "empty";
-      return hasFrame() && setup() !== null ? "data" : "loading";
+      return shape() !== null && setup() !== null ? "data" : "loading";
     },
     retry(): void {
       const id = captureId();

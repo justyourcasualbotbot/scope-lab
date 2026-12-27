@@ -2,7 +2,7 @@ import { appPage } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
 import { recordFrames } from "./support/frame_times";
 import { check, DURATION_MS, LIVE_LIMITS, SEAM_LIMITS } from "./support/limits";
-import { watchLive } from "./support/scenarios";
+import { cursorHandle, dragCursor, watchLive, zoomAndPan } from "./support/scenarios";
 
 /** Smoothness of the product itself: a real daemon, its stream, and the whole page. */
 for (const deviceScaleFactor of [1, 2]) {
@@ -18,6 +18,23 @@ for (const deviceScaleFactor of [1, 2]) {
       expect(report.redraws.grid).toBe(0);
     });
 
+    test("cursor drag during live view", async ({ page, daemon }) => {
+      await appPage(daemon).openLive(page);
+      await page.getByRole("button", { name: "T1 T2" }).click();
+      const report = await recordFrames(page, () => dragCursor(page, DURATION_MS));
+      check("cursor drag, live", deviceScaleFactor, report);
+      expect(report.redraws.overlay).toBeGreaterThan(10);
+      expect(report.redraws.grid).toBe(0);
+    });
+
+    test("wheel zoom and pan on a capture", async ({ page, daemon }) => {
+      await appPage(daemon).openCapture(page);
+      const report = await recordFrames(page, () => zoomAndPan(page, DURATION_MS));
+      check("zoom and pan", deviceScaleFactor, report);
+      expect(report.redraws.traces).toBeGreaterThan(10);
+      expect(report.redraws.traces).toBeLessThanOrEqual(report.displayFrames + 2);
+    });
+
     test("dragging the seam during live view", async ({ page, daemon }) => {
       const plot = appPage(daemon);
       await plot.openLive(page);
@@ -29,3 +46,14 @@ for (const deviceScaleFactor of [1, 2]) {
     });
   });
 }
+
+test("dragging a cursor in a still picture redraws nothing else", async ({ page, daemon }) => {
+  await appPage(daemon).openCapture(page);
+  await page.getByRole("button", { name: "T1 T2" }).click();
+  const before = await cursorHandle(page, "T1").getAttribute("aria-valuenow");
+  const report = await recordFrames(page, () => dragCursor(page, 500));
+  expect(report.redraws.overlay).toBeGreaterThan(5);
+  expect(report.redraws.traces).toBe(0);
+  expect(report.redraws.grid).toBe(0);
+  expect(await cursorHandle(page, "T1").getAttribute("aria-valuenow")).not.toBe(before);
+});

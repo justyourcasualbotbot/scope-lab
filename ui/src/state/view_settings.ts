@@ -38,7 +38,7 @@ const VALID = {
 
 const MIN_SIDE_WIDTH = 340;
 const DEFAULT_SIDE_WIDTH = 392;
-const MIN_BELOW_HEIGHT = 200;
+const MIN_BELOW_HEIGHT = 160;
 const MAX_BELOW_FRACTION = 0.7;
 
 const clamp = (value: number, min: number, max: number): number =>

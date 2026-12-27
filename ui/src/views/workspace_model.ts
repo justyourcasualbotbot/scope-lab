@@ -11,9 +11,11 @@ import {
 import type { AppState } from "../state/index";
 import type { ClientError } from "../types/index";
 import { copyText } from "../ui-kit/index";
+import { createCursors } from "./cursors";
 import { formatClock } from "./format";
-import type { SignalFilter } from "./lanes";
+import { lanesFor, type SignalFilter } from "./lanes";
 import { createPicture, type PictureSource } from "./picture";
+import { createPlotViewState, type ShowRequest } from "./plot_view_state";
 import { type Problem, problemFromError } from "./problems";
 
 /** Blueprint section 2. The shell decides; views only ask. */
@@ -78,6 +80,18 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     return { kind: "none" };
   });
   const picture = createPicture(app, source);
+  const lanes = createMemo(() => {
+    const setup = picture.setup();
+    return setup === null
+      ? { analog: [], digital: [] }
+      : lanesFor(setup, filter(), app.ui.view().hiddenDigitalMask);
+  });
+  const view = createPlotViewState(app, picture, source);
+  const cursors = createCursors({
+    lanes: () => lanes().analog,
+    frame: picture.shape,
+    view: view.view,
+  });
   /** A capture was opened while the live view ran, so going back runs it again. */
   let resumeLive = false;
   // A capture on screen needs no preview.
@@ -224,6 +238,9 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     displayClass,
     source,
     picture,
+    lanes,
+    view,
+    cursors,
     status,
     online,
     running,
@@ -268,6 +285,12 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     openCapture(captureId: string): void {
       setDrawerOpen(false);
       options.openCapture(captureId);
+    },
+    /** Opens the capture and zooms to the window that an agent looked at. */
+    showWindow(request: ShowRequest): void {
+      view.show(request);
+      setDrawerOpen(false);
+      options.openCapture(request.captureId);
     },
     async copy(text: string): Promise<void> {
       if (await copyText(text)) {

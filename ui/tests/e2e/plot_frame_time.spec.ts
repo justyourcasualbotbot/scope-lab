@@ -1,43 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { findSlowness, recordFrames } from "./support/frame_times";
-import { check, DURATION_MS, LIMITS } from "./support/limits";
+import { LIMITS } from "./support/limits";
 import { harnessPage, openHarness } from "./support/plot_page";
-import { cursorHandle, dragCursor, watchLive, zoomAndPan } from "./support/scenarios";
+import { watchLive } from "./support/scenarios";
 
-/** What the product has no controls for yet, on a test page around the real plot. */
+/** What needs a test page around the real plot: frames faster than any daemon, a slow plot. */
 const plot = harnessPage();
-
-for (const deviceScaleFactor of [1, 2]) {
-  test.describe(`${deviceScaleFactor}x pixel density`, () => {
-    test.use({ deviceScaleFactor, viewport: { width: 1400, height: 800 } });
-
-    test("cursor drag during live view", async ({ page }) => {
-      await plot.openLive(page);
-      const report = await recordFrames(page, () => dragCursor(page, DURATION_MS));
-      check("cursor drag, live", deviceScaleFactor, report);
-      expect(report.redraws.overlay).toBeGreaterThan(10);
-      expect(report.redraws.grid).toBe(0);
-    });
-
-    test("wheel zoom and pan on a capture", async ({ page }) => {
-      await plot.openCapture(page);
-      const report = await recordFrames(page, () => zoomAndPan(page, DURATION_MS));
-      check("zoom and pan", deviceScaleFactor, report);
-      expect(report.redraws.traces).toBeGreaterThan(10);
-      expect(report.redraws.traces).toBeLessThanOrEqual(report.displayFrames + 2);
-    });
-  });
-}
-
-test("dragging a cursor in a still picture redraws nothing else", async ({ page }) => {
-  await plot.openCapture(page);
-  const before = await cursorHandle(page, "T1").getAttribute("aria-valuenow");
-  const report = await recordFrames(page, () => dragCursor(page, 500));
-  expect(report.redraws.overlay).toBeGreaterThan(5);
-  expect(report.redraws.traces).toBe(0);
-  expect(report.redraws.grid).toBe(0);
-  expect(await cursorHandle(page, "T1").getAttribute("aria-valuenow")).not.toBe(before);
-});
 
 test("a still picture causes no work at all", async ({ page }) => {
   await plot.openCapture(page);

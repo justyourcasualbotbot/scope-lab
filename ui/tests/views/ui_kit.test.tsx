@@ -187,6 +187,7 @@ describe("PlotHandles", () => {
       } as unknown as PlotScene;
       handles.update(scene, {
         cursors: null,
+        voltage: null,
         trigger: { kind: "analog", channel, levelVolts: 0, locked: false },
         showTriggerLevel: false,
       });

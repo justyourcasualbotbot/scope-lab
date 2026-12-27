@@ -14,6 +14,7 @@ import {
 } from "../ui-kit/index";
 import { formatCountdown } from "./format";
 import type { SignalFilter } from "./lanes";
+import { viewMenuItems } from "./view_controls";
 import { useWorkspace, type WorkspaceStatus } from "./workspace_model";
 
 const FILTERS = [
@@ -85,6 +86,7 @@ export function TopBar(): JSX.Element {
         },
       );
     }
+    items.push(...viewMenuItems(ws));
     return items;
   };
 

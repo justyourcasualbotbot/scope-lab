@@ -31,17 +31,54 @@ export class TracePainter {
   /** Begin and end column of the wide toggle areas of one row. */
   private toggles = new Int32Array(0);
 
+  /** Draws `frame`, and over it `detail` where that covers. */
   draw(
     ctx: CanvasRenderingContext2D,
     scene: PlotScene,
     frame: PlotFrame | null,
+    detail: PlotFrame | null,
     mode: PlotDisplayMode,
   ): void {
     clearLayer(ctx);
-    const { layout, lanes, view } = scene;
+    const { layout, view } = scene;
     const left = toDevice(scene, layout.plotLeft);
     const columns = toDevice(scene, layout.plotRight) - left;
     if (frame === null || view === null || columns <= 0) {
+      return;
+    }
+    ctx.save();
+    clipToLanes(ctx, scene);
+    let begin = 0;
+    let end = 0;
+    if (detail !== null) {
+      this.map.update(detail, view, columns);
+      ({ begin, end } = this.map);
+    }
+    if (begin > 0 || end < columns) {
+      this.drawFrame(ctx, scene, frame, mode, left, columns);
+    }
+    if (detail !== null && end > begin) {
+      const top = toDevice(scene, layout.lanesTop);
+      ctx.beginPath();
+      ctx.rect(left + begin, top, end - begin, toDevice(scene, layout.lanesBottom) - top);
+      ctx.clip();
+      ctx.clearRect(left + begin, 0, end - begin, ctx.canvas.height);
+      this.drawFrame(ctx, scene, detail, mode, left, columns);
+    }
+    ctx.restore();
+    this.drawClippedBadges(ctx, scene, frame);
+  }
+
+  private drawFrame(
+    ctx: CanvasRenderingContext2D,
+    scene: PlotScene,
+    frame: PlotFrame,
+    mode: PlotDisplayMode,
+    left: number,
+    columns: number,
+  ): void {
+    const { layout, lanes, view } = scene;
+    if (view === null) {
       return;
     }
     this.map.update(frame, view, columns);
@@ -50,9 +87,6 @@ export class TracePainter {
     }
     const asBars =
       mode === "agent" && this.map.columnsPerBin >= toDevice(scene, MIN_AGENT_BAR_WIDTH);
-
-    ctx.save();
-    clipToLanes(ctx, scene);
     const clipTop = toDevice(scene, layout.lanesTop);
     const clipBottom = toDevice(scene, layout.lanesBottom);
     for (let index = 0; index < lanes.analog.length; index++) {
@@ -87,9 +121,6 @@ export class TracePainter {
           clipBottom,
         );
       }
-      if (trace.clipped) {
-        drawClippedBadge(ctx, scene, lane, box);
-      }
     }
 
     if (frame.digital !== null && lanes.digital.length > 0) {
@@ -109,6 +140,25 @@ export class TracePainter {
         } else {
           this.drawDigitalRow(ctx, scene, bit, box, left);
         }
+      }
+    }
+  }
+
+  /** From the whole frame, so that the badge does not come and go while zooming. */
+  private drawClippedBadges(
+    ctx: CanvasRenderingContext2D,
+    scene: PlotScene,
+    frame: PlotFrame,
+  ): void {
+    const { layout, lanes } = scene;
+    ctx.save();
+    clipToLanes(ctx, scene);
+    for (let index = 0; index < lanes.analog.length; index++) {
+      const lane = lanes.analog[index] as AnalogLane;
+      const box = layout.analog[index] as LaneBox;
+      const trace = frame.analog.find((candidate) => candidate.channel === lane.channel);
+      if (trace?.clipped && isLaneVisible(scene, box)) {
+        drawClippedBadge(ctx, scene, lane, box);
       }
     }
     ctx.restore();

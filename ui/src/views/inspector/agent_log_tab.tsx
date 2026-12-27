@@ -1,4 +1,4 @@
-import type { JSX } from "solid-js";
+import { type JSX, Show } from "solid-js";
 import type { AgentLogEntry } from "../../state/index";
 import { Button, FourState, StateMessage, VirtualList } from "../../ui-kit/index";
 import { formatTime } from "../../ui-kit/plot/index";
@@ -36,12 +36,33 @@ export function AgentLogTab(): JSX.Element {
             }
             subtitle={<span title={entry().summary ?? undefined}>{subtitleOf(entry())}</span>}
           >
-            <Button
-              aria-label={`Open the capture of ${formatClock(entry().timestampNs)}`}
-              onClick={() => ws.openCapture(entry().captureId)}
+            {/* A capture's window is all of it: there is no part to show. */}
+            <Show
+              when={entry().kind !== "capture" && entry().window}
+              fallback={
+                <Button
+                  aria-label={`Open the capture of ${formatClock(entry().timestampNs)}`}
+                  onClick={() => ws.openCapture(entry().captureId)}
+                >
+                  Open
+                </Button>
+              }
             >
-              Open
-            </Button>
+              {(window) => (
+                <Button
+                  aria-label={`Show the part of ${formatClock(entry().timestampNs)}`}
+                  onClick={() =>
+                    ws.showWindow({
+                      captureId: entry().captureId,
+                      window: window(),
+                      tool: entry().tool,
+                    })
+                  }
+                >
+                  Show
+                </Button>
+              )}
+            </Show>
           </ListRow>
         )}
       </VirtualList>

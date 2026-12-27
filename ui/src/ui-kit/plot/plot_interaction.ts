@@ -1,6 +1,7 @@
 import type { TimeWindow } from "../../types/index";
-import { cursorKeyStep, type HandleId, levelKeyStep, type PlotHandles } from "./plot_handles";
-import type { AnalogLane, PlotCursors, TriggerMarker, ViewLimits } from "./plot_types";
+import { CURSOR_IDS, type HandleId, type PlotHandles } from "./plot_handles";
+import { focusedHandle, handleKey } from "./plot_keys";
+import type { AnalogLane, CursorId, TriggerMarker, ViewLimits } from "./plot_types";
 import { panWindow, pinchWindow, type TimeScale, xToTime, zoomWindow } from "./time_axis";
 
 /** What the input code needs from the engine. Positions are CSS pixels inside the plot. */
@@ -8,15 +9,24 @@ export interface InteractionTarget {
   readonly scroller: HTMLElement;
   readonly handles: PlotHandles;
   timeScale(): TimeScale | null;
+  /** Where the rows end and the time axis begins. */
+  lanesBottom(): number;
   viewLimits(): ViewLimits;
   zoomEnabled(): boolean;
-  cursors(): PlotCursors | null;
+  /** Time in ns of T1 and T2, volts of V1 and V2; null while that pair is off. */
+  cursorValue(id: CursorId): number | null;
+  /** The lane of V1 and V2. */
+  voltageLane(): AnalogLane | null;
   trigger(): TriggerMarker | null;
   triggerLane(): AnalogLane | null;
-  /** Volts at a height, for the lane of the trigger channel. */
-  triggerLevelAt(y: number): number | null;
+  /** Volts at a height, inside the lane of the trigger or of V1 and V2. */
+  voltsAt(lane: AnalogLane, y: number): number | null;
+  /** Height of a level, or null while it cannot be seen. */
+  yAt(lane: AnalogLane, volts: number): number | null;
+  /** Whether a height lies inside the lane. */
+  inLane(lane: AnalogLane, y: number): boolean;
   changeView(view: TimeWindow): void;
-  moveCursor(id: "T1" | "T2", tNs: number): void;
+  moveCursor(id: CursorId, value: number): void;
   moveTriggerLevel(volts: number): void;
   setLevelLine(visible: boolean): void;
 }
@@ -37,9 +47,10 @@ type Gesture =
 const IDLE: Gesture = { kind: "idle" };
 /** A press that moves less than this is a tap. */
 const TAP_DISTANCE = 6;
+/** A mouse this close to the line of a cursor takes it. */
+const LINE_REACH = 8;
 const WHEEL_ZOOM_SPEED = 0.0015;
 const PINCH_WHEEL_ZOOM_SPEED = 0.01;
-const KEY_ZOOM_FACTOR = 0.8;
 
 /** Turns pointer, wheel, and keyboard input into view, cursor, and trigger changes. */
 export class PlotInteraction {
@@ -74,26 +85,68 @@ export class PlotInteraction {
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   }
 
-  /** The handle under the pointer. Where grab areas overlap, the nearer cursor wins. */
-  private handleAt(event: PointerEvent, x: number): HandleId | null {
+  /**
+   * What a press takes. A finger takes a cursor only by its flag, so that a swipe or pinch beside
+   * it still moves the picture; a mouse also takes the line.
+   */
+  private handleAt(event: PointerEvent, x: number, y: number): HandleId | null {
     const element = (event.target as Element).closest<HTMLElement>("[data-plot-handle]");
     const id = (element?.dataset["plotHandle"] ?? null) as HandleId | null;
-    const cursors = this.target.cursors();
-    const scale = this.target.timeScale();
-    if (id === null || id === "trigger" || cursors === null || scale === null) {
-      return id;
+    if (id === null) {
+      return event.pointerType === "mouse" ? this.lineAt(x, y) : null;
     }
-    const span = scale.view.tEndNs - scale.view.tStartNs;
-    const distance = (tNs: number): number => {
-      const position = scale.left + ((tNs - scale.view.tStartNs) / span) * scale.width;
-      return Math.abs(Math.min(Math.max(position, scale.left), scale.left + scale.width) - x);
-    };
-    const other = id === "T1" ? "T2" : "T1";
-    const [own, others] =
-      id === "T1"
-        ? [distance(cursors.t1Ns), distance(cursors.t2Ns)]
-        : [distance(cursors.t2Ns), distance(cursors.t1Ns)];
-    return others < own ? other : id;
+    return id === "trigger" ? id : this.nearestFlag(event, id);
+  }
+
+  /** Grab areas of flags can overlap; the one whose middle is nearest wins. */
+  private nearestFlag(event: PointerEvent, pressed: CursorId): CursorId {
+    let best = pressed;
+    let nearest = Infinity;
+    for (const id of CURSOR_IDS) {
+      const element = this.target.handles.elements[id];
+      const box = element.getBoundingClientRect();
+      const dx = event.clientX - (box.left + box.width / 2);
+      const dy = event.clientY - (box.top + box.height / 2);
+      const under = Math.abs(dx) <= box.width / 2 && Math.abs(dy) <= box.height / 2;
+      if (!element.hidden && under && Math.hypot(dx, dy) < nearest) {
+        best = id;
+        nearest = Math.hypot(dx, dy);
+      }
+    }
+    return best;
+  }
+
+  /** The nearest cursor whose line passes close to this place. */
+  private lineAt(x: number, y: number): CursorId | null {
+    let best: CursorId | null = null;
+    let nearest = LINE_REACH;
+    for (const id of CURSOR_IDS) {
+      const distance = this.distanceTo(id, x, y);
+      if (distance <= nearest) {
+        best = id;
+        nearest = distance;
+      }
+    }
+    return best;
+  }
+
+  /** CSS pixels from a place to the line of a cursor, as far as that line is drawn. */
+  private distanceTo(id: CursorId, x: number, y: number): number {
+    const { target } = this;
+    const value = target.cursorValue(id);
+    const scale = target.timeScale();
+    if (value === null || scale === null) {
+      return Infinity;
+    }
+    if (id === "T1" || id === "T2") {
+      const span = scale.view.tEndNs - scale.view.tStartNs;
+      const position = scale.left + ((value - scale.view.tStartNs) / span) * scale.width;
+      return y <= target.lanesBottom() ? Math.abs(position - x) : Infinity;
+    }
+    const lane = target.voltageLane();
+    const position = lane === null ? null : target.yAt(lane, value);
+    const beside = x >= scale.left && x <= scale.left + scale.width;
+    return position === null || !beside ? Infinity : Math.abs(position - y);
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
@@ -110,7 +163,8 @@ export class PlotInteraction {
     this.pointers.set(event.pointerId, { x, y, tNs: scale === null ? 0 : xToTime(scale, x) });
 
     if (this.pointers.size > 1) {
-      if (this.pointers.size === 2 && this.gesture.kind !== "handle" && target.zoomEnabled()) {
+      // Also when the first finger took a flag: two fingers mean zooming.
+      if (this.pointers.size === 2 && target.zoomEnabled()) {
         this.beginGesture({ kind: "pinch" });
         target.scroller.setPointerCapture(event.pointerId);
       }
@@ -119,9 +173,9 @@ export class PlotInteraction {
     this.pressX = x;
     this.pressY = y;
     this.moved = false;
-    const handle = this.handleAt(event, x);
+    const handle = this.handleAt(event, x, y);
     if (handle !== null) {
-      this.grabHandle(handle, x);
+      this.grabHandle(handle, x, y);
       target.scroller.setPointerCapture(event.pointerId);
     } else if (event.pointerType === "mouse") {
       this.beginGesture({ kind: "pan", lastY: y });
@@ -138,7 +192,7 @@ export class PlotInteraction {
     }
   };
 
-  private grabHandle(handle: HandleId, x: number): void {
+  private grabHandle(handle: HandleId, x: number, y: number): void {
     const { target } = this;
     target.handles.elements[handle].focus({ preventScroll: true });
     if (handle === "trigger") {
@@ -149,14 +203,22 @@ export class PlotInteraction {
       }
       return;
     }
-    const cursors = target.cursors();
+    const value = target.cursorValue(handle);
     const scale = target.timeScale();
-    if (cursors !== null && scale !== null) {
-      const tNs = handle === "T1" ? cursors.t1Ns : cursors.t2Ns;
-      const inView = tNs >= scale.view.tStartNs && tNs <= scale.view.tEndNs;
-      // The cursor keeps its distance to the pointer instead of jumping under it.
-      this.gesture = { kind: "handle", handle, offset: inView ? tNs - xToTime(scale, x) : 0 };
+    if (value === null || scale === null) {
+      return;
     }
+    // The cursor keeps its distance to the pointer instead of jumping under it.
+    let offset = 0;
+    if (handle === "T1" || handle === "T2") {
+      const inView = value >= scale.view.tStartNs && value <= scale.view.tEndNs;
+      offset = inView ? value - xToTime(scale, x) : 0;
+    } else {
+      const lane = target.voltageLane();
+      const line = lane === null ? null : target.yAt(lane, value);
+      offset = line === null ? 0 : line - y;
+    }
+    this.gesture = { kind: "handle", handle, offset };
   }
 
   private beginGesture(gesture: Gesture): void {
@@ -172,6 +234,9 @@ export class PlotInteraction {
   private readonly onPointerMove = (event: PointerEvent): void => {
     const pointer = this.pointers.get(event.pointerId);
     if (pointer === undefined) {
+      if (event.pointerType === "mouse" && this.pointers.size === 0) {
+        this.hover(event);
+      }
       return;
     }
     const { target, gesture } = this;
@@ -189,8 +254,10 @@ export class PlotInteraction {
     if (gesture.kind === "handle") {
       if (gesture.handle === "trigger") {
         this.setTriggerFrom(y);
-      } else {
+      } else if (gesture.handle === "T1" || gesture.handle === "T2") {
         this.moveCursorInView(gesture.handle, xToTime(scale, x) + gesture.offset);
+      } else {
+        this.setLevelFrom(gesture.handle, y + gesture.offset);
       }
     } else if (gesture.kind === "pan") {
       if (event.pointerType === "mouse") {
@@ -210,6 +277,14 @@ export class PlotInteraction {
       }
     }
   };
+
+  /** Shows that a line can be taken. */
+  private hover(event: PointerEvent): void {
+    const { x, y } = this.position(event);
+    const line = this.lineAt(x, y);
+    const shape = line === "V1" || line === "V2" ? "ns-resize" : "ew-resize";
+    this.target.scroller.style.cursor = line === null ? "" : shape;
+  }
 
   private readonly onPointerEnd = (event: PointerEvent): void => {
     const pointer = this.pointers.get(event.pointerId);
@@ -233,10 +308,16 @@ export class PlotInteraction {
   /** Alternative to dragging: tap a handle, then tap where it should go. */
   private placeFocusedHandle(at: Pointer): void {
     const { target } = this;
-    const handle = this.focusedHandle();
+    const handle = focusedHandle(target);
     const scale = target.timeScale();
     if (handle === "trigger") {
       this.setTriggerFrom(at.y);
+    } else if (handle === "V1" || handle === "V2") {
+      // A tap elsewhere is not meant for this cursor.
+      const lane = target.voltageLane();
+      if (lane !== null && target.inLane(lane, at.y)) {
+        this.setLevelFrom(handle, at.y);
+      }
     } else if (handle !== null && scale !== null) {
       this.moveCursorInView(handle, xToTime(scale, at.x));
     } else {
@@ -244,22 +325,21 @@ export class PlotInteraction {
     }
   }
 
-  private focusedHandle(): HandleId | null {
-    const { elements } = this.target.handles;
-    const active = this.target.scroller.ownerDocument.activeElement;
-    for (const id of ["T1", "T2", "trigger"] as const) {
-      if (elements[id] === active) {
-        return id;
-      }
+  private setTriggerFrom(y: number): void {
+    const { target } = this;
+    const marker = target.trigger();
+    const lane = target.triggerLane();
+    const level = lane === null ? null : target.voltsAt(lane, y);
+    if (level !== null && marker?.kind === "analog" && !marker.locked) {
+      target.moveTriggerLevel(level);
     }
-    return null;
   }
 
-  private setTriggerFrom(y: number): void {
-    const marker = this.target.trigger();
-    const level = this.target.triggerLevelAt(y);
-    if (level !== null && marker?.kind === "analog" && !marker.locked) {
-      this.target.moveTriggerLevel(level);
+  private setLevelFrom(id: "V1" | "V2", y: number): void {
+    const lane = this.target.voltageLane();
+    const volts = lane === null ? null : this.target.voltsAt(lane, y);
+    if (volts !== null) {
+      this.target.moveCursor(id, volts);
     }
   }
 
@@ -272,7 +352,7 @@ export class PlotInteraction {
   }
 
   private readonly updateLevelLine = (): void => {
-    this.target.setLevelLine(this.focusedHandle() === "trigger");
+    this.target.setLevelLine(focusedHandle(this.target) === "trigger");
   };
 
   private readonly onWheel = (event: WheelEvent): void => {
@@ -305,92 +385,8 @@ export class PlotInteraction {
     if (event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
-    const handle = this.focusedHandle();
-    const handled =
-      handle === null
-        ? this.viewKey(event)
-        : handle === "trigger"
-          ? this.triggerKey(event)
-          : this.cursorKey(event, handle);
-    if (handled) {
+    if (handleKey(this.target, event)) {
       event.preventDefault();
     }
   };
-
-  private viewKey(event: KeyboardEvent): boolean {
-    const { target } = this;
-    const scale = target.timeScale();
-    if (scale === null || !target.zoomEnabled()) {
-      return false;
-    }
-    const { view } = scale;
-    const span = view.tEndNs - view.tStartNs;
-    const limits = target.viewLimits();
-    const direction = arrowDirection(event.key);
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      target.changeView(panWindow(view, direction * span * (event.shiftKey ? 0.5 : 0.1), limits));
-      return true;
-    }
-    if (event.key === "+" || event.key === "=" || event.key === "-") {
-      const factor = event.key === "-" ? 1 / KEY_ZOOM_FACTOR : KEY_ZOOM_FACTOR;
-      target.changeView(zoomWindow(view, factor, view.tStartNs + span / 2, limits));
-      return true;
-    }
-    return false;
-  }
-
-  private cursorKey(event: KeyboardEvent, id: "T1" | "T2"): boolean {
-    const cursors = this.target.cursors();
-    const scale = this.target.timeScale();
-    if (cursors === null || scale === null) {
-      return false;
-    }
-    const { tStartNs, tEndNs } = scale.view;
-    const current = id === "T1" ? cursors.t1Ns : cursors.t2Ns;
-    const next = keyedValue(event, current, tStartNs, tEndNs, cursorKeyStep(tEndNs - tStartNs));
-    if (next === null) {
-      return false;
-    }
-    this.moveCursorInView(id, next);
-    return true;
-  }
-
-  private triggerKey(event: KeyboardEvent): boolean {
-    const marker = this.target.trigger();
-    const lane = this.target.triggerLane();
-    if (marker?.kind !== "analog" || marker.locked || lane === null) {
-      return false;
-    }
-    const { minVolts, maxVolts } = lane;
-    const step = levelKeyStep(maxVolts - minVolts);
-    const next = keyedValue(event, marker.levelVolts, minVolts, maxVolts, step);
-    if (next === null) {
-      return false;
-    }
-    this.target.moveTriggerLevel(Math.min(Math.max(next, minVolts), maxVolts));
-    return true;
-  }
-}
-
-function arrowDirection(key: string): -1 | 0 | 1 {
-  if (key === "ArrowRight" || key === "ArrowUp") return 1;
-  if (key === "ArrowLeft" || key === "ArrowDown") return -1;
-  return 0;
-}
-
-/** New slider value for a key press, or null if the key does nothing. */
-function keyedValue(
-  event: KeyboardEvent,
-  current: number,
-  low: number,
-  high: number,
-  step: number,
-): number | null {
-  const direction = arrowDirection(event.key);
-  if (direction !== 0) return current + direction * step * (event.shiftKey ? 10 : 1);
-  if (event.key === "PageUp") return current + 10 * step;
-  if (event.key === "PageDown") return current - 10 * step;
-  if (event.key === "Home") return low;
-  if (event.key === "End") return high;
-  return null;
 }

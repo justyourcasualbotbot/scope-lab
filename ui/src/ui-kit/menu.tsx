@@ -7,6 +7,10 @@ export interface MenuItem {
   readonly disabled?: boolean;
   /** Set for choices: marks the current one. */
   readonly checked?: boolean;
+  /** A checked item that is switched on or off by itself, not one choice of several. */
+  readonly toggle?: boolean;
+  /** A line below the item, for everyone to read: why it, and those above it, are disabled. */
+  readonly note?: string | undefined;
 }
 
 export interface MenuProps {
@@ -19,6 +23,8 @@ export interface MenuProps {
 export function Menu(props: MenuProps): JSX.Element {
   const id = createUniqueId();
   const [open, setOpen] = createSignal(false);
+  /** Where the list starts: banners can push the button down, and the list must end on screen. */
+  const [top, setTop] = createSignal(0);
   let root: HTMLDivElement | undefined;
   let list: HTMLDivElement | undefined;
 
@@ -33,6 +39,9 @@ export function Menu(props: MenuProps): JSX.Element {
   }
 
   function show(value: boolean): void {
+    if (value) {
+      setTop(root?.getBoundingClientRect().bottom ?? 0);
+    }
     setOpen(value);
     if (value) {
       document.addEventListener("pointerdown", onOutside);
@@ -95,16 +104,22 @@ export function Menu(props: MenuProps): JSX.Element {
           id={id}
           role="menu"
           aria-label={props.label}
-          class="absolute top-full right-0 z-30 mt-0.5 flex max-h-[calc(100dvh-60px)] w-max min-w-48 flex-col gap-px overflow-y-auto overscroll-contain rounded-control border border-border-control bg-bg-surface p-1"
+          style={{ "max-height": `calc(100dvh - ${Math.ceil(top()) + 8}px)` }}
+          class="absolute top-full right-0 z-30 mt-0.5 flex w-max min-w-48 flex-col gap-px overflow-y-auto overscroll-contain rounded-control border border-border-control bg-bg-surface p-1"
         >
           {/* By position: a new list of items must not replace the button that has the focus. */}
           <Index each={props.items}>
-            {(item) => (
+            {(item) => [
               <button
                 type="button"
                 {...(item().checked === undefined
                   ? { role: "menuitem" as const }
-                  : { role: "menuitemradio" as const, "aria-checked": item().checked })}
+                  : {
+                      role: item().toggle
+                        ? ("menuitemcheckbox" as const)
+                        : ("menuitemradio" as const),
+                      "aria-checked": item().checked,
+                    })}
                 tabindex="-1"
                 disabled={item().disabled}
                 class="flex h-[max(36px,var(--scope-control-size))] flex-none cursor-pointer items-center rounded-control px-3 text-left hover:bg-text-muted/15 focus-visible:-outline-offset-2! disabled:cursor-not-allowed disabled:opacity-50 aria-checked:font-semibold aria-checked:text-accent aria-checked:underline aria-checked:decoration-2 aria-checked:underline-offset-4"
@@ -115,8 +130,11 @@ export function Menu(props: MenuProps): JSX.Element {
                 }}
               >
                 {item().label}
-              </button>
-            )}
+              </button>,
+              <Show when={item().note}>
+                <p class="max-w-56 flex-none px-3 pb-1.5 text-xs text-text-muted">{item().note}</p>
+              </Show>,
+            ]}
           </Index>
         </div>
       </Show>

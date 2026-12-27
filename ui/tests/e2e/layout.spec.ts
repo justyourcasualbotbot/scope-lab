@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { appPage, status } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
+import { showOneBanner } from "./support/banners";
 
 /** Blueprint section 2: the smallest and the largest size of every display class. */
 const SIZES = [
@@ -35,9 +36,13 @@ const faults = (page: Page, buttons: string): Promise<string[]> =>
       const extra = element.scrollWidth - element.clientWidth;
       if (extra > 0) found.push(`${extra} px wider than the window`);
     }
-    for (const button of document.querySelectorAll<HTMLElement>(scope)) {
+    // Not what is inside closed details, such as the Copy button of a banner.
+    const onScreen = [...document.querySelectorAll<HTMLElement>(scope)].filter((button) =>
+      button.checkVisibility({ visibilityProperty: true }),
+    );
+    for (const button of onScreen) {
       const box = button.getBoundingClientRect();
-      if (box.width === 0 || getComputedStyle(button).visibility === "hidden") continue;
+      if (box.width === 0) continue;
       const x = box.left + box.width / 2;
       const y = box.top + box.height / 2;
       // What is scrolled out of a scrolling area can be scrolled into it.
@@ -58,7 +63,7 @@ const faults = (page: Page, buttons: string): Promise<string[]> =>
     }
     // Phones get large controls by their size alone, without a touch screen.
     const phone = /[45]/.test(workspace.dataset["class"] ?? "");
-    for (const button of phone ? document.querySelectorAll<HTMLElement>(scope) : []) {
+    for (const button of phone ? onScreen : []) {
       const { width, height } = button.getBoundingClientRect();
       const name = button.getAttribute("aria-label") ?? button.textContent ?? "";
       // The pills are small on purpose, with a larger area around them: see `smoke.spec.ts`.
@@ -93,6 +98,8 @@ test("every size can be used, also after resizing into it", async ({ page, daemo
   });
   await page.setViewportSize({ width: 1600, height: 900 });
   await appPage(daemon).openLive(page);
+  // A banner takes height from everything below it, so every size is checked with one.
+  await showOneBanner(page, daemon);
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const problems: string[] = [];
 

@@ -32,6 +32,8 @@ export interface Daemon {
   readonly dir: string;
   /** Calls the HTTP API and returns the JSON body; an error status throws. */
   api(method: "GET" | "POST" | "PUT", route: string, body?: unknown): Promise<unknown>;
+  /** Changes a setting that needs a restart, so that pages show the "Restart needed" banner. */
+  needRestart(): Promise<void>;
   /** Ends the process and keeps the folder. */
   stop(): Promise<void>;
   /** Starts it again after `stop`, on the same port. */
@@ -125,6 +127,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     cleanUp();
   }
 
+  async function needRestart(): Promise<void> {
+    const file = path.join(configDir, "systems", "acquisition.json");
+    const { values } = JSON.parse(await readFile(file, "utf8")) as {
+      values: { preview_slab_count: number };
+    };
+    // Never back to 2, the value that runs: that would need no restart. The range ends at 8.
+    const count = values.preview_slab_count;
+    await edit("acquisition", { preview_slab_count: count >= 8 ? 3 : count + 1 });
+  }
+
   try {
     // Follows links, so that no edit below reaches the real files.
     await cp(await realpath(path.join(PROJECT_ROOT, "config")), configDir, {
@@ -156,6 +168,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     },
     dir,
     api,
+    needRestart,
     stop,
     start: launch,
     dispose,

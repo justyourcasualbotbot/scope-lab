@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 /**
  * What the frame-time scenarios need from a page with the plot. `appPage` is the product; the
- * harness stays for what the product has no controls for yet.
+ * harness stays for what the product cannot show, such as the trigger marker so far.
  */
 export interface PlotPage {
   /** Opens a page that shows 4 analog channels and 16 digital rows, 60 frames per second. */

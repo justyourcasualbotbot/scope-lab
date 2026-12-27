@@ -1,8 +1,11 @@
-import { cursorPosition, type OverlayState, triggerPosition } from "./draw_overlay";
-import type { PlotScene } from "./plot_geometry";
+import { type Point, timeFlags, voltageFlags, voltagePosition } from "./draw_cursors";
+import { type OverlayState, triggerPosition } from "./draw_overlay";
+import { findLane, type PlotScene } from "./plot_geometry";
+import type { CursorId, VoltageCursors } from "./plot_types";
 import { formatTime, niceStep } from "./time_axis";
 
-export type HandleId = "T1" | "T2" | "trigger";
+export type HandleId = CursorId | "trigger";
+export const CURSOR_IDS = ["T1", "T2", "V1", "V2"] as const satisfies readonly CursorId[];
 
 /** Size of one arrow key press; Shift multiplies it by 10. */
 export function cursorKeyStep(spanNs: number): number {
@@ -32,7 +35,8 @@ export class PlotHandles {
     const document = parent.ownerDocument;
     const create = (id: HandleId, label: string): HTMLElement => {
       const element = document.createElement("div");
-      const vertical = id === "trigger";
+      // Which way the slider moves.
+      const vertical = id !== "T1" && id !== "T2";
       element.dataset["plotHandle"] = id;
       element.tabIndex = 0;
       element.hidden = true;
@@ -42,13 +46,15 @@ export class PlotHandles {
       const { style } = element;
       style.position = "absolute";
       style.top = "0";
-      style.width = "var(--scope-grab-size)";
-      style.height = vertical ? "max(24px, var(--scope-grab-size))" : "0";
+      // Around the flag only: beside it a finger scrolls, pans, and zooms. A mouse also grabs lines.
+      style.width = "max(26px, var(--scope-grab-size))";
+      style.height = "max(24px, var(--scope-grab-size))";
       style.outlineOffset = "-2px";
       // Without this a touch would start scrolling instead of dragging.
       style.touchAction = "none";
       style.cursor = vertical ? "ns-resize" : "ew-resize";
-      if (vertical) {
+      if (id === "trigger") {
+        style.width = "var(--scope-grab-size)";
         style.right = "0";
         style.minWidth = "24px";
       } else {
@@ -57,36 +63,73 @@ export class PlotHandles {
       parent.append(element);
       return element;
     };
+    // Where grab areas cross, the nearest one wins: see `PlotInteraction`.
     this.elements = {
       T1: create("T1", "Cursor T1"),
       T2: create("T2", "Cursor T2"),
+      V1: create("V1", "Cursor V1"),
+      V2: create("V2", "Cursor V2"),
       trigger: create("trigger", "Trigger level"),
     };
   }
 
   update(scene: PlotScene, state: OverlayState): void {
-    const { T1, T2, trigger } = this.elements;
-    this.updateCursor(T1, scene, state.cursors?.t1Ns ?? null);
-    this.updateCursor(T2, scene, state.cursors?.t2Ns ?? null);
-    this.updateTrigger(trigger, scene, state);
+    const times = state.cursors === null ? null : timeFlags(scene, state.cursors);
+    this.updateTime(this.elements.T1, scene, state.cursors?.t1Ns, times?.[0]);
+    this.updateTime(this.elements.T2, scene, state.cursors?.t2Ns, times?.[1]);
+    const levels = state.voltage === null ? null : voltageFlags(scene, state.voltage);
+    this.updateLevel(this.elements.V1, scene, state.voltage, state.voltage?.v1Volts, levels?.[0]);
+    this.updateLevel(this.elements.V2, scene, state.voltage, state.voltage?.v2Volts, levels?.[1]);
+    this.updateTrigger(this.elements.trigger, scene, state);
   }
 
-  private updateCursor(element: HTMLElement, scene: PlotScene, tNs: number | null): void {
-    if (tNs === null || scene.view === null) {
+  private updateTime(
+    element: HTMLElement,
+    scene: PlotScene,
+    tNs: number | undefined,
+    flag: Point | undefined,
+  ): void {
+    if (tNs === undefined || flag === undefined || scene.view === null) {
       this.hide(element);
       return;
     }
-    const { view, layout } = scene;
+    const { view } = scene;
     const span = view.tEndNs - view.tStartNs;
     const largest = Math.max(Math.abs(view.tStartNs), Math.abs(view.tEndNs), Math.abs(tNs));
-    const { x } = cursorPosition(scene, tNs);
     this.write(element, {
-      transform: `translateX(calc(${x.toFixed(1)}px - 50%))`,
-      height: `${layout.lanesBottom}px`,
+      transform: `translateX(calc(${flag.x.toFixed(1)}px - 50%))`,
+      height: element.style.height,
       min: view.tStartNs,
       max: view.tEndNs,
       now: tNs,
       text: formatTime(tNs, cursorKeyStep(span), largest),
+      disabled: false,
+    });
+  }
+
+  private updateLevel(
+    element: HTMLElement,
+    scene: PlotScene,
+    voltage: VoltageCursors | null,
+    volts: number | undefined,
+    flag: Point | undefined,
+  ): void {
+    const placed = voltage === null ? null : findLane(scene.lanes, scene.layout, voltage.channel);
+    // Gone with its line, also when the flag could still be shown at the edge of the lane.
+    const seen =
+      voltage !== null && volts !== undefined && voltagePosition(scene, voltage, volts) !== null;
+    if (!seen || placed === null || flag === undefined) {
+      this.hide(element);
+      return;
+    }
+    const { minVolts, maxVolts } = placed.lane;
+    this.write(element, {
+      transform: `translate(calc(${flag.x.toFixed(1)}px - 50%), calc(${flag.y.toFixed(1)}px - 50%))`,
+      height: element.style.height,
+      min: minVolts,
+      max: maxVolts,
+      now: volts,
+      text: `${formatVolts(volts, levelKeyStep(maxVolts - minVolts))}, channel ${voltage.channel}`,
       disabled: false,
     });
   }

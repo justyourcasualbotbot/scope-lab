@@ -761,3 +761,16 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Checks:** 192 tests each in `debug`, `dev-asan` and `dev-tsan`; socket and stop tests 20 times under both sanitizers. An independent review (Opus) found 1 major and 2 minor points, all fixed.
 - **Known limit:** seven LAN machines, or one with several addresses, can still take all places that are open to the network. `allowed_cidrs` is the protection.
 - **Not tested:** a client on a second physical machine, a real reverse proxy.
+
+---
+
+## Task `3.2.1` — Zoom, Cursors, View Bar and Agent View (`2026-12-27`)
+
+- **Captures can be zoomed and panned** by wheel, pinch, drag, keys, and the − / + / Fit buttons. Details for the visible part load after a short pause; the older picture stays until then, so the plot is never blank.
+- **Cursors** T1/T2 (time) and V1/V2 (voltage of one chosen channel) work in the live view and on captures. Readings show Δt, 1/Δt and ΔV, with Copy. On touch screens only the flags of the cursors can be dragged, so that swipes and pinches beside them still move the picture.
+- **View bar** below the plot, as in the blueprint; in Class 5 its actions are in the `…` menu. Controls that cannot work, such as zoom in the live view, say why when pressed.
+- **Agent view** draws 50 bins for the visible window, as `docs/agent/operation/workflow.md` recommends for `scope-cli slice`. `Show` in the Agent Log opens a capture and marks the part that an agent looked at.
+- **Phones:** short of room, the inspector gives way down to 160 px before the plot gets lower than 182 px.
+- **Checks:** 277 unit tests; 85 browser tests in Chromium and Firefox, also against the new server of Task `3.2.4`; JS bundle 79 of 250 KB. An independent review (Opus) found 4 major and 9 minor points, all fixed.
+- **Known limits:** at 320×640 with a banner and both cursor pairs, the inspector has only 145 px. Cursor values are not snapped to samples.
+- **Not tested:** real touch devices, Safari, screen readers, slow networks, captures with millions of samples.

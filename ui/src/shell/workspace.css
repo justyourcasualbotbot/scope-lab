@@ -59,15 +59,26 @@
   border-radius: var(--scope-radius-control);
 }
 
-/* Stacked: the inspector is below. It gives way first, so that banners never squeeze the plot. */
+/*
+ * Stacked: the inspector is below, as high as `stacked_height.ts` says: it gives way before the
+ * plot does. The zone above scrolls if even that is not enough, as under tall banners.
+ */
 .scope-workspace:is([data-class="3b"], [data-class="4"]) {
   grid-template:
     "banners" auto
     "top" auto
-    "main" minmax(260px, 1fr)
+    "main" minmax(0, 1fr)
     "seam" auto
-    "inspector" minmax(0, var(--inspector-size))
+    "inspector" var(--inspector-size)
     / minmax(0, 1fr);
+}
+
+.scope-workspace:is([data-class="3b"], [data-class="4"]) > .scope-main {
+  overflow-y: auto;
+}
+
+.scope-workspace:is([data-class="3b"], [data-class="4"]) .scope-plot-box {
+  min-height: 122px;
 }
 
 /* Drawer: the inspector lies over the plot, below the banners and the top bar. */
@@ -98,12 +109,26 @@
   order: 2;
 }
 
-.scope-workspace[data-class="4"] .scope-plot-box {
-  margin: 8px 8px 0;
-}
-
 .scope-workspace[data-class="5"] .scope-plot-box {
   margin: 0;
   border-width: 0;
   border-radius: 0;
+}
+
+.scope-workspace[data-class="4"] .scope-plot-box {
+  margin: 6px 8px 0;
+}
+
+/*
+ * The touch area of the seam's pill reaches up, more so while the panel is hidden. On a phone only
+ * the time per division lies there, so it needs no room.
+ */
+.scope-workspace[data-class="3b"] .scope-main:has(+ .scope-seam) > [aria-label="View"] {
+  padding-bottom: calc(var(--scope-control-size) - 20px);
+}
+
+.scope-workspace[data-class="3b"]
+  .scope-main:has(+ .scope-seam[data-collapsed="true"])
+  > [aria-label="View"] {
+  padding-bottom: var(--scope-control-size);
 }

@@ -14,6 +14,7 @@ import {
   WorkspaceDialogs,
   WorkspaceProvider,
 } from "../views/index";
+import { createRoom, INSPECTOR_FLOOR, stackedHeight } from "./stacked_height";
 
 export interface WorkspaceProps {
   readonly app: AppState;
@@ -21,7 +22,6 @@ export interface WorkspaceProps {
 }
 
 const MIN_SIDE_WIDTH = 340;
-const MIN_BELOW_HEIGHT = 200;
 const MAX_BELOW_SHARE = 0.7;
 
 /** The one screen (blueprint section 1), for `/` and for `/captures/:id`. */
@@ -43,9 +43,17 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
   const drawer = ws.inspectorIsDrawer;
   // Functions, because the seam reads these on every move: for a condition written in the JSX,
   // Solid would create a computation on each read, and nothing disposes it.
-  const size = (): number => (below() ? app.ui.inspectorHeight() : app.ui.inspectorWidth());
+  const room = createRoom(() => root);
+  /** What the inspector gets; below the plot this can be less than was chosen. */
+  const size = (): number => {
+    if (!below()) return app.ui.inspectorWidth();
+    const measured = room();
+    const wanted = app.ui.inspectorHeight();
+    const chosen = app.ui.view().inspectorHeightPx !== null;
+    return measured === null ? wanted : stackedHeight(measured, wanted, chosen);
+  };
   const orientation = (): "vertical" | "horizontal" => (below() ? "horizontal" : "vertical");
-  const minSize = (): number => (below() ? MIN_BELOW_HEIGHT : MIN_SIDE_WIDTH);
+  const minSize = (): number => (below() ? INSPECTOR_FLOOR : MIN_SIDE_WIDTH);
   const maxSize = (): number =>
     below() ? window.innerHeight * MAX_BELOW_SHARE : window.innerWidth / 2;
   const visible = (): boolean =>

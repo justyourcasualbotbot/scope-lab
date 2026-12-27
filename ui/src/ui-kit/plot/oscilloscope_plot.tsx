@@ -9,6 +9,7 @@ import type {
   PlotLanes,
   TriggerMarker,
   ViewLimits,
+  VoltageCursors,
 } from "./plot_types";
 
 export interface OscilloscopePlotProps extends PlotCallbacks {
@@ -19,6 +20,7 @@ export interface OscilloscopePlotProps extends PlotCallbacks {
   /** Zooming and panning by wheel, pinch, drag, and keys. Off by default (live view). */
   readonly zoomEnabled?: boolean | undefined;
   readonly cursors?: PlotCursors | null | undefined;
+  readonly voltageCursors?: VoltageCursors | null | undefined;
   readonly trigger?: TriggerMarker | null | undefined;
   readonly agentWindow?: AgentWindow | null | undefined;
   readonly displayMode?: PlotDisplayMode | undefined;
@@ -42,9 +44,10 @@ export function OscilloscopePlot(props: OscilloscopePlotProps): JSX.Element {
     onCleanup(() => engine.dispose());
     engine.setCallbacks({
       onViewChange: (view) => props.onViewChange?.(view),
-      onCursorMove: (cursor, tNs) => props.onCursorMove?.(cursor, tNs),
+      onCursorMove: (cursor, value) => props.onCursorMove?.(cursor, value),
       onTriggerLevelChange: (level) => props.onTriggerLevelChange?.(level),
       onGridStepChange: (stepNs) => props.onGridStepChange?.(stepNs),
+      onColumnsChange: (columns) => props.onColumnsChange?.(columns),
     });
     createEffect(() => engine.setLabel(props.label ?? "Oscilloscope plot"));
     createEffect(() => engine.setLanes(props.lanes));
@@ -53,6 +56,7 @@ export function OscilloscopePlot(props: OscilloscopePlotProps): JSX.Element {
     createEffect(() => engine.setView(props.view ?? null));
     createEffect(() => engine.setZoomEnabled(props.zoomEnabled ?? false));
     createEffect(() => engine.setCursors(props.cursors ?? null));
+    createEffect(() => engine.setVoltageCursors(props.voltageCursors ?? null));
     createEffect(() => engine.setTrigger(props.trigger ?? null));
     createEffect(() => engine.setAgentWindow(props.agentWindow ?? null));
     createEffect(() => engine.setDisplayMode(props.displayMode ?? "full"));

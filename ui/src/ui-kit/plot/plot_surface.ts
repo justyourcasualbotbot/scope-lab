@@ -41,6 +41,8 @@ export class PlotSurface {
       overflowX: "hidden",
       overflowY: "auto",
       overscrollBehavior: "contain",
+      // The browser would shift the rows by the change of height when the plot is resized.
+      overflowAnchor: "none",
       scrollbarWidth: "thin",
       scrollbarColor: "var(--scope-border-control) transparent",
       outlineOffset: "-2px",

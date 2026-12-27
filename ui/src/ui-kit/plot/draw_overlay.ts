@@ -1,42 +1,22 @@
+import { drawTimeCursors, drawVoltageCursors } from "./draw_cursors";
 import {
   clearLayer,
   contentTop,
-  deviceTimeScale,
+  findLane,
   isLaneVisible,
+  levelY,
   lineWidth,
   type PlotScene,
   toDevice,
-  voltsToY,
 } from "./plot_geometry";
-import type { PlotCursors, TriggerMarker } from "./plot_types";
-import { timeToX } from "./time_axis";
+import type { PlotCursors, TriggerMarker, VoltageCursors } from "./plot_types";
 
 export interface OverlayState {
   readonly cursors: PlotCursors | null;
+  readonly voltage: VoltageCursors | null;
   readonly trigger: TriggerMarker | null;
   /** Draws a line at the trigger level across the lane while the level is being changed. */
   readonly showTriggerLevel: boolean;
-}
-
-const FLAG_WIDTH = 26;
-const FLAG_HEIGHT = 18;
-const FLAG_TOP = 3;
-const DASH = 5;
-const DASH_GAP = 4;
-
-/** Horizontal place of a cursor in CSS pixels. Outside the view its flag stays at the edge. */
-export function cursorPosition(
-  scene: PlotScene,
-  tNs: number,
-): { readonly x: number; readonly side: -1 | 0 | 1 } {
-  const { plotLeft, plotRight } = scene.layout;
-  if (scene.view === null) {
-    return { x: plotLeft, side: -1 };
-  }
-  const x = timeToX({ view: scene.view, left: plotLeft, width: plotRight - plotLeft }, tNs);
-  if (x < plotLeft - 0.5) return { x: plotLeft, side: -1 };
-  if (x > plotRight + 0.5) return { x: plotRight, side: 1 };
-  return { x, side: 0 };
 }
 
 /** Middle of the marker in CSS pixels, or null while its lane is hidden or scrolled away. */
@@ -48,15 +28,11 @@ export function triggerPosition(scene: PlotScene, trigger: TriggerMarker): numbe
     const box = layout.digital[lanes.digital.findIndex((row) => row.bit === trigger.bit)];
     return box === undefined ? null : inside(contentTop(scene) + box.top + box.height / 2);
   }
-  const index = lanes.analog.findIndex((lane) => lane.channel === trigger.channel);
-  const lane = lanes.analog[index];
-  const box = layout.analog[index];
-  if (lane === undefined || box === undefined || !isLaneVisible(scene, box)) {
+  const placed = findLane(lanes, layout, trigger.channel);
+  if (placed === null || !isLaneVisible(scene, placed.box)) {
     return null;
   }
-  const y = voltsToY(scene, lane, box, 1);
-  const deviceY = trigger.levelVolts * y.scale + y.offset;
-  return inside(Math.min(y.bottom, Math.max(y.top, deviceY)) / scene.scale);
+  return inside(levelY(scene, placed, trigger.levelVolts));
 }
 
 export function drawOverlay(
@@ -71,55 +47,12 @@ export function drawOverlay(
   if (state.trigger !== null) {
     drawTrigger(ctx, scene, state.trigger, state.showTriggerLevel);
   }
+  if (state.voltage !== null) {
+    drawVoltageCursors(ctx, scene, state.voltage);
+  }
   if (state.cursors !== null && scene.view !== null) {
-    drawCursors(ctx, scene, state.cursors);
+    drawTimeCursors(ctx, scene, state.cursors);
   }
-}
-
-function drawCursors(ctx: CanvasRenderingContext2D, scene: PlotScene, cursors: PlotCursors): void {
-  const first = cursorPosition(scene, cursors.t1Ns);
-  const second = cursorPosition(scene, cursors.t2Ns);
-  // Flags that would overlap move apart; their lines stay where they are.
-  const overlap = FLAG_WIDTH + 2 - Math.abs(second.x - first.x);
-  let shift = 0;
-  if (overlap > 0) {
-    shift = second.x >= first.x ? overlap / 2 : -overlap / 2;
-  }
-  drawCursor(ctx, scene, "T1", cursors.t1Ns, first, first.x - shift);
-  drawCursor(ctx, scene, "T2", cursors.t2Ns, second, second.x + shift);
-}
-
-function drawCursor(
-  ctx: CanvasRenderingContext2D,
-  scene: PlotScene,
-  name: string,
-  tNs: number,
-  place: { readonly x: number; readonly side: -1 | 0 | 1 },
-  flagCentre: number,
-): void {
-  const { tokens, layout, view } = scene;
-  const flagTop = toDevice(scene, FLAG_TOP);
-  const flagBottom = toDevice(scene, FLAG_TOP + FLAG_HEIGHT);
-  const flagWidth = toDevice(scene, FLAG_WIDTH);
-  const flagLeft = Math.min(
-    scene.deviceWidth - flagWidth,
-    Math.max(0, toDevice(scene, flagCentre) - (flagWidth >> 1)),
-  );
-  ctx.fillStyle = tokens.cursor;
-  if (place.side === 0 && view !== null) {
-    const line = lineWidth(scene, 1.5);
-    const x = Math.round(timeToX(deviceTimeScale(scene, view), tNs)) - (line >> 1);
-    const bottom = toDevice(scene, layout.lanesBottom);
-    const dash = toDevice(scene, DASH);
-    const step = dash + toDevice(scene, DASH_GAP);
-    for (let y = flagBottom; y < bottom; y += step) {
-      ctx.fillRect(x, y, line, Math.min(dash, bottom - y));
-    }
-  }
-  ctx.fillRect(flagLeft, flagTop, flagWidth, flagBottom - flagTop);
-  ctx.fillStyle = tokens.cursorText;
-  const text = place.side === 0 ? name : place.side < 0 ? `‹${name}` : `${name}›`;
-  ctx.fillText(text, flagLeft + (flagWidth >> 1), ((flagTop + flagBottom) >> 1) + 1);
 }
 
 function drawTrigger(

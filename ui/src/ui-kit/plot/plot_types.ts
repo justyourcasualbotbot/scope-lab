@@ -28,7 +28,16 @@ export interface PlotCursors {
   readonly t2Ns: number;
 }
 
-export type CursorId = "T1" | "T2";
+/** V1 and V2. They belong to one analog channel and are drawn in its lane only. */
+export interface VoltageCursors {
+  readonly channel: AnalogChannelId;
+  readonly v1Volts: number;
+  readonly v2Volts: number;
+}
+
+export type TimeCursorId = "T1" | "T2";
+export type VoltageCursorId = "V1" | "V2";
+export type CursorId = TimeCursorId | VoltageCursorId;
 
 /** Marker `T`. `levelVolts` can be dragged unless `locked`; a digital source has no level. */
 export type TriggerMarker =
@@ -58,11 +67,14 @@ export interface ViewLimits {
   readonly minSpanNs: number;
 }
 
-/** User actions and the grid step. Each fires at most once per display frame, with the newest value. */
+/** User actions and sizes. Each fires at most once per display frame, with the newest value. */
 export interface PlotCallbacks {
   readonly onViewChange?: ((view: TimeWindow) => void) | undefined;
-  readonly onCursorMove?: ((cursor: CursorId, tNs: number) => void) | undefined;
+  /** `value` is a time in ns for T1 and T2, and volts for V1 and V2. */
+  readonly onCursorMove?: ((cursor: CursorId, value: number) => void) | undefined;
   readonly onTriggerLevelChange?: ((levelVolts: number) => void) | undefined;
   /** The time between two grid lines changed; null: no time axis. */
   readonly onGridStepChange?: ((stepNs: number | null) => void) | undefined;
+  /** Width of the time axis in device pixels: how many bins a picture can show. */
+  readonly onColumnsChange?: ((columns: number) => void) | undefined;
 }

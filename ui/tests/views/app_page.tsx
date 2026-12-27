@@ -3,8 +3,11 @@ import { render } from "solid-js/web";
 import { vi } from "vitest";
 import { AppShell } from "../../src/shell/app_shell";
 import type { PlotFrame } from "../../src/types/index";
-import type { PlotLanes } from "../../src/ui-kit/plot/index";
+import type { OscilloscopePlotProps, PlotLanes } from "../../src/ui-kit/plot/index";
 import { flush, harness, listItem, metadata } from "../contract/fakes";
+
+/** The width of the stand-in's time axis. */
+export const PLOT_COLUMNS = 1000;
 
 /** What the stand-in for the canvas plot (see `plot_stub.tsx`) was given. */
 export const plot = {
@@ -12,6 +15,9 @@ export const plot = {
   frames: [] as (PlotFrame | null)[],
   lanes: (): PlotLanes => ({ analog: [], digital: [] }),
   setGridStep: (_stepNs: number | null): void => {},
+  /** The live props of the plot: reading one gives what the page passes now. */
+  props: {} as OscilloscopePlotProps,
+  detail: null as PlotFrame | null,
   get frame(): PlotFrame | null {
     return plot.frames.at(-1) ?? null;
   },
@@ -99,6 +105,7 @@ export async function openPage(
 ) {
   plot.mounts = 0;
   plot.frames = [];
+  plot.detail = null;
   const page = harness();
   page.daemon.routes["GET /api/v1/status"] = () => ({ body: fixture("status.json") });
   page.daemon.routes["GET /api/v1/capabilities"] = () => ({ body: fixture("capabilities.json") });

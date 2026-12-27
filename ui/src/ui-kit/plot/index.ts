@@ -13,5 +13,6 @@ export type {
   PlotLanes,
   TriggerMarker,
   ViewLimits,
+  VoltageCursors,
 } from "./plot_types";
-export { formatTime } from "./time_axis";
+export { formatTime, limitWindow, sameWindow, zoomWindow } from "./time_axis";

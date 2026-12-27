@@ -61,8 +61,9 @@ export class TraceImage {
     this.target.columns = columns;
     this.target.rows = rows;
     this.coverage.draw(this.path, steps, pen, colour, this.target);
-    // Unlike other drawing calls this one ignores the clipping area.
-    ctx.putImageData(image, left, y.top, 0, from, columns, to - from);
+    // Unlike other drawing calls this one ignores the clipping area, and it replaces what is there:
+    // only the columns of this frame are written.
+    ctx.putImageData(image, left, y.top, map.begin, from, map.end - map.begin, to - from);
   }
 
   private reserve(width: number, height: number): ImageData {
