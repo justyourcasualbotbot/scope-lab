@@ -455,6 +455,17 @@ TEST_CASE("scope-cli runs every command and matches the wire schemas",
 
   // A capture that cannot be written says so; one that was never to be
   // written does not.
+  const auto all_written = [&run]() {
+    const auto captures = run({"captures"}).ok().at("captures");
+    return std::ranges::all_of(captures, [](const json& item) {
+      return item.at("persisted") == true || item.at("temporary") == true;
+    });
+  };
+  // Without this, one of the captures above could be the one that is lost.
+  for (int i = 0; i < 250 && !all_written(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  }
+  REQUIRE(all_written());
   const auto data_dir = installed.root() / "var" / "captures";
   std::filesystem::remove_all(data_dir);
   std::ofstream(data_dir) << "a file where the folder should be";
