@@ -13,6 +13,7 @@ export {
 export {
   ChevronIcon,
   CloseIcon,
+  CommandsIcon,
   ExpandIcon,
   MoreIcon,
   PlayIcon,

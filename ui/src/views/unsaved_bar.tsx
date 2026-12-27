@@ -6,25 +6,24 @@ import { errorDetails } from "./problems";
 import { useWorkspace } from "./workspace_model";
 
 const CHANGED_MEANWHILE = "The settings changed meanwhile. Your changes are kept.";
-const LEAVE_REFUSED = "Apply or discard your changes before you leave Manual.";
+export const LEAVE_REFUSED = "Apply or discard your changes before you leave Manual.";
 const BAD_COMBINATION = "The oscilloscope does not take this combination of settings.";
+
+/** The bar is gone after Apply and Discard: the focus goes to what is open, not nowhere. */
+export function leaveBar(dirty: boolean): void {
+  const focused = document.activeElement;
+  const lost = focused === document.body || focused?.closest(".scope-unsaved") !== null;
+  if (dirty || !lost) return;
+  const places = document.querySelectorAll<HTMLElement>(
+    '[role="tab"][aria-selected="true"], [data-opens-inspector], .scope-seam-pill',
+  );
+  [...places].find((place) => place.closest("[hidden]") === null)?.focus();
+}
 
 /** Zone E: the unsaved changes, whichever tab is open and also without the inspector. */
 export function UnsavedBar(): JSX.Element {
   const ws = useWorkspace();
   const draft = ws.config;
-  let bar: HTMLElement | undefined;
-
-  /** The bar is gone after Apply and Discard: the focus goes to what is open, not nowhere. */
-  function keepFocus(): void {
-    const lost = document.activeElement === document.body || bar?.contains(document.activeElement);
-    if (!draft.dirty() && lost) {
-      const places = document.querySelectorAll<HTMLElement>(
-        '[role="tab"][aria-selected="true"], [data-opens-inspector], .scope-seam-pill',
-      );
-      [...places].find((place) => place.closest("[hidden]") === null)?.focus();
-    }
-  }
 
   const count = (): string => {
     const changes = draft.count();
@@ -68,7 +67,7 @@ export function UnsavedBar(): JSX.Element {
   };
 
   return (
-    <section ref={bar} class="scope-unsaved" aria-label="Unsaved changes" hidden={!draft.dirty()}>
+    <section class="scope-unsaved" aria-label="Unsaved changes" hidden={!draft.dirty()}>
       <div aria-live="polite" class="min-w-0 basis-full empty:hidden">
         <Show when={problem()}>
           {(text) => (
@@ -86,7 +85,7 @@ export function UnsavedBar(): JSX.Element {
         disabled={draft.applying()}
         onClick={() => {
           draft.discard();
-          keepFocus();
+          leaveBar(draft.dirty());
         }}
       >
         Discard
@@ -95,7 +94,7 @@ export function UnsavedBar(): JSX.Element {
         variant="primary"
         busy={draft.applying()}
         disabled={!draft.applying() && (draft.locked() ?? draft.incorrect()) !== null}
-        onClick={() => void draft.apply().then(keepFocus)}
+        onClick={() => void draft.apply().then(() => leaveBar(draft.dirty()))}
       >
         Apply
       </Button>

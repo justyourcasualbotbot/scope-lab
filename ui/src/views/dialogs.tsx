@@ -1,6 +1,7 @@
 import { createSignal, createUniqueId, type JSX, Show } from "solid-js";
 import { describeError } from "../state/index";
 import { Button, Dialog } from "../ui-kit/index";
+import { CommandPalette } from "./command_palette";
 import { useWorkspace } from "./workspace_model";
 
 /** Zone F, dialogs. The token dialog wins, because nothing else works without a token. */
@@ -11,6 +12,7 @@ export function WorkspaceDialogs(): JSX.Element {
       <Show when={ws.releaseAsked()}>
         <ReleaseDialog />
       </Show>
+      <CommandPalette />
     </Show>
   );
 }

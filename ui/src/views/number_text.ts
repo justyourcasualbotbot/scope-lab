@@ -6,6 +6,11 @@ export interface NumberRule {
   readonly min?: number | undefined;
   readonly max?: number | undefined;
   readonly integer?: boolean;
+  /** The limit itself is not allowed. */
+  readonly exclusiveMin?: boolean;
+  readonly exclusiveMax?: boolean;
+  /** Taken as typed: not rounded, with a sign or an exponent where the limits allow it. */
+  readonly exact?: boolean;
   /** Empty is allowed, and means null. */
   readonly optional?: boolean;
   /** How limits are written in messages. */
@@ -24,21 +29,44 @@ export function roundTo(value: number, step: number): number {
   return Number(value.toFixed(Math.min(12, decimals))) + 0;
 }
 
-export const writeNumber = (value: number | null): string =>
-  value === null ? "" : String(roundTo(value, FINEST));
+export const writeNumber = (value: number | null, exact = false): string =>
+  value === null ? "" : String(exact ? value : roundTo(value, FINEST));
 
 /** What is wrong with a number that lies outside its limits; null if it does not. */
 export function limitProblem(value: number, rule: NumberRule): string | null {
-  const { min, max, write = String } = rule;
-  if ((min === undefined || value >= min) && (max === undefined || value <= max)) return null;
-  if (min !== undefined && max !== undefined) return `Between ${write(min)} and ${write(max)}.`;
-  return min !== undefined ? `At least ${write(min)}.` : `At most ${write(max as number)}.`;
+  const { min, max, write = String, exclusiveMin, exclusiveMax } = rule;
+  const low = min === undefined || (exclusiveMin ? value > min : value >= min);
+  const high = max === undefined || (exclusiveMax ? value < max : value <= max);
+  if (low && high) return null;
+  if (min !== undefined && max !== undefined) {
+    const between = exclusiveMin || exclusiveMax ? ", not equal to either" : "";
+    return `Between ${write(min)} and ${write(max)}${between}.`;
+  }
+  if (min !== undefined) return `${exclusiveMin ? "More than" : "At least"} ${write(min)}.`;
+  return `${exclusiveMax ? "Less than" : "At most"} ${write(max as number)}.`;
+}
+
+function parseExact(plain: string, rule: NumberRule): ParsedNumber {
+  const signed = rule.min === undefined || rule.min < 0;
+  if (rule.integer && !(signed ? /^[+-]?\d+$/ : /^\d+$/).test(plain)) {
+    return { error: "Type a whole number without separators." };
+  }
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(plain)) {
+    return { error: "Enter a number." };
+  }
+  const value = Number(plain) + 0;
+  if (!Number.isFinite(value) || (rule.integer && !Number.isSafeInteger(value))) {
+    return { error: "This number is too large." };
+  }
+  const error = limitProblem(value, rule);
+  return error === null ? { value } : { error };
 }
 
 /** Accepts `,` and `.` for decimals, and the long minus sign that the page itself writes. */
 export function parseNumber(text: string, rule: NumberRule): ParsedNumber {
   const plain = text.trim().replace("−", "-").replace(",", ".");
   if (plain === "") return rule.optional ? { value: null } : { error: "Enter a number." };
+  if (rule.exact) return parseExact(plain, rule);
   // In a whole number a separator would mean thousands to some and decimals to others.
   if (rule.integer && !/^\d+$/.test(plain)) {
     return { error: "Type a whole number without separators." };

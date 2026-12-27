@@ -111,3 +111,18 @@ export function formatLevel(volts: number): string {
     ["µV", 1e-6],
   ]);
 }
+
+/** A whole number of nanoseconds with every digit: `12.3456 ms`. */
+export function formatExactTime(ns: number): string {
+  const size = Math.abs(ns);
+  const [unit, factor, decimals] =
+    size >= 1e9
+      ? (["s", 1e9, 9] as const)
+      : size >= 1e6
+        ? (["ms", 1e6, 6] as const)
+        : size >= 1e3
+          ? (["µs", 1e3, 3] as const)
+          : (["ns", 1, 0] as const);
+  const text = (size / factor).toFixed(decimals).replace(/\.?0+$/, "");
+  return `${ns < 0 ? "−" : ""}${decimals === 0 ? size : text} ${unit}`;
+}

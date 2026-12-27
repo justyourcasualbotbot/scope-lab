@@ -93,7 +93,18 @@ function CaptureRow(props: { readonly capture: CaptureEntry }): JSX.Element {
       <Show when={props.capture.source === "agent"}>
         <Badge title="Taken by an AI agent or a script">AGENT</Badge>
       </Show>
+      {/* Left of "Shown", which stays where "Open" was: a double click there must do nothing. */}
+      <Show when={shown()}>
+        <Button
+          data-testid="row-files"
+          aria-label={`Download the files of the capture of ${clock()}`}
+          onClick={() => ws.showTab("json")}
+        >
+          Files
+        </Button>
+      </Show>
       <Button
+        class="min-w-[4.5rem]"
         disabled={shown()}
         aria-label={`Open the capture of ${clock()}`}
         onClick={() => ws.openCapture(id())}

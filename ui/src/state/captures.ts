@@ -211,7 +211,10 @@ export function createCaptures(options: {
       slots.get(slot)?.abort();
       slots.delete(slot);
     },
-    analyze(request: AnalysisRequest): CommandResult<ApiWire.AnalyzeResponse> {
+    analyze(
+      request: AnalysisRequest,
+      cancel?: AbortSignal,
+    ): CommandResult<ApiWire.AnalyzeResponse> {
       const id = http.nextCorrelationId();
       const body: ApiWire.AnalyzeRequest = {
         capture_id: request.captureId,
@@ -221,10 +224,13 @@ export function createCaptures(options: {
         ...(request.tEndNs === undefined ? {} : { t_end_ns: Math.ceil(request.tEndNs) }),
       };
       return pending.run("analyze", id, TIMEOUT_MS.query, (signal) =>
-        http.analyze(body, { signal, correlationId: id }),
+        http.analyze(body, {
+          signal: cancel === undefined ? signal : AbortSignal.any([signal, cancel]),
+          correlationId: id,
+        }),
       );
     },
-    /** The raw `.bin` as a Blob, which works with a token. */
+    /** The files of a capture as Blobs, which works with a token. */
     fetchRaw: (captureId: string, signal?: AbortSignal) => http.getRawBin(captureId, { signal }),
     fetchSidecar: (captureId: string, signal?: AbortSignal) =>
       http.getRawSidecar(captureId, { signal }),

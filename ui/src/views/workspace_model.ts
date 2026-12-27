@@ -13,8 +13,10 @@ import type { ClientError } from "../types/index";
 import { copyText } from "../ui-kit/index";
 import { createConfigDraft } from "./config_draft";
 import { createCursors } from "./cursors";
+import { createDownloads } from "./download";
 import { formatClock } from "./format";
 import { lanesFor, type SignalFilter } from "./lanes";
+import { createMeasure } from "./measure/model";
 import { createNumber } from "./number_text";
 import { createPicture, type PictureSource } from "./picture";
 import { createPlotViewState, type ShowRequest } from "./plot_view_state";
@@ -23,7 +25,7 @@ import { type Problem, problemFromError } from "./problems";
 /** Blueprint section 2. The shell decides; views only ask. */
 export type DisplayClass = "1" | "2" | "3a" | "3b" | "4" | "5";
 
-export type InspectorTab = "config" | "captures" | "log" | "json";
+export type InspectorTab = "config" | "measure" | "captures" | "log" | "json";
 
 export interface WorkspaceStatus {
   readonly tone: "live" | "idle" | "waiting" | "problem";
@@ -59,6 +61,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
   const [drawerOpen, setDrawerOpen] = createSignal(false);
   const [plotFull, setPlotFull] = createSignal(false);
   const [releaseAsked, setReleaseAsked] = createSignal(false);
+  const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [failure, setFailure] = createSignal<Problem | null>(null);
   const [toast, setToast] = createSignal<string | null>(null);
   const [waiting, setWaiting] = createSignal(false);
@@ -96,6 +99,8 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     frame: picture.shape,
     view: view.view,
   });
+  const measure = createMeasure({ app, picture, cursors });
+  const downloads = createDownloads(app);
   /** A capture was opened while the live view ran, so going back runs it again. */
   let resumeLive = false;
   // A capture on screen needs no preview.
@@ -111,17 +116,16 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     }),
   );
 
+  // A memo: a press on Cancel changes the capture, and must not start the wait anew.
+  const capturing = createMemo(() => app.capture.active() !== null);
   createEffect(
-    on(
-      () => app.capture.active() !== null,
-      (active) => {
-        setWaiting(false);
-        if (active) {
-          const timer = setTimeout(() => setWaiting(true), DOUBLE_PRESS_MS);
-          onCleanup(() => clearTimeout(timer));
-        }
-      },
-    ),
+    on(capturing, (active) => {
+      setWaiting(false);
+      if (active) {
+        const timer = setTimeout(() => setWaiting(true), DOUBLE_PRESS_MS);
+        onCleanup(() => clearTimeout(timer));
+      }
+    }),
   );
 
   const online = (): boolean => app.connection.state().phase === "live";
@@ -283,6 +287,8 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     lanes,
     view,
     cursors,
+    measure,
+    downloads,
     status,
     online,
     running,
@@ -320,6 +326,24 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
         await attempt(manual ? app.control.acquire : app.control.release);
       }
     },
+    paletteOpen,
+    /** Never on top of another dialog. */
+    openPalette(): void {
+      if (document.querySelector("dialog[open]") !== null) return;
+      // An open menu goes first, so that the focus returns to its button and not to a lost item.
+      const menu = document.activeElement?.closest('[role="menu"]');
+      if (menu) document.querySelector<HTMLElement>(`[aria-controls="${menu.id}"]`)?.focus();
+      setPaletteOpen(true);
+    },
+    closePalette: () => setPaletteOpen(false),
+    /** Shows a tab, wherever the inspector is at the moment. */
+    showTab(next: InspectorTab): void {
+      setTab(next);
+      setPlotFull(false);
+      setInspectorCollapsed(false);
+      if (displayClass() === "3a" || displayClass() === "5") setDrawerOpen(true);
+    },
+    routeCaptureId,
     releaseAsked,
     askRelease: () => setReleaseAsked(true),
     closeRelease: () => setReleaseAsked(false),

@@ -1,4 +1,4 @@
-import { createUniqueId, For, type JSX } from "solid-js";
+import { createEffect, createUniqueId, For, type JSX } from "solid-js";
 
 export interface TabItem<T extends string> {
   readonly id: T;
@@ -28,6 +28,14 @@ export function Tabs<T extends string>(props: TabsProps<T>): JSX.Element {
   const base = createUniqueId();
   let list: HTMLDivElement | undefined;
 
+  const tabOf = (id: T): HTMLElement | null | undefined =>
+    list?.querySelector<HTMLElement>(`[data-tab="${id}"]`);
+  // The row can scroll: a tab chosen from elsewhere must be in sight.
+  createEffect(() => {
+    const id = props.selected;
+    queueMicrotask(() => tabOf(id)?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+  });
+
   function onKeyDown(event: KeyboardEvent): void {
     const { items } = props;
     const index = items.findIndex((item) => item.id === props.selected);
@@ -43,9 +51,7 @@ export function Tabs<T extends string>(props: TabsProps<T>): JSX.Element {
     }
     event.preventDefault();
     props.onSelect(item.id);
-    const tab = list?.querySelector<HTMLElement>(`[data-tab="${item.id}"]`);
-    tab?.focus();
-    tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    tabOf(item.id)?.focus();
   }
 
   return (

@@ -147,9 +147,16 @@ export function createHttpClient(options: HttpClientOptions = {}) {
           timeoutMs: TIMEOUT_MS.download,
         }),
       ),
+    /** As bytes: the file must stay as it is, and its large numbers do not survive parsing. */
     getRawSidecar: (captureId: string, o?: CallOptions) =>
       withCapture(captureId, (base) =>
-        json<ApiWire.CaptureRawSidecar>("GET", `${base}/raw?part=json`, o),
+        send<Blob>({
+          ...o,
+          method: "GET",
+          path: `${base}/raw?part=json`,
+          expect: "blob",
+          timeoutMs: TIMEOUT_MS.download,
+        }),
       ),
 
     analyze: (body: ApiWire.AnalyzeRequest, o?: CallOptions) =>

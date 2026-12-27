@@ -2,6 +2,7 @@ import { type JSX, Show } from "solid-js";
 import {
   Badge,
   Button,
+  CommandsIcon,
   IconButton,
   Menu,
   type MenuItem,
@@ -12,6 +13,15 @@ import {
   StopIcon,
   ThemeIcon,
 } from "../ui-kit/index";
+import {
+  captureBlocked,
+  controlReason,
+  lockedReason,
+  paletteShortcut,
+  pressUsb,
+  usbName,
+  usbPending,
+} from "./commands";
 import { formatCountdown } from "./format";
 import type { SignalFilter } from "./lanes";
 import { viewMenuItems } from "./view_controls";
@@ -37,31 +47,17 @@ export function TopBar(): JSX.Element {
   const small = (): boolean => ws.displayClass() === "4" || ws.displayClass() === "5";
   const deviceStatus = app.device.status;
 
-  /** Why commands that need the oscilloscope are off; undefined when they are on. */
-  const blocked = (): string | undefined => {
-    if (!ws.online()) return "Not connected";
-    if (ws.usbMissing()) return "Acquire USB first";
-    return undefined;
-  };
-  const locked = (): string | undefined =>
-    ws.lockedByOther() ? "Someone else is in control" : undefined;
-
-  const controlBlocked = (): string | undefined => (ws.online() ? locked() : "Not connected");
+  const blocked = (): string | undefined => captureBlocked(ws);
+  const locked = (): string | undefined => lockedReason(ws);
+  const controlBlocked = (): string | undefined => controlReason(ws);
   const countdown = (): string | undefined => {
     const lease = app.control.lease();
     return lease.owner === "mine" ? formatCountdown(lease.remainingS) : undefined;
   };
 
-  const usbLabel = (): string => (ws.usbMissing() ? "Acquire USB" : "Release USB");
-  const usbBusy = (): boolean =>
-    app.pending.isPending("usb_release") || app.pending.isPending("usb_acquire");
-  const usbPressed = (): void => {
-    if (ws.usbMissing()) {
-      void ws.acquireUsb();
-    } else {
-      ws.askRelease();
-    }
-  };
+  const usbLabel = (): string => usbName(ws);
+  const usbBusy = (): boolean => usbPending(ws);
+  const usbPressed = (): void => pressUsb(ws);
 
   const menuItems = (): MenuItem[] => {
     const items: MenuItem[] = [
@@ -71,6 +67,7 @@ export function TopBar(): JSX.Element {
         disabled: controlBlocked() !== undefined || usbBusy(),
       },
       { label: "Light or dark theme", onSelect: ws.toggleTheme },
+      { label: "Commands", onSelect: ws.openPalette },
     ];
     if (ws.displayClass() === "5") {
       items.push(
@@ -189,6 +186,17 @@ export function TopBar(): JSX.Element {
         >
           Inspector
         </Button>
+      </Show>
+      <Show when={!small()}>
+        <IconButton
+          variant="ghost"
+          label="Commands"
+          title={`Commands (${paletteShortcut()})`}
+          data-testid="open-commands"
+          onClick={ws.openPalette}
+        >
+          <CommandsIcon />
+        </IconButton>
       </Show>
       <Show
         when={small()}

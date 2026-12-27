@@ -58,6 +58,13 @@ export const SignalIcon = (): JSX.Element => (
   </Icon>
 );
 
+export const CommandsIcon = (): JSX.Element => (
+  <Icon class="size-4 flex-none fill-none stroke-current">
+    <circle cx="7" cy="7" r="4.6" stroke-width="1.5" />
+    <path d="M10.5 10.5L14 14" stroke-width="1.8" />
+  </Icon>
+);
+
 const TURN = { down: "", up: "rotate-180", left: "rotate-90", right: "-rotate-90" } as const;
 export type ChevronDirection = keyof typeof TURN;
 

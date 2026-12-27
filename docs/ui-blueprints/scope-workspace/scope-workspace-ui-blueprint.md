@@ -110,7 +110,7 @@ The design shows things that the API cannot deliver yet. Decide each with the le
 2. **What an agent measured.** `analysis.completed` carries neither channel nor time window, so the log can show the window only for `slice` (`agent.inspection_recorded`). Suggested: add optional `t_start_ns`, `t_end_ns`, and `channels`.
 3. **Captures made by Stop.** With `persist: false` they still appear in `GET /api/v1/captures` while they are in memory. Suggested: leave out captures that will not be saved, or mark them so that the UI can.
 
-Designed only in words so far: V1/V2 cursors, token dialog, command palette (`Ctrl+K`), and downloading a capture. Show the lead each one in the running UI.
+Designed only in words, and built without a drawing: V1/V2 cursors, token dialog, command palette (`Ctrl+K`), and downloading a capture (JSON tab). The lead looks at each one in the running UI at Gate 4B.
 
 ## 8. Changes to Earlier Plans
 

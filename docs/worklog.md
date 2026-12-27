@@ -788,3 +788,14 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Checks:** 363 unit tests; 121 browser tests in Chromium and Firefox; JS bundle 88 of 250 KB.
 - **Known limit:** at 320×568 with a tall banner, the form has no room until the banner is closed.
 - **Not tested:** real phones and their keyboards, Safari, screen readers, real hardware.
+
+---
+
+## Task `3.2.3` — Measure, Command Palette and Download (`2026-12-27`)
+
+- **Measure tab:** voltage, timing and digital edges, for the whole capture or from T1 to T2. The inputs come from each plugin's schema, so new measurement plugins appear by themselves. A result says what it measured (capture, channel, window, settings) and is marked when it no longer fits what is chosen.
+- **Command palette:** `Ctrl+K`, `Cmd+K`, or the magnifier in the top bar. It uses the same actions as the buttons; a command that cannot run says why.
+- **Download:** data (`.bin`) and description (`.json`) in the JSON tab, byte for byte as the daemon sends them. The open capture has a Files button in the list.
+- **Review** (independent, Opus): no blocker, 1 major and 14 minor points and 5 suggestions, all fixed. The major one: a held Enter in the palette also pressed the button behind it.
+- **Checks:** 422 unit tests; 139 browser tests in Chromium and Firefox; JS bundle 100 of 250 KB.
+- **Not tested:** real touch devices, Safari, Mac, screen readers, very large downloads. Downloading with a token has only unit tests.

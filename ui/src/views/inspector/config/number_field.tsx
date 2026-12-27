@@ -1,5 +1,11 @@
 import { batch, createSignal, createUniqueId, type JSX, Show } from "solid-js";
-import { type NumberBinding, parseNumber, roundTo, writeNumber } from "../../number_text";
+import {
+  limitProblem,
+  type NumberBinding,
+  parseNumber,
+  roundTo,
+  writeNumber,
+} from "../../number_text";
 import { CONTROL, Problem, Row } from "./fields";
 
 export interface NumberFieldProps {
@@ -8,12 +14,14 @@ export interface NumberFieldProps {
   readonly number: NumberBinding;
   /** Of the arrow keys; Shift takes ten. */
   readonly step: number;
-  readonly unit?: string;
+  readonly unit?: string | undefined;
   readonly placeholder?: string;
   /** What is wrong with a usable number. */
   readonly problem?: string | undefined;
   /** ID of a note beside the field, read with it. */
   readonly noteId?: string;
+  /** Where the arrow keys start while the field is empty, such as the default that it shows. */
+  readonly start?: number | undefined;
   /** Without the name in front, for a field that a row already names. */
   readonly bare?: boolean;
   readonly disabled?: boolean;
@@ -35,19 +43,25 @@ export function NumberField(props: NumberFieldProps): JSX.Element {
     const text = refused();
     if (text !== null) return text;
     const own = typed();
-    const written = writeNumber(value());
+    const { exact } = rule();
+    const written = writeNumber(value(), exact);
     // Not after a change from elsewhere (slider, plot, daemon).
     const parsed = own === null ? null : parseNumber(own, rule());
-    const same = parsed !== null && "value" in parsed && writeNumber(parsed.value) === written;
+    const same =
+      parsed !== null && "value" in parsed && writeNumber(parsed.value, exact) === written;
     return own !== null && same ? own : written;
   }
 
   function step(direction: number): void {
     const { rule, value, set } = props.number;
     const { min, max } = rule();
-    const next = roundTo((value() ?? min ?? 0) + direction * props.step, 1e-6);
+    const moved = (value() ?? props.start ?? min ?? 0) + direction * props.step;
+    const next = rule().exact ? Number(moved.toPrecision(12)) : roundTo(moved, 1e-6);
+    const clamped = Math.min(max ?? next, Math.max(min ?? next, next));
+    // A limit that is itself not allowed: the arrow stops in front of it.
+    if (limitProblem(clamped, rule()) !== null) return;
     setTyped(null);
-    set(Math.min(max ?? next, Math.max(min ?? next, next)));
+    set(clamped);
   }
 
   const refusal = (): string | undefined => {
@@ -57,8 +71,8 @@ export function NumberField(props: NumberFieldProps): JSX.Element {
   };
   /** The keyboard for decimals has no minus sign on some phones. */
   const keyboard = (): "numeric" | "decimal" | "text" => {
-    const { integer, min } = props.number.rule();
-    if (integer) return "numeric";
+    const { integer, min, exact } = props.number.rule();
+    if (integer) return exact && (min === undefined || min < 0) ? "text" : "numeric";
     return min !== undefined && min >= 0 ? "decimal" : "text";
   };
   const message = (): string | undefined => refusal() ?? props.problem;

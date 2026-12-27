@@ -1,6 +1,7 @@
 import { createMemo, type JSX, Show } from "solid-js";
 import { Button, FourState, StateMessage } from "../../ui-kit/index";
 import { useWorkspace } from "../workspace_model";
+import { DownloadPanel } from "./download_panel";
 import { TabBody } from "./tab_body";
 
 /** What the daemon sent: details of the capture on screen, or the active configuration. */
@@ -13,6 +14,7 @@ export function JsonTab(): JSX.Element {
   });
   return (
     <TabBody>
+      <DownloadPanel class="mb-3" />
       <FourState
         phase={text() !== null ? "data" : ws.online() ? "empty" : "loading"}
         loading="Loading"
