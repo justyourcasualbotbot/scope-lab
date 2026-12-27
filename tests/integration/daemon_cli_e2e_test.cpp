@@ -679,10 +679,11 @@ TEST_CASE("LAN mode needs TLS, a token and an allowed address",
 
   installed.set("transport", "allowed_cidrs", json::array({"10.0.0.0/8"}));
   Daemon daemon(installed, secret);
+  // Closed before the TLS handshake, so no error code can be sent.
   CHECK(cli({"status", "--url", "https://127.0.0.1:" + daemon.port(),
              "--ca-cert", cert.cert_path.string(), "--token", "lan-secret"},
             {})
-            .failed(1) == "ForbiddenCidr");
+            .failed(3) == "TlsFailed");
   // The local socket keeps working.
   CHECK(cli({"status", "--unix", installed.socket().string()}, {})
             .ok()

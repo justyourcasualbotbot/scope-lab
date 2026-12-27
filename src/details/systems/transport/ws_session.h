@@ -29,6 +29,8 @@ struct WsSessionConfig {
   std::uint32_t heartbeat_interval_s = 15;
   std::uint32_t heartbeat_timeout_s = 30;
   ClockNowFn clock_now;
+  // Holds this client's place among the TCP connections until the session ends.
+  std::shared_ptr<const void> connection_slot;
 };
 
 struct WsSessionCallbacks {

@@ -77,6 +77,9 @@ class AuthMiddleware {
   [[nodiscard]] ws::systems::transport::TransportMode mode() const noexcept;
   [[nodiscard]] std::uint16_t bound_http_port() const noexcept;
 
+  // Whether allowed_cidrs lets this TCP peer connect at all.
+  [[nodiscard]] bool peer_allowed(std::string_view remote_ip) const;
+
   // Updates the effective bound port once a listener binds an ephemeral port.
   void set_bound_http_port(std::uint16_t port);
 

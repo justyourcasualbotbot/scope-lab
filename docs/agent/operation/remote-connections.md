@@ -28,4 +28,5 @@ For an agent on a machine without the oscilloscope. Human setup guide: [Remote a
 | `ConnectionFailed` | tunnel or daemon down, wrong port |
 | `ConnectionLost`, `RequestTimeout` | tunnel broke during the request; see [Retries](workflow.md#retries) |
 | `TlsFailed` | certificate not trusted, or issued for another name |
-| `Unauthorized`, `ForbiddenOrigin`, `ForbiddenCidr` | daemon settings; the user has to fix them |
+| `TlsFailed` or `ConnectionLost` on every request | your address may be missing in `allowed_cidrs`; the user has to fix it |
+| `Unauthorized`, `ForbiddenOrigin` | daemon settings; the user has to fix them |

@@ -113,7 +113,7 @@ ui/tests/
 Run on every push/PR under `debug` and `dev-asan` (ASan+UBSan):
 - **Origin/Host validation:** Non-allowlisted `Host` or `Origin` headers rejected with `403 ForbiddenOrigin`.
 - **LAN fail-closed guardrails:** Daemon startup in `transport.mode = "lan"` fails fatally (`InvalidTransportConfig`) when `SCOPED_API_TOKEN` is unset, or when both `tls_enabled` and `behind_tls_proxy` are `false`.
-- **CIDR & Bearer auth:** Out-of-CIDR peers rejected with `403 ForbiddenCidr`; missing/wrong Bearer tokens rejected with `401 Unauthorized` (constant-time compare); expired or replayed `/ws/stream` tickets rejected with `401 InvalidWsTicket`.
+- **CIDR & Bearer auth:** Out-of-CIDR peers disconnected on accept, before TLS (`403 ForbiddenCidr` only on connections opened before the list changed); missing/wrong Bearer tokens rejected with `401 Unauthorized` (constant-time compare); expired or replayed `/ws/stream` tickets rejected with `401 InvalidWsTicket`.
 - **Path confinement:** `capture_id` values containing `../`, `/`, `\`, or NUL bytes rejected with `400 InvalidCaptureId` on envelope, analyze, and `/raw` endpoints.
 - **Body size limit:** Requests exceeding `max_request_body_bytes` rejected cleanly without exhausting memory.
 - **Deterministic parser fuzz/property corpus:** Malformed JSON command/config envelopes, truncated/corrupted binary `int16_t` WS frames, and noisy/corrupted UART/SPI/CAN bitstreams run under ASan+UBSan with zero crashes, leaks, or undefined behavior.

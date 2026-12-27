@@ -308,7 +308,7 @@ Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Ev
 | `BindFailed` | — | Fatal | Failed to bind HTTP/HTTPS listener or UDS path | Check permissions/existing socket and restart |
 | `Unauthorized` | `401` | Recoverable | Missing or invalid `Authorization: Bearer` token | Set `SCOPED_TOKEN` / `--token` or enter operator token in browser UI |
 | `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` upgrade ticket | Request a fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
-| `ForbiddenCidr` | `403` | Recoverable | Peer IP is outside configured `allowed_cidrs` | Connect from an allowed LAN/VPN subnet or update `allowed_cidrs` |
+| `ForbiddenCidr` | `403` | Recoverable | Peer IP is outside configured `allowed_cidrs` (only on a connection opened before the list changed; new ones are closed at once) | Connect from an allowed LAN/VPN subnet or update `allowed_cidrs` |
 | `ForbiddenOrigin` | `403` | Recoverable | Non-allowed `Host` or `Origin` header rejected | Access via configured loopback/LAN origin |
 | `BadRequest` | `400` / `405` | Recoverable | Malformed JSON body, missing query param, or body too large (`400`); HTTP method not allowed for the route (`405`) | Fix request payload per `docs/api_projection.md` |
 | `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation id (or same `request_id` for capture) |

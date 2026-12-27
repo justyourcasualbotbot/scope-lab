@@ -716,6 +716,14 @@ std::uint16_t AuthMiddleware::bound_http_port() const noexcept {
   return state_->bound_http_port;
 }
 
+bool AuthMiddleware::peer_allowed(std::string_view remote_ip) const {
+  if (state_ == nullptr) {
+    return false;
+  }
+  std::scoped_lock lk(state_->mutex);
+  return state_->check_cidr_locked(remote_ip).has_value();
+}
+
 void AuthMiddleware::set_bound_http_port(std::uint16_t port) {
   if (state_ == nullptr) {
     return;

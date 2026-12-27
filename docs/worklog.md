@@ -749,3 +749,15 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **API:** captures carry `save_failed: true` when they should have been saved but were not. `config.changed` (`target: "ui"`) is also sent when a refused `ui.json` is accepted again unchanged. Protected path: `acquisition` sets `save_failed` in `capture_store.cpp`.
 - **Known limits:** `GET /api/v1/ui-config` does not say that the file is refused, so a page opened then shows nothing. No event says that `user.config.json` is accepted again, so its banner stays until it is closed or the page reconnects. With `persist_captures: false`, a user's own Singles are not listed in Captures.
 - **Not checked:** real touch screens, a real display, screen readers, and waiting for a trigger with Cancel, because the simulator always triggers.
+
+---
+
+## Task `3.2.4` — Server Connections, Backlog 14, 17 and 27 (`2026-12-27`)
+
+- **One connection class:** TCP, TLS and the Unix socket share `http_connection.h` and `http_listener.h`; the two servers keep only what differs (TLS handshake, WebSocket upgrade, static files).
+- **Idle connections cannot block `scoped`:** at most 512 TCP connections, 64 per remote address, 128 on the Unix socket; 64 of the 512 are kept for loopback, so SSH tunnels still get in. The first request header must arrive within 10 s.
+- **Changed for users:** an address that is not in `allowed_cidrs` is disconnected at once instead of getting `403 ForbiddenCidr`. The log names the address and the reason. Taking a network off the list also closes its open WebSockets.
+- **Refused uploads** get the documented `400` instead of a broken connection, up to 16 MiB or 2 s beyond the limit.
+- **Checks:** 192 tests each in `debug`, `dev-asan` and `dev-tsan`; socket and stop tests 20 times under both sanitizers. An independent review (Opus) found 1 major and 2 minor points, all fixed.
+- **Known limit:** seven LAN machines, or one with several addresses, can still take all places that are open to the network. `allowed_cidrs` is the protection.
+- **Not tested:** a client on a second physical machine, a real reverse proxy.

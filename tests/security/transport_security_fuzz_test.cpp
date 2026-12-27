@@ -864,7 +864,7 @@ TEST_CASE("Security 4 & 5: Live Host, Origin, and allowed_cidrs guardrails",
     REQUIRE(send_plain_http(port, req).status == 200U);
   }
 
-  // 5b. Restrictive CIDR 10.0.0.0/8 rejects loopback 127.0.0.1 with 403
+  // 5b. Restrictive CIDR 10.0.0.0/8 turns loopback 127.0.0.1 away
   {
     TempTestDir tmp2("scope_lab_cidr_");
     ws::Bus bus2;
@@ -877,12 +877,14 @@ TEST_CASE("Security 4 & 5: Live Host, Origin, and allowed_cidrs guardrails",
     REQUIRE(sys2.initialize(tmp2.transport_cfg(), "{}").has_value());
     REQUIRE(sys2.start().has_value());
     const std::uint16_t p2 = sys2.endpoint_info().bound_http_port;
-    ClientHttpRequest req;
-    const auto rej = send_plain_http(p2, req);
-    REQUIRE(rej.status == 403U);
-    REQUIRE(nlohmann::json::parse(rej.body).at("code") == "ForbiddenCidr");
-    req.target = "/assets/app.js";  // Static files are not exempt.
-    REQUIRE(send_plain_http(p2, req).status == 403U);
+    // Closed as soon as it is accepted, before a request is read.
+    asio::io_context ioc;
+    tcp::socket sock(ioc);
+    sock.connect(tcp::endpoint(asio::ip::address_v4::loopback(), p2));
+    std::array<char, 1> byte{};
+    boost::system::error_code ec;
+    REQUIRE(asio::read(sock, asio::buffer(byte), ec) == 0U);
+    REQUIRE(ec == asio::error::eof);
     REQUIRE(sys2.stop().has_value());
   }
 }

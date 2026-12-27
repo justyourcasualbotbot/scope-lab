@@ -121,7 +121,7 @@ rm server-key.pem
 ```
 
 - `allowed_origins`: every address that clients use. Names and IP addresses that are not listed get `ForbiddenOrigin`.
-- `allowed_cidrs`: networks that may connect. Others get `ForbiddenCidr`. Leave it out to allow all.
+- `allowed_cidrs`: networks that may connect. Connections from others are closed at once. Leave it out to allow all.
 - If a reverse proxy handles HTTPS, set `"behind_tls_proxy": true` instead of the three `tls_` settings.
 
 **3. Set the token and start:**
@@ -162,6 +162,6 @@ A [profile](installation.md#connect-to-more-than-one-daemon) saves typing this e
 | `ConnectionFailed` | `scoped` or the tunnel is not running, or the address is wrong |
 | `Unauthorized` | `SCOPED_TOKEN` is missing or differs from the daemon's `SCOPED_API_TOKEN` |
 | `ForbiddenOrigin` | the address you use is not in `allowed_origins`, or another website tried to use `scoped` |
-| `ForbiddenCidr` | your network is not in `allowed_cidrs` |
+| connection closed at once (`TlsFailed` or `ConnectionLost`) | your address is not in `allowed_cidrs`, or too many connections are open; the daemon's log says which |
 | `TlsFailed` | the certificate is not trusted (`--ca-cert`), or does not contain the name you use |
 | `Refusing to send the token unencrypted` | use `https://` or an SSH tunnel |

@@ -5,6 +5,7 @@
 #include <sys/resource.h>
 #include <systems/acquisition/acquisition_system.h>
 #include <systems/acquisition/acquisition_types.h>
+#include <systems/config/config_types.h>
 #include <systems/hardware/hardware_system.h>
 #include <systems/hardware/hardware_types.h>
 #include <systems/transport/transport_system.h>
@@ -17,6 +18,7 @@
 #include <boost/asio/local/stream_protocol.hpp>
 #include <boost/asio/read.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/beast/core/buffers_to_string.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/websocket.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -24,6 +26,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -540,4 +543,78 @@ TEST_CASE("Resilience 6: live preview runs only while a client subscribes",
   read_frames(*first, 2);
   REQUIRE(transport->stop().has_value());
   CHECK(wait_for_state(hw::HardwareState::Idle));
+}
+
+TEST_CASE("Resilience 7: a WebSocket ends when allowed_cidrs drops its address",
+          "[security][transport]") {
+  namespace websocket = boost::beast::websocket;
+  namespace cfg = ws::systems::config;
+  CoreFixture core;
+  auto transport = core.start_transport();
+  const std::uint16_t port = transport->endpoint_info().bound_http_port;
+  asio::io_context ioc;
+  using Client = websocket::stream<tcp::socket>;
+  const auto connect = [&](const char* from) {
+    auto client = std::make_unique<Client>(ioc);
+    client->next_layer().open(tcp::v4());
+    client->next_layer().bind({asio::ip::make_address_v4(from), 0});
+    client->next_layer().connect(
+        tcp::endpoint(asio::ip::address_v4::loopback(), port));
+    client->handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+    boost::beast::flat_buffer hello;
+    client->read(hello);
+    return client;
+  };
+  auto kept = connect("127.0.0.1");
+  auto dropped = connect("127.0.0.2");
+
+  cfg::ConfigChanged change;
+  change.target = cfg::ConfigTarget::System;
+  change.system = "transport";
+  change.diffs.push_back(cfg::ConfigFieldDiff{
+      .system = "transport",
+      .field_path = "allowed_cidrs",
+      .old_value_json = "[]",
+      .new_value_json = R"(["127.0.0.1/32"])",
+      .requires_restart = false,
+  });
+  const auto published = core.bus.publish(std::move(change));
+  REQUIRE(published.has_value());
+
+  // Events may arrive first; the connection has to end.
+  bool ended = false;
+  boost::beast::flat_buffer buffer;
+  std::function<void()> read_on = [&]() {
+    dropped->async_read(buffer,
+                        [&](const boost::system::error_code& ec, std::size_t) {
+                          if (ec) {
+                            ended = true;
+                            return;
+                          }
+                          buffer.clear();
+                          read_on();
+                        });
+  };
+  read_on();
+  ioc.run_for(std::chrono::seconds(3));
+  CHECK(ended);
+  CHECK(wait_for(
+      [&]() { return transport->status_snapshot().active_ws_clients == 1U; }));
+
+  // The other client still gets its answers.
+  kept->text(true);
+  kept->write(asio::buffer(std::string(R"({"type":"ping","client_ts_ms":7})")));
+  bool answered = false;
+  for (int i = 0; i < 4 && !answered; ++i) {
+    boost::beast::flat_buffer reply;
+    kept->read(reply);
+    answered = boost::beast::buffers_to_string(reply.data()).contains("pong");
+  }
+  CHECK(answered);
+  if (!ended) {
+    dropped->next_layer().close();
+    ioc.restart();
+    ioc.run();
+  }
+  REQUIRE(transport->stop().has_value());
 }

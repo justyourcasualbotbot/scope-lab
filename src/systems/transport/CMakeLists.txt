@@ -37,7 +37,8 @@ target_link_libraries(ws-sys-transport
 scope_lab_apply_warnings(ws-sys-transport)
 
 if(BUILD_TESTING)
-  foreach(suite IN ITEMS security_fuzz resilience)
+  foreach(suite IN ITEMS security_fuzz resilience uploads connections
+                         refusals)
     add_executable(scope_lab_transport_${suite}_test
       "${CMAKE_SOURCE_DIR}/tests/security/transport_${suite}_test.cpp"
     )

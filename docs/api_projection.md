@@ -22,6 +22,14 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 
 The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser UI, and it skips the `Host`, `Origin`, and `allowed_cidrs` checks.
 
+### Network and connection limits
+- `allowed_cidrs` is checked when a TCP connection is accepted. A refused peer is closed at once, before TLS and without an HTTP answer. Every request is checked again, so a list changed while running gives `403 ForbiddenCidr` on a connection that is already open, and an open WebSocket from an address that is no longer allowed is closed.
+- Open connections: 512 over TCP (HTTP and WebSocket together), 64 per remote address, 128 on the Unix socket. A connection over a limit is closed at once. Loopback addresses have no per-address limit, and 64 of the 512 are kept for them, so an SSH tunnel still gets in. With `behind_tls_proxy` no address has a limit and nothing is kept.
+- Seven LAN machines, or one machine with several addresses, can still take all 448 places open to the network; `allowed_cidrs` is the protection against that.
+- Users behind a TCP passthrough proxy or a container bridge share one address, and so its 64 places, unless `behind_tls_proxy` is set.
+- `scoped` logs closed connections to stderr: each address and reason once a minute, with the number held back.
+- The first request header must arrive within 10 s of connecting, TLS handshake included. A body then has 30 s, and a kept connection may idle 30 s between requests.
+
 ### `Host` and `Origin`
 Both are checked on every TCP request, including static files and the WebSocket upgrade. A refused request gets `403 ForbiddenOrigin`.
 
@@ -52,7 +60,7 @@ Every response carries `X-Content-Type-Options: nosniff` and `Content-Security-P
 API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files are served as `font/woff2`.
 
 ### Request Body & Path Safety
-- Request bodies exceeding `max_request_body_bytes` (`1,048,576` B default) fail with `400 BadRequest` (or `413` mapped to `BadRequest`).
+- Request bodies exceeding `max_request_body_bytes` (`1,048,576` B default) fail with `400 BadRequest` (or `413` mapped to `BadRequest`). A too large `Content-Length` is answered before the body is read, and `Expect: 100-continue` gets `100 Continue` only when the body will be read. After refusing a request, `scoped` reads up to 16 MiB more for up to 2 s, so that the answer arrives. Larger or slower uploads can still see a reset.
 - Any `capture_id` containing `/`, `\`, `..`, or NUL fails fast with `400 InvalidCaptureId`; all file reads/writes are strictly confined inside `acquisition.data_dir`.
 - Every HTTP request accepts an optional `X-Correlation-Id` header (daemon generates one when omitted) and echoes it in response headers and error payloads.
 
@@ -332,7 +340,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `BindFailed` | — | Fatal | Failed to bind HTTP/HTTPS listener or UDS path | Check permissions/existing socket and restart |
 | `Unauthorized` | `401` | Recoverable | Missing or invalid `Authorization: Bearer` token | Set `SCOPED_TOKEN` / `--token` or sign in via browser auth modal |
 | `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` ticket | Request fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
-| `ForbiddenCidr` | `403` | Recoverable | Peer IP outside configured `allowed_cidrs` | Connect from allowed subnet or update `allowed_cidrs` |
+| `ForbiddenCidr` | `403` | Recoverable | Peer IP outside configured `allowed_cidrs` (only on a connection opened before the list changed; new ones are closed at once) | Connect from allowed subnet or update `allowed_cidrs` |
 | `ForbiddenOrigin` | `403` | Recoverable | Disallowed `Host` or `Origin` header | Access via configured loopback/LAN origin |
 | `BadRequest` | `400` / `405` | Recoverable | Malformed JSON body, missing query param, or body too large (`400`); HTTP method not allowed for the route (`405`) | Fix request payload per `schemas/api.schema.json` |
 | `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation ID (or same `request_id` for capture) |

@@ -760,9 +760,7 @@ Line savings are estimates from reading the code.
 **Code reduction**
 
 13. ~~**Capture config is parsed twice**~~ — **Resolved (`2026-12-25`):** One parser in `src/details/common/hardware_config_json.h` serves the REST layer, `AcquisitionSystem`, and the device profile enums. `config_override_json` stays JSON text, so `acquisition_types.h` remains self-contained.
-14. **TCP and UDS servers duplicate connection handling** (~200 L)
-    - **Location:** `HttpConnection` in `beast_server.cpp` and `UdsConnection` in `uds_server.cpp`, plus their accept and stop logic.
-    - **Trigger:** The next change to either server.
+14. ~~**TCP and UDS servers duplicate connection handling**~~ — **Resolved (`2026-12-27`):** Both servers use one connection class (`http_connection.h`) and one listener (`http_listener.h`).
 15. **Repeated system lifecycle code** (~400 L)
     - **Location:** `publish_event`, `HotConfigRejection`, start rollback, `infer_project_root_from_system_config`, and viewport slicing, copied across up to 5 systems.
     - **Trigger:** With item 3.
@@ -770,7 +768,7 @@ Line savings are estimates from reading the code.
 **Later phases**
 
 16. ~~**Static UI serving**~~ — **Resolved (`2026-12-26`):** A missing file below `/assets/` is `404`. Hashed assets are sent as `immutable`, other UI files as `no-cache`, API responses stay `no-store`. `.woff2` is served as `font/woff2`.
-17. **Oversized uploads can drop the connection** — The server closes with unread data, so some clients see a reset instead of the documented `400`. **Trigger:** Phase 3.
+17. ~~**Oversized uploads can drop the connection**~~ — **Resolved (`2026-12-27`):** After refusing a request the server reads the rest away (up to 16 MiB or 2 s) before closing, so the `400` arrives. Larger or slower uploads can still see a reset.
 18. **Capture buffer lifetime** — `CaptureBufferTarget` holds raw spans. After a bus timeout the driver could still write to a slab that was already released. Found by reading; not reproduced. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
 19. ~~**Error code derived from message text**~~ — **Resolved (`2026-12-25`):** `translate_hardware_error()` no longer reads the message. `AcquisitionSystem` validates `timeout_ms` itself, and the hardware code stays in `upstream_code`.
 
@@ -792,5 +790,5 @@ Line savings are estimates from reading the code.
 
 25. **License texts for the C++ libraries** — The package contains the license texts of the UI libraries and fonts, but none for the libraries linked into `scoped` and `scope-cli`, and the project itself has no `LICENSE`. **Trigger:** Before the first release.
 26. **Replacing a capture ID while it is being saved** — `CaptureStore` finds the record of a finished write by ID only, so a replaced capture could get the state of the old one. `scoped` never reuses IDs, so only direct callers can reach this. **Trigger:** The next change to the persistence worker.
-27. **No limit on idle connections** — Connections without a complete request are unlimited, and `allowed_cidrs` is checked only after a request arrived. With 1100 silent connections a request took 28 s and a capture could not be saved ("Too many open files"). Check the network when accepting, limit connections in total and per address, and shorten the wait for the first request. **Trigger:** Stage `3.2`, together with items 14 and 17 (same code).
+27. ~~**No limit on idle connections**~~ — **Resolved (`2026-12-27`):** `allowed_cidrs` is checked on accept, TCP and Unix socket connections are limited, and the first request header must arrive within 10 s. Limits are in `docs/api_projection.md`.
 
