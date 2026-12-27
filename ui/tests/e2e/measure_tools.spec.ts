@@ -50,11 +50,6 @@ type Analysis = {
 const analyze = async (daemon: Daemon, body: Record<string, unknown>): Promise<Analysis> =>
   (await daemon.api("POST", "/api/v1/analyze", body)) as Analysis;
 
-const noSidewaysScroll = async (page: Page): Promise<void> => {
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  expect(wide).toBeLessThanOrEqual(0);
-};
-
 test("Single, then Measure shows the daemon's numbers, also from T1 to T2", async ({
   page,
   daemon,
@@ -202,44 +197,6 @@ test("a capture that is only in memory downloads too", async ({ page, daemon }) 
     inspector(page).getByRole("button", { name: "Data (.bin)" }).click(),
   ]);
   expect((await saved(download)).length).toBeGreaterThan(100);
-});
-
-test("inputs and the result survive every display class", async ({ page, daemon }) => {
-  await appPage(daemon).openCapture(page);
-  await openTab(page, "Measure");
-  await inspector(page)
-    .getByRole("radio", { name: /timing_edges/ })
-    .check();
-  await page.getByTestId("measure-more").locator("summary").click();
-  const threshold = inspector(page).getByLabel("Threshold", { exact: true });
-  await threshold.fill("0.1");
-  await measureButton(page).click();
-  await expect(result(page)).toBeVisible();
-
-  for (const [width, height, shape] of [
-    [1000, 700, "3a"],
-    [820, 1180, "3b"],
-    [390, 800, "4"],
-    [844, 390, "5"],
-    [320, 640, "4"],
-    [1600, 900, "1"],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    // The page lays itself out a moment after the window changed.
-    await expect(page.locator(".scope-workspace")).toHaveAttribute("data-class", shape);
-    const opener = page.locator("[data-opens-inspector]");
-    if ((await opener.isVisible()) && (await opener.getAttribute("aria-expanded")) === "false") {
-      await opener.click();
-    }
-    await expect(threshold, `${width}`).toHaveValue("0.1");
-    await expect(result(page)).toBeVisible();
-    await expect(result(page)).not.toContainText("Outdated");
-    await noSidewaysScroll(page);
-    // The last tab is reached by scrolling inside the tab row.
-    await openTab(page, "JSON");
-    await openTab(page, "Measure");
-    await noSidewaysScroll(page);
-  }
 });
 
 test("a held Enter in the palette presses nothing behind it", async ({ page, daemon }) => {

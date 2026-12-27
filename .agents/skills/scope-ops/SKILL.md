@@ -13,7 +13,7 @@ whenToUse: When a task needs a real or simulated signal measured, a capture take
 ## Principles
 
 1. **Measure, do not read samples.** `analyze` first, a narrow `slice` second, `export` plus code for anything larger.
-2. **Leave the bench as it is.** Use `capture --set` for one capture. Use `config --set` only when the user wants a lasting change.
+2. **Leave the bench as it is.** Use `capture --set` for one capture. Use `config --set` only when the user wants the oscilloscope itself changed; that holds for everyone, until `scoped` restarts.
 3. **Respect people.** Do not use `lock release-admin` or `hardware release` unless asked.
 4. **Never repeat a lost capture blindly.** Repeat it with its `request_id`.
 

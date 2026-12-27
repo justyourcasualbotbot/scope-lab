@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +31,8 @@ export interface Daemon {
   readonly url: string;
   /** Holds the config copy, the captures, and the socket. */
   readonly dir: string;
+  /** What `scoped` has written since it was first started. */
+  log(): string;
   /** Calls the HTTP API and returns the JSON body; an error status throws. */
   api(method: "GET" | "POST" | "PUT", route: string, body?: unknown): Promise<unknown>;
   /** Changes a setting that needs a restart, so that pages show the "Restart needed" banner. */
@@ -55,6 +58,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   const configDir = path.join(dir, "config");
   let child: ChildProcess | null = null;
   let url = "";
+  let written = "";
 
   const cleanUp = (): void => {
     child?.kill("SIGKILL");
@@ -77,6 +81,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       stdio: ["ignore", "pipe", "pipe"],
     });
     child = started;
+    for (const stream of [started.stdout, started.stderr]) {
+      stream?.on("data", (chunk: Buffer) => {
+        written = (written + chunk.toString()).slice(-20_000);
+      });
+    }
     url = await addressOf(started);
     await enableAllChannels();
   }
@@ -96,18 +105,21 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
 
   async function api(method: string, route: string, body?: unknown): Promise<unknown> {
     const token = options.env?.["SCOPED_API_TOKEN"];
-    const response = await fetch(`${url}${route}`, {
-      method,
-      headers: {
-        "content-type": "application/json",
-        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    if (!response.ok) {
-      throw new Error(`${method} ${route}: ${response.status} ${await response.text()}`);
+    // With native TLS the Unix socket is used: it needs neither the certificate nor the token.
+    const target = url.startsWith("https:")
+      ? { socketPath: path.join(dir, "s"), path: route }
+      : new URL(route, url);
+    const sent = body === undefined ? undefined : JSON.stringify(body);
+    const headers = {
+      "content-type": "application/json",
+      ...(sent === undefined ? {} : { "content-length": Buffer.byteLength(sent) }),
+      ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    };
+    const { status, text } = await send(target, method, headers, sent);
+    if (status >= 400) {
+      throw new Error(`${method} ${route}: ${status} ${text}`);
     }
-    return response.json();
+    return JSON.parse(text);
   }
 
   /** 4 analog channels and 16 digital pins. `scoped` forgets this when it restarts. */
@@ -167,12 +179,39 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       return url;
     },
     dir,
+    log: () => written,
     api,
     needRestart,
     stop,
     start: launch,
     dispose,
   };
+}
+
+/** One request, on a connection of its own. */
+function send(
+  target: URL | { readonly socketPath: string; readonly path: string },
+  method: string,
+  headers: Record<string, string | number>,
+  body: string | undefined,
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const answer = (response: IncomingMessage): void => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => {
+        text += chunk;
+      });
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, text }));
+    };
+    const options = { method, headers, agent: false } as const;
+    const request =
+      target instanceof URL
+        ? httpRequest(target, options, answer)
+        : httpRequest({ ...target, ...options }, answer);
+    request.on("error", reject);
+    request.end(body);
+  });
 }
 
 /** The address that the daemon prints once it listens. */

@@ -519,6 +519,29 @@ describe("Release USB", () => {
     expect(text(".scope-banners")).toContain("USB released.");
     expect(hasButton("Acquire USB", ".scope-banners")).toBe(true);
   });
+
+  it("offers Acquire USB to nobody while someone else is in control", async () => {
+    await open();
+    page.daemon.routes["POST /api/v1/hardware/release"] = () => ({
+      body: { hardware_state: "released", released: true, message: "" },
+    });
+    await press("Release USB", "header");
+    await press("Release USB", "dialog");
+    const banner = (): HTMLButtonElement => button("Acquire USB", ".scope-banners");
+    expect(banner().disabled).toBe(false);
+
+    page.sockets.current.event("lease.changed", lease("someone"));
+    await settle();
+    const top = button("Acquire USB", "header");
+    expect(banner().disabled).toBe(true);
+    expect(top.disabled).toBe(true);
+    expect(banner().title).toBe("Someone else is in control");
+    expect(banner().title).toBe(top.title);
+
+    page.sockets.current.event("lease.changed", { lease: { mode: "observe" } });
+    await settle();
+    expect(banner().disabled).toBe(false);
+  });
 });
 
 describe("resizing", () => {

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { type AppState, describeError, type Notice, type RejectedSetting } from "../state/index";
 import { Banner, Button } from "../ui-kit/index";
+import { controlReason } from "./commands";
 import { formatClock, formatCountdown } from "./format";
 import { describeFrozen, type Problem, problemFromError } from "./problems";
 import { useWorkspace, type WorkspaceModel } from "./workspace_model";
@@ -94,6 +95,7 @@ function collectProblems(ws: WorkspaceModel, dismissedSettings: () => string): P
         label: "Acquire USB",
         run: () => void ws.acquireUsb(),
         busy: app.pending.isPending("usb_acquire"),
+        blocked: controlReason(ws),
       },
     });
   }
@@ -235,7 +237,12 @@ function ProblemAction(props: { readonly problem: Problem }): JSX.Element {
   return (
     <Show when={props.problem.action}>
       {(action) => (
-        <Button busy={action().busy} onClick={() => action().run()}>
+        <Button
+          busy={action().busy}
+          disabled={action().blocked !== undefined}
+          title={action().blocked}
+          onClick={() => action().run()}
+        >
           {action().label}
         </Button>
       )}

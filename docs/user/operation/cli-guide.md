@@ -55,7 +55,7 @@ scope-cli config \
   --set trigger.source=B --set trigger.threshold_v=1.2
 ```
 
-To save and restore a complete configuration:
+A restart of `scoped` brings back the built-in settings. To save a complete configuration and restore it:
 
 ```bash
 scope-cli config > my-setup.json

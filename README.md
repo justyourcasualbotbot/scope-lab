@@ -4,7 +4,7 @@ Offline-buildable C++23 PicoScope 5444D MSO mixed-signal oscilloscope daemon (`s
 
 > **Work in progress:** `scope-lab` is still being built and is not ready for general use. There are no releases, it works with a simulated oscilloscope only, and anything may change.
 >
-> **Project Status:** The `scoped` daemon and the `scope-cli` client work with simulated hardware: capture, measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`), HTTP/WebSocket/Unix-socket API, and remote access. The browser UI and the PicoScope 5444D MSO driver come next.
+> **Project Status:** The `scoped` daemon, its browser UI and the `scope-cli` client work with simulated hardware: live view, captures, measurement plugins (`basic_voltage`, `timing_edges`, `gpio_events`), HTTP/WebSocket/Unix-socket API, and remote access. The PicoScope 5444D MSO driver comes next.
 >
 > **Try it:** build with `scripts/build.sh debug`, start `build/debug/scoped --driver mock`, then run `build/debug/scope-cli capture`. The [Overview](docs/user/getting-started/overview.md) explains the parts and shows a first session.
 
@@ -21,7 +21,7 @@ End users and their AI agents do **not** need Docker, Node.js, CMake, `$WS_ROOT`
 `scripts/package_release.sh` builds a standalone Linux tarball (`scope-lab-vX.Y.Z-linux-x86_64.tar.gz`) that bundles:
 
 - `scoped` daemon and `scope-cli` (with `scope` symlink)
-- The pre-built browser UI, which `scoped` serves itself (still being built)
+- The pre-built browser UI, which `scoped` serves itself ([guide](docs/user/operation/web-ui-guide.md))
 - Default configs and the `ps5444d_mso.json` profile
 - `scoped.service` (optional systemd unit); the USB udev rule `99-picoscope.rules` follows at `v0.3.0`
 - `skills/scope-ops/` (drop-in skill folder for AI agents)
@@ -71,7 +71,7 @@ scripts/generate_ui.sh                              # generates TypeScript wire 
 scripts/lint_ui.sh                                  # dependency & path checks + Biome formatting/linting + TypeScript typecheck
 scripts/test_ui.sh [e2e]                            # UI unit/component tests (Vitest); pass `e2e` for browser end-to-end tests (Playwright)
 scripts/build_ui.sh                                 # generates types, typechecks, and builds production UI -> ui/dist/ (<= 250 KB gzipped JS)
-scripts/dev_ui.sh                                   # claims port 20710 via portmap and starts the Vite HMR placeholder scaffold
+scripts/dev_ui.sh                                   # claims port 20710 via portmap and starts the Vite dev server
 
 # Local CI check (matches .github/workflows/ci.yml)
 scripts/ci.sh [fast|deep]                           # fast (quick build/lint/test suite, default) | deep (full cross-compiler, benchmark & E2E suite)

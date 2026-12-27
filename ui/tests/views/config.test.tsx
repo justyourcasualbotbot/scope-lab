@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { apiError, type Call, deferred } from "../contract/fakes";
-import { button, hasButton, plot, press, setSize, settle, text, wait } from "./app_page";
+import { button, hasButton, plot, press, settle, text, wait } from "./app_page";
 import {
   APPLY,
   applied,
@@ -182,24 +182,6 @@ describe("draft", () => {
     expect(asks()).toBe(true);
     await press("Discard", ".scope-unsaved");
     expect(asks()).toBe(false);
-  });
-
-  it("survives other tabs and display classes", async () => {
-    await open();
-    await choose("Channel A range", 5000);
-    await press("Captures");
-    expect(barShown()).toBe(true);
-    for (const size of [
-      [390, 800],
-      [800, 480],
-      [1600, 900],
-    ] as const) {
-      setSize(size[0], size[1]);
-      await settle();
-      expect(barShown()).toBe(true);
-    }
-    await press("HW Config");
-    expect(control<HTMLSelectElement>("Channel A range").value).toBe("5000");
   });
 
   it("applies on Enter in a field, and does not discard on Escape", async () => {

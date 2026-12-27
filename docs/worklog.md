@@ -799,3 +799,15 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Review** (independent, Opus): no blocker, 1 major and 14 minor points and 5 suggestions, all fixed. The major one: a held Enter in the palette also pressed the button behind it.
 - **Checks:** 422 unit tests; 139 browser tests in Chromium and Firefox; JS bundle 100 of 250 KB.
 - **Not tested:** real touch devices, Safari, Mac, screen readers, very large downloads. Downloading with a token has only unit tests.
+
+---
+
+## Task `3.2.5` — Browser Test Matrix, LAN/TLS and Guides (`2026-12-27`)
+
+- **Browser tests** now cover every display class at its smallest and largest size on `/` and `/captures/:id`, the walk through all classes with cursors, zoom and unsaved changes, LAN with TLS, token and WebSocket ticket, a TLS proxy, two users with the lock, restart of `scoped`, bad addresses, USB release, slow connections, contrast in both themes, and the first render. Duplicate tests were removed.
+- **Guides:** [Web UI Guide](user/operation/web-ui-guide.md) and [Troubleshooting](user/operation/troubleshooting.md). Checklist for Gate 4: `tests/stage_3_2_user_test.md`.
+- **Two product bugs found and fixed:** Acquire USB in the banner could be pressed while someone else held Manual; placeholder text was too pale in the light theme.
+- **Review** (independent, Opus): no blocker, 6 major and 10 minor points, all fixed. Several tests could not fail; each was then shown to fail with that part of the UI broken.
+- **Found, not solved here:** backlog items 31 (refused requests are not logged) and 32 (settings are lost at a restart). Open for the lead: `scoped` lets anyone release the USB connection while someone else holds Manual.
+- **Checks:** 418 unit tests; 161 browser tests in Chromium and Firefox in 232 s; JS bundle 100 of 250 KB.
+- **Not tested:** waiting for a trigger and Cancel (the simulator always triggers), a second physical machine, a real reverse proxy, real touch devices, Safari, screen readers. The browser tests have not run on GitHub yet; they do so at the pull request to `main`.

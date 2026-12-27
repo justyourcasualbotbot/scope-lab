@@ -247,26 +247,6 @@ test("a bad combination is shown before Apply", async ({ page, daemon }) => {
   await expect(rate).toHaveValue(String(initial.sample_rate_hz));
 });
 
-test("edits survive every display class", async ({ page, daemon }) => {
-  await openManual(page, daemon);
-  await range(page).selectOption("5000");
-  for (const [width, height] of [
-    [700, 900],
-    [390, 800],
-    [800, 480],
-    [1100, 750],
-    [1400, 800],
-  ] as const) {
-    await page.setViewportSize({ width, height });
-    // Also without the inspector.
-    await expect(bar(page)).toBeInViewport();
-    await expect(apply(page)).toBeEnabled();
-  }
-  await expect(range(page)).toHaveValue("5000");
-  await page.getByRole("button", { name: "Hide inspector" }).click();
-  await expect(apply(page)).toBeInViewport();
-});
-
 test("every control of the form is reached by keyboard", async ({ page, daemon }) => {
   await openManual(page, daemon);
   const panel = page.getByRole("tabpanel");

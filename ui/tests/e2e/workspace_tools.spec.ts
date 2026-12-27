@@ -59,7 +59,7 @@ test("zooming by wheel and buttons loads more detail", async ({ page, daemon }) 
   await expect(page.getByText("details did not load")).toHaveCount(0);
 });
 
-test("cursors can be dragged and moved by keys, and survive resizing", async ({ page, daemon }) => {
+test("cursors can be dragged and moved by keys", async ({ page, daemon }) => {
   await appPage(daemon).openCapture(page);
   await viewBar(page).getByRole("button", { name: "T1 T2" }).click();
   await viewBar(page).getByRole("button", { name: "V1 V2" }).click();
@@ -91,23 +91,6 @@ test("cursors can be dragged and moved by keys, and survive resizing", async ({ 
   const moved = await valueNow(t1);
   await page.keyboard.press("Shift+ArrowLeft");
   await expect.poll(() => valueNow(t1)).toBeLessThan(moved);
-
-  const unzoomed = await division(page).textContent();
-  await viewBar(page).getByRole("button", { name: "Zoom in" }).click();
-  await expect(division(page)).not.toHaveText(unzoomed ?? "");
-  const kept = [await valueNow(t1), await valueNow(v1)];
-  const zoomed = await division(page).textContent();
-  for (const size of [
-    { width: 700, height: 900 },
-    { width: 390, height: 800 },
-    { width: 800, height: 480 },
-    { width: 1400, height: 800 },
-  ]) {
-    await page.setViewportSize(size);
-    await expect(v1).toHaveAttribute("aria-valuenow", String(kept[1]));
-    await expect(t1).toHaveAttribute("aria-valuenow", String(kept[0]));
-  }
-  await expect(division(page)).toHaveText(zoomed ?? "");
 });
 
 test("the Agent view draws what an agent gets", async ({ page, daemon }) => {

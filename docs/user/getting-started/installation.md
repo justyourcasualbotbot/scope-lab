@@ -15,7 +15,7 @@ cd scope-lab-v0.1.0-linux-x86_64
 ./install.sh --user
 ```
 
-The package includes the browser UI, which `scoped` serves itself. It is still being built.
+The package includes the browser page, which `scoped` serves itself: see the [Web UI Guide](../operation/web-ui-guide.md).
 
 | Command | Installs | Where |
 |---|---|---|
@@ -75,7 +75,7 @@ Logs: `journalctl --user -u scoped`, or `journalctl -u scoped`.
 
 ## Settings
 
-Put your settings in `config/user.config.json` below the installation: `~/.local/share/scope-lab/` or `/usr/local/share/scope-lab/`. Upgrades keep this file.
+Put your settings in `config/user.config.json` below the installation: `~/.local/share/scope-lab/` or `/usr/local/share/scope-lab/`. Upgrades keep this file. These are settings of the program; the channel, trigger and time settings of the oscilloscope are not among them and are [lost on restart](../operation/web-ui-guide.md#settings).
 
 ```json
 {

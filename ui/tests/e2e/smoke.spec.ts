@@ -91,3 +91,18 @@ test("run, stop, and a daemon restart without a reload", async ({ page, daemon }
   expect(await page.evaluate(() => "notReloaded" in window)).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("the first render takes less than 2 s", async ({ page, daemon }) => {
+  await page.goto(daemon.url);
+  // The page's own clock starts with the navigation.
+  const shownAt = await page.waitForFunction(() => {
+    const seen = [...document.querySelectorAll("*")].some(
+      (element) =>
+        element.textContent === "No signal yet" &&
+        // In the page is not enough: it has to be on screen.
+        element.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+    );
+    return seen ? performance.now() : null;
+  });
+  expect(await shownAt.jsonValue()).toBeLessThan(2000);
+});

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { appPage, status } from "./support/app_plot_page";
+import { appPage } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
 import { showOneBanner } from "./support/banners";
 
@@ -24,11 +24,90 @@ const SIZES = [
 /** What a browser writes itself when a request or a socket fails. */
 const FAILED_REQUEST = /Failed to load resource|WebSocket connection to|establish a connection/;
 
+const CONTROLS = "button, input, select, textarea, summary, a[href]";
+
+const TOP = ["Run|Stop", "Single", "Observe", "Manual"];
+const FILTERS = ["MSO", "Analog", "Digital"];
+const VIEW = ["Full", "Agent view", "T1 T2", "V1 V2", "Zoom out", "Zoom in", "Fit"];
+const WIDE = [
+  ...TOP,
+  ...FILTERS,
+  ...VIEW,
+  "Release USB",
+  "Commands",
+  "Light or dark theme",
+  "Copy",
+];
+const SEAM = ["Resize inspector", "Hide inspector"];
+const MENU = ["Release USB", "Light or dark theme", "Commands", "Copy readings"];
+const TABS = ["HW Config", "Measure", "Captures", "Agent Log", "JSON"];
+
+/** What each display class must offer: on the page, or in the `…` menu. */
+const REQUIRED = {
+  "1": { page: [...WIDE, ...SEAM], menu: [] },
+  "2": { page: [...WIDE, ...SEAM], menu: [] },
+  "3a": { page: [...WIDE, "Inspector"], menu: [] },
+  "3b": { page: [...WIDE, ...SEAM], menu: [] },
+  "4": {
+    page: [...TOP, ...FILTERS, ...VIEW, "More", "Fill the screen with the waveform", ...SEAM],
+    menu: MENU,
+  },
+  // Held sideways there is no view bar. The signal filters are on the page only where it is wide.
+  "5": {
+    page: [...TOP, "More", "Inspector"],
+    menu: [
+      ...MENU,
+      ...["Show MSO", "Show Analog", "Show Digital", "Switch to Manual"],
+      ...["Zoom in", "Zoom out", "Fit the whole capture"],
+      ...["Cursors T1 T2", "Cursors V1 V2", "Agent view"],
+    ],
+  },
+} as const;
+
+/** Those of `names` that no control on screen has, or only one that is covered. */
+const unusable = (page: Page, names: readonly string[]): Promise<string[]> =>
+  page.evaluate((wanted) => {
+    const usable = (control: HTMLElement): boolean => {
+      if (!control.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+        return false;
+      }
+      // The row of tabs scrolls sideways where it is narrow.
+      if (control.role === "tab") control.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const box = control.getBoundingClientRect();
+      // The pill lies over the middle of the resize line.
+      const line = control.role === "separator";
+      const x = box.left + box.width / (line && box.width > box.height ? 4 : 2);
+      const y = box.top + box.height / (line && box.height > box.width ? 4 : 2);
+      return control.contains(document.elementFromPoint(x, y));
+    };
+    const controls = [
+      ...document.querySelectorAll<HTMLElement>("button, [role=tab], [role=separator]"),
+    ];
+    return wanted.filter((name) => {
+      const labels = name.split("|");
+      return !controls.some((control) => {
+        const label = control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "";
+        // Manual shows the countdown behind its name.
+        const named = labels.includes(label) || (name === "Manual" && label.startsWith(name));
+        return named && usable(control);
+      });
+    });
+  }, names);
+
+/** Whether the plot itself is what lies in its middle. */
+const plotCovered = (page: Page): Promise<boolean> =>
+  page.evaluate(() => {
+    const plot = document.querySelector("[data-scope-plot]") as HTMLElement;
+    const box = plot.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return !plot.contains(hit);
+  });
+
 /**
- * What is wrong with the layout on screen, in words. `buttons` limits which buttons must be
- * clickable: an open drawer covers the plot and what is below it.
+ * What is wrong with the layout on screen, in words. `controls` limits what must be usable: an
+ * open drawer covers the plot and what is below it.
  */
-const faults = (page: Page, buttons: string): Promise<string[]> =>
+const faults = (page: Page, controls: string): Promise<string[]> =>
   page.evaluate((scope) => {
     const found: string[] = [];
     const workspace = document.querySelector(".scope-workspace") as HTMLElement;
@@ -37,33 +116,63 @@ const faults = (page: Page, buttons: string): Promise<string[]> =>
       if (extra > 0) found.push(`${extra} px wider than the window`);
     }
     // Not what is inside closed details, such as the Copy button of a banner.
-    const onScreen = [...document.querySelectorAll<HTMLElement>(scope)].filter((button) =>
-      button.checkVisibility({ visibilityProperty: true }),
+    const onScreen = [...document.querySelectorAll<HTMLElement>(scope)].filter((control) =>
+      control.checkVisibility({ visibilityProperty: true }),
     );
-    for (const button of onScreen) {
-      const box = button.getBoundingClientRect();
-      if (box.width === 0) continue;
-      const x = box.left + box.width / 2;
-      const y = box.top + box.height / 2;
-      // What is scrolled out of a scrolling area can be scrolled into it.
-      let scrolledOut = false;
-      for (let area = button.parentElement; area !== null; area = area.parentElement) {
+    const nameOf = (control: HTMLElement): string =>
+      control.getAttribute("aria-label") ??
+      (control.textContent || control.closest("label")?.textContent || control.tagName);
+    /** Whether a part of a scrolling area around the control hides it. */
+    const scrolledOut = (control: HTMLElement, box: DOMRect): boolean => {
+      for (let area = control.parentElement; area !== null; area = area.parentElement) {
         const style = getComputedStyle(area);
         if (/auto|scroll/.test(`${style.overflowX} ${style.overflowY}`)) {
           const view = area.getBoundingClientRect();
-          scrolledOut ||= x < view.left || x > view.right || y < view.top || y > view.bottom;
+          const cut = Math.max(
+            view.left - box.left,
+            box.right - view.right,
+            view.top - box.top,
+            box.bottom - view.bottom,
+          );
+          if (cut > 1) return true;
         }
       }
-      // A tab has to work up to its top edge too: the seam's pill lies right above the tabs.
-      const heights = button.role === "tab" ? [y, box.top + 1] : [y];
-      if (!scrolledOut && !heights.every((h) => button.contains(document.elementFromPoint(x, h)))) {
-        const name = button.getAttribute("aria-label") ?? button.textContent;
-        found.push(`"${name}" cannot be clicked`);
+      return false;
+    };
+    for (const control of onScreen) {
+      let box = control.getBoundingClientRect();
+      if (box.width === 0) continue;
+      let x = box.left + box.width / 2;
+      let y = box.top + box.height / 2;
+      const scrolled = scrolledOut(control, box);
+      if (scrolled) {
+        // It has to be possible to scroll it into its area.
+        control.scrollIntoView({ block: "center", inline: "center" });
+        box = control.getBoundingClientRect();
+        x = box.left + box.width / 2;
+        y = box.top + box.height / 2;
       }
+      // A tab has to work up to its top edge too: the seam's pill lies right above the tabs.
+      const heights = control.role === "tab" ? [y, box.top + 1] : [y];
+      const reached = (h: number): boolean => {
+        const hit = document.elementFromPoint(x, h);
+        return control.contains(hit) || (control.closest("label")?.contains(hit) ?? false);
+      };
+      if (!heights.every(reached)) found.push(`"${nameOf(control)}" cannot be used`);
+      if (scrolled) {
+        for (let area = control.parentElement; area !== null; area = area.parentElement) {
+          area.scrollTo(0, 0);
+        }
+      }
+    }
+    for (const panel of document.querySelectorAll("[role=tabpanel], [data-tab-body]")) {
+      const extra = panel.scrollWidth - panel.clientWidth;
+      if (panel.checkVisibility() && extra > 0) found.push(`panel ${extra} px wider than its box`);
     }
     // Phones get large controls by their size alone, without a touch screen.
     const phone = /[45]/.test(workspace.dataset["class"] ?? "");
-    for (const button of phone ? onScreen : []) {
+    const buttons = onScreen.filter((control) => control.tagName === "BUTTON");
+    for (const button of phone ? buttons : []) {
       const { width, height } = button.getBoundingClientRect();
       const name = button.getAttribute("aria-label") ?? button.textContent ?? "";
       // The pills are small on purpose, with a larger area around them: see `smoke.spec.ts`.
@@ -86,56 +195,119 @@ const faults = (page: Page, buttons: string): Promise<string[]> =>
       }
     }
     return found;
-  }, buttons);
+  }, controls);
 
-test("every size can be used, also after resizing into it", async ({ page, daemon }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(String(error)));
-  page.on("console", (message) => {
-    if (message.type() === "error" && !FAILED_REQUEST.test(message.text())) {
-      errors.push(message.text());
-    }
-  });
-  await page.setViewportSize({ width: 1600, height: 900 });
-  await appPage(daemon).openLive(page);
-  // A banner takes height from everything below it, so every size is checked with one.
-  await showOneBanner(page, daemon);
-  const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const problems: string[] = [];
+/** Two display frames, so that the plot has followed. */
+const settled = (page: Page): Promise<unknown> =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
 
-  for (const [displayClass, width, height] of SIZES) {
-    const size = `class ${displayClass}, ${width} x ${height}`;
-    await page.setViewportSize({ width, height });
-    await expect(page.locator(".scope-workspace")).toHaveAttribute("data-class", displayClass);
-    // Two display frames, so that the plot has followed.
-    await page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
-    const check = async (state: string, buttons = "button"): Promise<void> => {
-      problems.push(...(await faults(page, buttons)).map((fault) => `${size}${state}: ${fault}`));
-    };
-    await check("");
-    if (displayClass === "3a" || displayClass === "5") {
-      await button("Inspector").click();
-      // The drawer starts below the top bar, which stays usable, its menu too.
-      await check(", drawer open", 'header button, [aria-label="Inspector"] button');
-      if (displayClass === "5" && problems.length === 0) {
-        await button("More").click();
-        await check(", drawer and menu open", '[role="menu"] button');
+async function resize(page: Page, displayClass: string, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await expect(page.locator(".scope-workspace")).toHaveAttribute("data-class", displayClass);
+  await settled(page);
+}
+
+for (const route of ["/", "/captures/:id"]) {
+  test(`every size can be used on ${route}, also after resizing into it`, async ({
+    page,
+    daemon,
+  }) => {
+    test.slow();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    page.on("console", (message) => {
+      if (message.type() === "error" && !FAILED_REQUEST.test(message.text())) {
+        errors.push(message.text());
+      }
+    });
+    await page.setViewportSize({ width: 1600, height: 900 });
+    if (route === "/") await appPage(daemon).openLive(page);
+    else await appPage(daemon).openCapture(page);
+    // A banner takes height from everything below it, so every size is checked with one.
+    await showOneBanner(page, daemon);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const problems: string[] = [];
+
+    for (const [displayClass, width, height] of SIZES) {
+      const size = `class ${displayClass}, ${width} x ${height}`;
+      await resize(page, displayClass, width, height);
+      const report = (state: string, found: string[]): void => {
+        problems.push(...found.map((fault) => `${size}${state}: ${fault}`));
+      };
+      const check = async (state: string, controls = CONTROLS): Promise<void> => {
+        report(state, await faults(page, controls));
+      };
+      const required = REQUIRED[displayClass];
+      await check("");
+      report(", missing or covered", await unusable(page, required.page));
+      if (await plotCovered(page)) report("", ["the plot is covered"]);
+      if (displayClass !== "5") {
+        const chips = page.getByRole("region", { name: "Readings" }).getByRole("listitem");
+        await expect(chips, size).toHaveCount(4);
+        for (const chip of await chips.all()) await expect(chip, size).toBeInViewport();
+      }
+      if (required.menu.length > 0) {
+        await button("More").click({ timeout: 2000 });
+        await check(", menu open", '[role="menu"] button');
+        const items = await page.locator('[role="menu"] button').allTextContents();
+        const missing = required.menu.filter(
+          (name) => !items.some((item) => item.startsWith(name)),
+        );
+        report(", not in the menu", missing);
         await button("More").click();
       }
-      await button("Close inspector").click();
-    } else if (problems.length === 0) {
-      // Hidden and shown again: the button for that must be reachable both ways.
-      await button("Hide inspector").click({ timeout: 2000 });
-      await check(", inspector hidden");
-      await button("Show inspector").click({ timeout: 2000 });
+      if (displayClass === "3a" || displayClass === "5") {
+        await button("Inspector").click({ timeout: 2000 });
+        // The drawer starts below the top bar, which stays usable.
+        const inDrawer = `header button, :is([aria-label="Inspector"]) :is(${CONTROLS})`;
+        await check(", drawer open", inDrawer);
+        report(", drawer open, missing or covered", await unusable(page, TABS));
+        await button("Close inspector").click();
+      } else if (problems.length === 0) {
+        report(", missing or covered", await unusable(page, TABS));
+        // Hidden and shown again: the button for that must be reachable both ways.
+        await button("Hide inspector").click({ timeout: 2000 });
+        await check(", inspector hidden");
+        if (await plotCovered(page)) report(", inspector hidden", ["the plot is covered"]);
+        await button("Show inspector").click({ timeout: 2000 });
+      }
+    }
+
+    expect(problems).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("every tab of the inspector fits its box", async ({ page, daemon }) => {
+  test.slow();
+  await appPage(daemon).openCapture(page);
+  // Something for every tab: a result, a list entry, and a line of an agent.
+  await daemon.api("POST", "/api/v1/capture", {});
+  await page.getByRole("tab", { name: "Measure" }).click();
+  await page.getByTestId("measure-run").click();
+  await expect(page.getByTestId("measure-result")).toBeVisible();
+  const problems: string[] = [];
+  for (const [displayClass, width, height] of [
+    ["2", 1280, 720],
+    ["3a", 900, 640],
+    ["4", 320, 640],
+  ] as const) {
+    await resize(page, displayClass, width, height);
+    // The drawer opens by itself when the focus was in the inspector.
+    const opener = page.getByRole("button", { name: "Inspector", exact: true });
+    if (displayClass === "3a" && (await opener.getAttribute("aria-expanded")) === "false") {
+      await opener.click();
+    }
+    for (const name of TABS) {
+      await page.getByRole("tab", { name }).click();
+      await settled(page);
+      const found = await faults(page, `[aria-label="Inspector"] :is(${CONTROLS})`);
+      problems.push(...found.map((fault) => `${name}, ${width} x ${height}: ${fault}`));
     }
   }
-
   expect(problems).toEqual([]);
-  await expect(status(page)).toHaveAttribute("title", "Live");
-  expect(errors).toEqual([]);
 });
 
 test("a fade shows that the plot can be scrolled further", async ({ page, daemon }) => {

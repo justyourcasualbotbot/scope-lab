@@ -138,6 +138,11 @@
     font-size: 13px;
   }
 
+  /* The browser's own pale placeholder is hard to read in the light theme. */
+  ::placeholder {
+    color: var(--scope-text-muted);
+  }
+
   .font-mono {
     font-variant-numeric: tabular-nums slashed-zero;
   }

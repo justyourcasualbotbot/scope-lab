@@ -9,12 +9,6 @@ export type ViewMode = "full" | "agent";
 
 export type ControlMode = "observe" | "manual";
 
-export interface UiBuildMetadata {
-  readonly appName: string;
-  readonly uiVersion: string;
-  readonly contractVersion: string;
-}
-
 export type Severity = CommonWire.ApiError["severity"];
 
 /** `api`: the daemon answered with an error. The other kinds happened in the browser. */

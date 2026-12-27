@@ -145,6 +145,8 @@ sudo sh -c 'umask 077; echo "SCOPED_API_TOKEN=$(openssl rand -hex 32)" > /etc/sc
 sudo systemctl restart scoped
 ```
 
+In a browser, open `https://bench.lan:20700` and enter the token; see the [Web UI Guide](../operation/web-ui-guide.md).
+
 **4. Connect from the other machine.** Copy `server-cert.pem` there (never the key):
 
 ```bash

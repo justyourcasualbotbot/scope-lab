@@ -10,7 +10,13 @@ export interface Problem {
   readonly title: string;
   readonly text: string;
   readonly details?: string | null;
-  readonly action?: { readonly label: string; readonly run: () => void; readonly busy: boolean };
+  readonly action?: {
+    readonly label: string;
+    readonly run: () => void;
+    readonly busy: boolean;
+    /** Why it cannot be used now. */
+    readonly blocked?: string | undefined;
+  };
   readonly dismiss?: () => void;
 }
 

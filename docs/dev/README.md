@@ -143,6 +143,18 @@ scripts/dev_ui.sh                                   # portmap claim 20710 + Vite
 scripts/ci.sh [fast|deep]                           # fast (Gates 1-2, default) | deep (full Gate 3 parity)
 ```
 
+## Browser Tests
+
+```bash
+scripts/build.sh debug && scripts/build_ui.sh       # the browser tests use both
+scripts/test_ui.sh e2e [spec]                       # Playwright, Chromium and Firefox, about 4 minutes
+```
+
+- The specs in `ui/tests/e2e/` start their own `scoped` with the simulator, on a free port with their own folder. `SCOPED_BIN` and `SCOPE_CLI_BIN` select other binaries (default `build/debug/`); pass them into the container with `WS_DOCKER_ARGS="-e SCOPED_BIN=..."`.
+- `lan_tls.spec.ts` needs `openssl`, which the container has; it makes its own certificate.
+- Helpers are in `ui/tests/e2e/support/`: `daemon.ts` (start, stop, call the API), `proxy.ts` (TLS proxy, slow connection), `contrast.ts`.
+- Run one at a time (`workers: 1`): frame times are measured.
+
 ## CI Parity (`scripts/ci.sh fast|deep`)
 
 GitHub Actions ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) and local [`scripts/ci.sh`](../../scripts/ci.sh) run the exact same canonical commands inside `cpp23-web`:

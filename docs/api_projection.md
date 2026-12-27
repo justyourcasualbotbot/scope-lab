@@ -135,7 +135,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 ### 3.3 Optimistic Concurrency (`expected_config_revision`)
 - Every successful `PUT /api/v1/config` (non-dry-run) monotonically increments `config_revision`.
 - `PUT /api/v1/config` and `POST /api/v1/capture` accept optional `expected_config_revision`.
-- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` for a lasting change.
+- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` to change the oscilloscope for all captures, until `scoped` restarts.
 - If supplied and unequal to the active `config_revision`, hardware is not touched and the daemon returns `409 Conflict` (`HardwareErrorCode::ConfigRevisionMismatch`).
 
 ### 3.4 `Observe` / `Manual` Lease Arbitration
