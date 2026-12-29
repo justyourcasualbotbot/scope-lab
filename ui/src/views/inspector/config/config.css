@@ -15,8 +15,8 @@
   max-width: 340px;
 }
 
-/* The trigger level slider: a thin track, and a grab area as high as the other controls. */
-.scope-level-slider {
+/* The sliders of the form: a thin track, and a grab area as high as the other controls. */
+.scope-slider {
   appearance: none;
   display: block;
   width: 100%;
@@ -27,24 +27,24 @@
   touch-action: pan-y;
 }
 
-.scope-level-slider:disabled {
+.scope-slider:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
-.scope-level-slider::-webkit-slider-runnable-track {
+.scope-slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: var(--scope-border-control);
 }
 
-.scope-level-slider::-moz-range-track {
+.scope-slider::-moz-range-track {
   height: 4px;
   border-radius: 2px;
   background: var(--scope-border-control);
 }
 
-.scope-level-slider::-webkit-slider-thumb {
+.scope-slider::-webkit-slider-thumb {
   appearance: none;
   width: var(--scope-grab-size);
   max-width: 24px;
@@ -56,7 +56,7 @@
   background: var(--scope-accent);
 }
 
-.scope-level-slider::-moz-range-thumb {
+.scope-slider::-moz-range-thumb {
   width: min(var(--scope-grab-size), 24px);
   height: min(var(--scope-grab-size), 24px);
   border: 0;

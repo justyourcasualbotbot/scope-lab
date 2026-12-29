@@ -544,6 +544,52 @@ describe("Release USB", () => {
   });
 });
 
+describe("waiting for the trigger", () => {
+  it("says so on the plot while the live view has no picture yet", async () => {
+    await open({
+      prepare: ({ daemon }) => {
+        const answer = hardwareConfig();
+        answer.config.trigger.mode = "normal";
+        daemon.routes["GET /api/v1/config"] = () => ({ body: answer });
+      },
+    });
+    await press("Run", "header");
+    expect(text("main")).toContain("Waiting for the signal");
+    await wait(5000);
+    expect(status()).toBe("Waiting for trigger");
+    expect(text("main")).toContain("A picture appears as soon as the trigger happens.");
+    expect(text("main")).not.toContain("Waiting for the signal");
+    expect(text(".scope-banners")).toBe("");
+
+    sendFrame();
+    await wait(1000);
+    expect(status()).toBe("Live");
+    expect(text("main")).not.toContain("A picture appears");
+  });
+});
+
+describe("USB when the lock changes hands", () => {
+  it("says who is in the way when the release arrives too late", async () => {
+    await open();
+    page.daemon.routes["POST /api/v1/hardware/release"] = () => apiError("ManualLockActive", 409);
+    await press("Release USB", "header");
+    // The page has not heard of the new holder: it has to ask after the refusal.
+    const held = lease("someone").lease;
+    page.daemon.routes["GET /api/v1/lock"] = () => ({ body: held });
+    const status = page.daemon.routes["GET /api/v1/status"];
+    page.daemon.routes["GET /api/v1/status"] = (call) => {
+      const answer = status?.(call) as { body: Record<string, unknown> };
+      return { ...answer, body: { ...answer.body, lease: held } };
+    };
+    await press("Release USB", "dialog");
+    await wait(100);
+    expect(text(".scope-banners")).toContain("Someone else is in control.");
+    expect(text(".scope-banners")).toContain("Captures, settings and USB are locked.");
+    expect(text(".scope-banners")).not.toContain("USB released.");
+    expect(button("Release USB", "header").disabled).toBe(true);
+  });
+});
+
 describe("resizing", () => {
   it("keeps the plot, the open tab, and the focus through every display class", async () => {
     await open();

@@ -93,6 +93,7 @@ const NAMES: Readonly<Record<string, string>> = {
   "trigger.threshold_v": "Trigger level",
   "trigger.digital_pin": "Trigger pin",
   "trigger.auto_trigger_ms": "Trigger by itself after",
+  pre_trigger_ratio: "Trigger position",
   range_mv: "range",
   coupling: "coupling",
   probe_attenuation: "probe",
@@ -129,8 +130,12 @@ export function levelLimits(config: AcquisitionConfig): LevelLimits | null {
   const probe = channel.probe_attenuation;
   const center = channel.offset_v * probe;
   const half = (channel.range_mv / 1000) * probe;
-  // Without the noise of the multiplication, so that the limit itself can be typed.
-  return { min: roundTo(center - half, 1e-9), max: roundTo(center + half, 1e-9) };
+  // In whole microvolts, inwards, so that the limit that a message names can be typed. Without the
+  // noise of the multiplication first, or a round limit would lose one.
+  return {
+    min: roundTo(Math.ceil(roundTo((center - half) * 1e6, 1e-3)) / 1e6, 1e-6),
+    max: roundTo(Math.floor(roundTo((center + half) * 1e6, 1e-3)) / 1e6, 1e-6),
+  };
 }
 
 /** The most that the wire format allows; an oscilloscope can allow less. */
@@ -147,6 +152,9 @@ export function settingRule(
   }
   if (path === "trigger.auto_trigger_ms")
     return { integer: true, min: 0, max: AUTO_TRIGGER_MAX_MS };
+  if (path === "pre_trigger_ratio") {
+    return { min: 0, max: 100, factor: 100, write: (percent) => `${percent} %` };
+  }
   if (path === "trigger.threshold_v") {
     return { ...levelLimits(config), write: formatVoltSetting };
   }

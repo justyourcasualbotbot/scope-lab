@@ -28,6 +28,8 @@ const STEPS = 4;
 const BAR = ".scope-unsaved";
 const LEVEL = "Trigger level in volts";
 const SLIDER = '[aria-label="Trigger level"]';
+const POSITION = "Trigger position in percent";
+const THRESHOLD = "PORT0 threshold in volts";
 
 /** A small generator with a seed, so that a failure can be repeated. */
 function generator(seed: number): () => number {
@@ -45,6 +47,7 @@ const NAMES: Record<string, string> = {
   [LEVEL]: "Trigger level",
   Pin: "Trigger pin",
   "PORT0 threshold in volts": "PORT0 threshold",
+  [POSITION]: "Trigger position",
 };
 
 type Shown = Record<string, string>;
@@ -62,6 +65,7 @@ function expectedForm(config: Config): Shown {
     Samples: String(config.num_samples),
     Resolution: String(config.resolution_bits),
     "PORT0 threshold in volts": String(config.digital_ports[0]?.threshold_v),
+    [POSITION]: String(Math.round(config.pre_trigger_ratio * 1e8) / 1e6),
   };
   for (const entry of config.channels) {
     form[`Channel ${entry.channel}`] = String(entry.enabled);
@@ -136,8 +140,9 @@ it("shows what it sends, and loses nothing without a word", async () => {
           LEVEL,
           LEVEL,
           "Samples",
-          "PORT0 threshold in volts",
+          THRESHOLD,
           "Trigger by itself after",
+          POSITION,
         ]);
         if (!has(name)) return undefined;
         const whole = pick(["15", "2,5", "-0.3", "", "x", "150", "5000000", "90000"]);
@@ -157,6 +162,16 @@ it("shows what it sends, and loses nothing without a word", async () => {
         log.push(`slide ${value}`);
         enter("Trigger level", value, "input");
         return LEVEL;
+      },
+      slideOther: async () => {
+        const [slider, name, min, max] = pick([
+          ["Trigger position", POSITION, 0, 100],
+          ["PORT0 threshold", THRESHOLD, -5, 5],
+        ] as const);
+        const value = String(min + random() * (max - min));
+        log.push(`slide ${slider} ${value}`);
+        enter(slider, value, "input");
+        return name;
       },
       drag: async () => {
         const volts = random() * 40 - 20;
@@ -197,11 +212,15 @@ it("shows what it sends, and loses nothing without a word", async () => {
           level: pick([0, 0.1, 1.5, 15]),
           mode: pick(["auto", "normal"]),
           samples: pick([100, 500]),
+          ratio: pick([0.1, 0.5, 1 / 3]),
+          volts: pick([1.5, 3.3]),
         };
         log.push(`foreign ${source} ${JSON.stringify(change)}`);
         await foreign((config) => {
           Object.assign(config.channels[0] as object, { range_mv: change.a });
           config.num_samples = change.samples;
+          config.pre_trigger_ratio = change.ratio;
+          Object.assign(config.digital_ports[0] as object, { threshold_v: change.volts });
           const pin = source === "PORT0" ? 5 : 9;
           const { digital_pin: _old, ...rest } = config.trigger as Record<string, unknown>;
           const trigger = { ...rest, source, threshold_v: change.level, mode: change.mode };
@@ -224,7 +243,7 @@ it("shows what it sends, and loses nothing without a word", async () => {
     levels.push(document.querySelector<HTMLInputElement>(SLIDER)?.value);
     for (let step = 0; step < STEPS; step += 1) {
       const before = form;
-      const mine = random() < 0.75;
+      const mine = random() < 0.7;
       // Building the tab again is slow, so it is a rare step.
       const act = random() < 0.1 ? changeTabs : pick(Object.values(user));
       const touched = mine ? await act() : undefined;
@@ -257,6 +276,14 @@ it("shows what it sends, and loses nothing without a word", async () => {
         if (level !== undefined) expect(control("Trigger level").value, why()).toBe(level);
       }
       levels.push(document.querySelector<HTMLInputElement>(SLIDER)?.value);
+      for (const [name, slider] of [
+        [POSITION, "Trigger position"],
+        [THRESHOLD, "PORT0 threshold"],
+      ] as const) {
+        if (!refused(name)) {
+          expect(Number(control(slider).value), why()).toBeCloseTo(Number(form[name]), 5);
+        }
+      }
       if (form[LEVEL] !== undefined && plot.marker?.kind === "analog") {
         const slider = control("Trigger level");
         if (!refused(LEVEL)) expect(String(plot.marker.levelVolts), why()).toBe(form[LEVEL]);

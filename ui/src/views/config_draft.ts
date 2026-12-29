@@ -23,6 +23,7 @@ import {
 import {
   type AcquisitionConfig,
   differences,
+  type Edits,
   type FieldPath,
   type FieldProblems,
   type FieldValue,
@@ -33,7 +34,13 @@ import {
   settingRule,
 } from "./config_fields";
 import { formatVoltSetting } from "./format";
-import { limitProblem, type NumberBinding, parseNumber, roundTo } from "./number_text";
+import {
+  limitProblem,
+  type NumberBinding,
+  type NumberRule,
+  parseNumber,
+  roundTo,
+} from "./number_text";
 
 export interface DraftOptions {
   readonly app: AppState;
@@ -65,8 +72,8 @@ export function createConfigDraft(options: DraftOptions) {
   const [failure, setFailure] = createSignal<ApplyFailure | null>(null);
   /** The edit of the field that is being typed in, from before that. */
   let typing: { readonly path: FieldPath; readonly before: FieldValue } | null = null;
-  /** What an Apply without an answer sent. */
-  let unanswered: AcquisitionConfig | null = null;
+  /** What an Apply without an answer sent, and the edits that it came from. */
+  let unanswered: { readonly config: AcquisitionConfig; readonly edits: Edits } | null = null;
 
   const active = (): AcquisitionConfig | null => app.device.config()?.config ?? null;
   const effective = createMemo(() => {
@@ -92,7 +99,7 @@ export function createConfigDraft(options: DraftOptions) {
       const parsed = text === undefined ? null : parseNumber(text, rule);
       const problem =
         parsed === null
-          ? limitProblem(Number(readField(current, path)), rule)
+          ? limitProblem(Number(readField(current, path)) * (rule.factor ?? 1), rule)
           : "error" in parsed && parsed.error;
       if (problem) found.set(path, problem);
     }
@@ -104,7 +111,20 @@ export function createConfigDraft(options: DraftOptions) {
 
   const check = createConfigCheck(
     app,
-    createMemo(() => (changes().size > 0 && editable() ? config() : null)),
+    createMemo(
+      () => {
+        const current = config();
+        const asks = changes().size > 0 && online() && owner() === "mine";
+        if (current === null || !asks) return null;
+        // The reason is known already, and asking would only find it a second time.
+        return Object.keys(localProblems(current)).length > 0 ? null : current;
+      },
+      null,
+      {
+        // The same settings are not asked about again, for example after another refused text.
+        equals: (a, b) => a === b || (!!a && !!b && differences(a, b).length === 0),
+      },
+    ),
   );
   const problems = createMemo((): FieldProblems => {
     const current = config();
@@ -198,21 +218,23 @@ export function createConfigDraft(options: DraftOptions) {
 
   /** A number field of the form. */
   function number(path: FieldPath): NumberBinding {
+    const rule = (): NumberRule => {
+      const current = config();
+      return (current && settingRule(path, current, caps())) ?? {};
+    };
     return {
-      rule: () => {
-        const current = config();
-        return (current && settingRule(path, current, caps())) ?? {};
-      },
+      rule,
       value: () => {
         const current = config();
-        return current === null ? null : Number(readField(current, path));
+        if (current === null) return null;
+        return roundTo(Number(readField(current, path)) * (rule().factor ?? 1), 1e-6);
       },
       refused: () => state().refused.get(path)?.text ?? null,
       begin: () => {
         typing = null;
       },
       type: (text) => type(path, text),
-      set: (value) => set({ [path]: value }),
+      set: (value) => set({ [path]: roundTo(value / (rule().factor ?? 1), 1e-8) }),
     };
   }
 
@@ -226,8 +248,16 @@ export function createConfigDraft(options: DraftOptions) {
       const sent = unanswered;
       if (foreign) unanswered = null;
       const old = state();
-      const { dropped, ...next } = reconcile(base, limits, old);
-      const arrived = foreign && sent !== null && differences(sent, base).length === 0;
+      const arrived = foreign && sent !== null && differences(sent.config, base).length === 0;
+      // Also those that went out as another value, such as a level that was moved into its range.
+      const edits = arrived
+        ? new Map([...old.edits].filter(([path, value]) => sent.edits.get(path) !== value))
+        : old.edits;
+      const { dropped, ...next } = reconcile(base, limits, { ...old, edits });
+      // The edit from before typing may be active by now, and so is none to go back to.
+      if (typing !== null && typing.before === readField(base, typing.path)) {
+        typing = { path: typing.path, before: undefined };
+      }
       batch(() => {
         if (!isEmpty(old)) setState(next);
         if (!foreign) return;
@@ -252,6 +282,7 @@ export function createConfigDraft(options: DraftOptions) {
   async function apply(): Promise<void> {
     const response = app.device.config();
     const next = config();
+    const { edits } = state();
     const ready = !applying() && locked() === null && incorrect() === null;
     if (response === null || next === null || !dirty() || !ready) return;
     forgetMessages();
@@ -270,7 +301,7 @@ export function createConfigDraft(options: DraftOptions) {
     }
     const { error } = result;
     const unknown = error.kind !== "api" || error.code === "RequestTimeout";
-    if (unknown) unanswered = next;
+    if (unknown) unanswered = { config: next, edits };
     // The form is free again at once; the background check then looks for the field.
     batch(() => {
       setFailure({ error, kind: isRefusal(error) ? "refused" : unknown ? "unknown" : "failed" });

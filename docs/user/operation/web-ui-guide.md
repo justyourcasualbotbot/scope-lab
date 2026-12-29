@@ -75,19 +75,21 @@ Drag a cursor by its line or its flag (on touch screens by the flag). Or select 
 
 The page starts in **Observe**: you do not hold the oscilloscope, and others can use it. In **Observe** you can still press **Run**, **Single** and **Release USB**, but not change settings. There is one oscilloscope: settings that anyone applies change it for everyone.
 
-Press **Manual** to change settings. While you hold it, nobody else can change settings or take captures. Their page also greys out **Release USB** and **Acquire USB**; `scope-cli hardware release` still works. The countdown beside **Manual** shows when control returns by itself if you do nothing (5 minutes unless configured otherwise). Closing the page gives it up after about 15 seconds.
+Press **Manual** to change settings. While you hold it, nobody else can change settings or take captures. Releasing and acquiring the USB device is refused for them too: their page greys out **Release USB** and **Acquire USB**, and `scope-cli hardware release` fails with `ManualLockActive`. The countdown beside **Manual** shows when control returns by itself if you do nothing (5 minutes unless configured otherwise). Closing the page gives it up after about 15 seconds.
 
 Under **HW Config**:
 
 - **Analog channels:** on or off, range, coupling, and probe (`1x`, `10x`, `100x`). Set the probe to what is really on the probe, or the voltages will be wrong.
-- **Digital ports:** D0–D7 and D8–D15, with their threshold.
-- **Trigger:** source, mode (`Auto`, `Normal`, `Single`, `None`), edge, level, and after how long `Auto` triggers by itself.
+- **Digital ports:** D0–D7 and D8–D15, with their threshold. Type it, or drag the slider under it.
+- **Trigger:** source, mode (`Auto`, `Normal`, `Single`, `None`), edge, level, position, and after how long `Auto` triggers by itself. **Position** says how much of the capture lies before the trigger: `0 %` puts the trigger at the left edge, `100 %` at the right edge. With mode `None` it places `t = 0`.
 - **Time:** sample rate, number of samples, resolution.
 - **This browser only:** how long **Single** waits, and which digital rows are shown. These act at once.
 
 Changes are not sent while you edit. A bar at the bottom counts them: **Apply** sends them all, **Discard** forgets them. `Enter` in a number field also applies. If a value cannot work, the form says so before you press Apply. With unsaved changes you cannot go back to **Observe** until you press **Apply** or **Discard**, and the browser asks before you close or reload the page.
 
-**Single** waits 5 seconds for its trigger, unless you set **Wait for Single**.
+The sliders also work with the arrow keys; `Shift` or `PageUp` / `PageDown` take ten steps, `Home` and `End` jump to the ends. On a touch screen, drag a slider sideways or tap it; scrolling the form over it changes nothing.
+
+**Single** waits 5 seconds for its trigger, unless you set **Wait for Single**. While it waits, the button reads **Cancel**. The live view in `Normal` or `Single` mode shows **Waiting for trigger** and keeps the last picture until the trigger happens again.
 
 Channel, trigger and time settings are **not kept** when `scoped` restarts. It starts with built-in ones: channel A on, no digital port. The configuration files do not hold these settings. To keep a setup, save it before the restart and load it afterwards:
 

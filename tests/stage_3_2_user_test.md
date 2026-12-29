@@ -66,6 +66,25 @@ echo "Open http://127.0.0.1:$PORT"
 
 ---
 
+### Sliders
+
+In **Manual**, under **HW Config**:
+
+- [ ] Drag **Position** to `0 %`, apply: `t = 0` is at the left edge. At `100 %` it is at the right edge.
+- [ ] Drag each **Threshold** slider and **Level**; the field follows, and **Discard** puts both back. Arrow keys, `Shift`, `Home` and `End` work on each.
+- [ ] At 360 px width, scroll the form with the finger (or the device emulation of the developer tools) starting on a slider: no value changes. A tap or a sideways drag does change it.
+
+### Waiting for the Trigger
+
+The simulator's channel A swings about ±1.2 V, so a level of `1.9` V is never reached. Choose mode `Normal`, set the level to `1.9`, and apply.
+
+- [ ] **Single** shows `Waiting for trigger` and **Cancel**. **Cancel** ends it. Without **Cancel**, `No trigger` appears after about 5 seconds.
+- [ ] **Run** shows `Waiting for trigger` without flickering and without an error.
+- [ ] With the live view waiting, set the level to `0` and apply: the picture moves again within a moment.
+- [ ] Drag **T** to another level and apply: the trace of A crosses that level at `t = 0`.
+
+Set mode `Auto` and level `0` again.
+
 ### Sign-In Over the Network
 
 The same daemon in `lan` mode, with the commands of [Remote Access](../docs/user/getting-started/remote-access.md#lan-with-https), on this machine only:
@@ -127,6 +146,7 @@ On the live view, then on a capture:
 Open the page in a second window.
 
 - [ ] **Manual** in window 1: window 2 says who has control and counts down. `cli capture` fails with `ManualLockActive`.
+- [ ] While window 1 holds **Manual**, window 2 greys out **Release USB**, and `cli hardware release` fails with `ManualLockActive`. A second person cannot take the device away.
 - [ ] Close window 1: after about 15 seconds window 2 and `cli capture` work again.
 - [ ] Leave **Manual** alone in one window: after 5 minutes it ends by itself, and unsaved changes are kept with a message.
 
@@ -176,7 +196,7 @@ stop; sleep 1; ss -ltn | grep ":$PORT "; rm -rf "$T"
 
 - [ ] `scoped` stops within a second and the port is free.
 
-**Cannot be tested with the simulator, leave open:** `Waiting for trigger` with **Cancel**, and the `No trigger` message (the simulator always triggers). Also open without the equipment: a second physical machine over LAN, a real reverse proxy, Safari, a screen reader.
+**Cannot be tested without the equipment, leave open:** a second physical machine over LAN, a real reverse proxy, Safari, a screen reader.
 
 ---
 

@@ -192,6 +192,7 @@ export function ViewBar(): JSX.Element {
           <IconButton
             label={ws.plotFull() ? "Back to all panels" : "Fill the screen with the waveform"}
             aria-pressed={ws.plotFull()}
+            data-plot-full={ws.plotFull() ? "" : undefined}
             onClick={() => ws.setPlotFull(!ws.plotFull())}
           >
             <ExpandIcon />

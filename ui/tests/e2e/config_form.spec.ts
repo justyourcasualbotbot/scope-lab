@@ -10,7 +10,9 @@ test.use({ viewport: { width: 1400, height: 800 } });
 interface Config {
   sample_rate_hz: number;
   num_samples: number;
+  pre_trigger_ratio: number;
   channels: { channel: string; range_mv: number }[];
+  digital_ports: { port: string; threshold_v: number }[];
   trigger: { threshold_v: number; auto_trigger_ms: number };
 }
 interface Active {
@@ -157,6 +159,107 @@ test("the slider stands at the level after a change of the range", async ({ page
   await page.mouse.click(box.x + box.width * 0.3, box.y + box.height / 2);
   await expect(level(page)).toHaveValue(/^-0\.\d{1,2}$/);
   await expectLevel(page, Number(await level(page).inputValue()));
+});
+
+/** Drags the thumb of a slider to a share of its width. */
+async function dragTo(page: Page, input: Locator, share: number): Promise<void> {
+  await input.scrollIntoViewIfNeeded();
+  const box = await input.boundingBox();
+  if (box === null) throw new Error("no slider");
+  /** Where the thumb is, as a share of the width. */
+  const at = await input.evaluate((element: HTMLInputElement) => {
+    const [min, max, value] = [element.min, element.max, element.value].map(Number) as [
+      number,
+      number,
+      number,
+    ];
+    return (value - min) / (max - min);
+  });
+  const from = box.x + box.width * at;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(from, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * share, y, { steps: 5 });
+  await page.mouse.up();
+}
+
+test("position and thresholds are dragged, applied, and reach the oscilloscope", async ({
+  page,
+  daemon,
+}) => {
+  await openManual(page, daemon);
+  await page.getByRole("button", { name: "T1 T2" }).click();
+  const cursor = page.getByRole("slider", { name: "Cursor T1" });
+  const start = async () => Number(await cursor.getAttribute("aria-valuemin"));
+  const before = await start();
+
+  const position = page.getByRole("slider", { name: "Trigger position" });
+  await dragTo(page, position, 0.8);
+  const percent = page.getByRole("textbox", { name: "Trigger position in percent" });
+  await expect(percent).toHaveValue(/^(79|80|81)$/);
+  const ratio = Number(await percent.inputValue()) / 100;
+  const volts: number[] = [];
+  for (const [port, share] of [
+    ["PORT0", 0.2],
+    ["PORT1", 0.9],
+  ] as const) {
+    await dragTo(page, page.getByRole("slider", { name: `${port} threshold` }), share);
+    const field = page.getByRole("textbox", { name: `${port} threshold in volts` });
+    await expect(field).toHaveValue(/^-?\d(\.\d)?$/);
+    volts.push(Number(await field.inputValue()));
+  }
+  expect(volts[0]).toBeLessThan(-2);
+  expect(volts[1]).toBeGreaterThan(3);
+
+  await apply(page).click();
+  await expect(bar(page)).toBeHidden();
+  const after = (await active(daemon)).config;
+  expect(after.pre_trigger_ratio).toBeCloseTo(ratio, 12);
+  expect(after.digital_ports.map((port) => port.threshold_v)).toEqual(volts);
+  // The time axis starts earlier now, and T1 is still on it.
+  await expect.poll(start).toBeLessThan(before);
+  const now = Number(await cursor.getAttribute("aria-valuenow"));
+  expect(now).toBeGreaterThanOrEqual(await start());
+  expect(now).toBeLessThanOrEqual(Number(await cursor.getAttribute("aria-valuemax")));
+});
+
+test.describe("on a touch phone", () => {
+  test.use({ viewport: { width: 360, height: 800 }, hasTouch: true });
+
+  test("a finger that scrolls the form moves no slider", async ({ page, daemon, browserName }) => {
+    test.skip(browserName !== "chromium", "only Chromium sends touch gestures");
+    await openManual(page, daemon);
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", x?: number, y?: number) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: x === undefined || y === undefined ? [] : [{ x, y }],
+      });
+    /** From a share of the slider's width, moved by `dx` and `dy`. */
+    async function swipe(input: Locator, share: number, dx: number, dy: number): Promise<void> {
+      await input.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      const box = await input.boundingBox();
+      if (box === null) throw new Error("no slider");
+      const [x, y] = [box.x + box.width * share, box.y + box.height / 2];
+      await touch("touchStart", x, y);
+      for (let step = 1; step <= 8; step += 1) {
+        await touch("touchMove", x + (dx * step) / 8, y + (dy * step) / 8);
+      }
+      await touch("touchEnd");
+    }
+
+    for (const name of ["Trigger level", "Trigger position", "PORT0 threshold"]) {
+      const input = page.getByRole("slider", { name });
+      const before = await input.inputValue();
+      await swipe(input, 0.15, 10, -80);
+      await expect(input).toHaveValue(before);
+      await expect(bar(page)).toBeHidden();
+      // Sideways it is a drag, also from the same place.
+      await swipe(input, 0.15, 60, 0);
+      await expect(input).not.toHaveValue(before);
+      await bar(page).getByRole("button", { name: "Discard" }).click();
+    }
+  });
 });
 
 test("a refused number is not applied from another tab", async ({ page, daemon }) => {

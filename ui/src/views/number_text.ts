@@ -13,6 +13,8 @@ export interface NumberRule {
   readonly exact?: boolean;
   /** Empty is allowed, and means null. */
   readonly optional?: boolean;
+  /** Typed number per stored value, such as 100 for a ratio typed in percent. Limits are typed ones. */
+  readonly factor?: number;
   /** How limits are written in messages. */
   readonly write?: (value: number) => string;
 }
@@ -46,6 +48,10 @@ export function limitProblem(value: number, rule: NumberRule): string | null {
   return `${exclusiveMax ? "Less than" : "At most"} ${write(max as number)}.`;
 }
 
+const TOO_LARGE = "This number is too large.";
+const isUsable = (value: number, rule: NumberRule): boolean =>
+  rule.integer ? Number.isSafeInteger(value) : Number.isFinite(value);
+
 function parseExact(plain: string, rule: NumberRule): ParsedNumber {
   const signed = rule.min === undefined || rule.min < 0;
   if (rule.integer && !(signed ? /^[+-]?\d+$/ : /^\d+$/).test(plain)) {
@@ -55,9 +61,7 @@ function parseExact(plain: string, rule: NumberRule): ParsedNumber {
     return { error: "Enter a number." };
   }
   const value = Number(plain) + 0;
-  if (!Number.isFinite(value) || (rule.integer && !Number.isSafeInteger(value))) {
-    return { error: "This number is too large." };
-  }
+  if (!isUsable(value, rule)) return { error: TOO_LARGE };
   const error = limitProblem(value, rule);
   return error === null ? { value } : { error };
 }
@@ -72,14 +76,20 @@ export function parseNumber(text: string, rule: NumberRule): ParsedNumber {
     return { error: "Type a whole number without separators." };
   }
   if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(plain)) return { error: "Enter a number." };
-  const value = roundTo(Number(plain), FINEST);
-  const error = limitProblem(value, rule);
-  return error === null ? { value } : { error };
+  const typed = Number(plain);
+  if (!isUsable(typed, rule)) return { error: TOO_LARGE };
+  // Before rounding: a number beyond its limit must not be rounded into it.
+  const error = limitProblem(typed, rule);
+  if (error !== null) return { error };
+  const value = roundTo(typed, FINEST);
+  // Finer than what can be typed, so that 7 % is 0.07 and not 0.07000000000000002.
+  return { value: rule.factor === undefined ? value : roundTo(value / rule.factor, 1e-8) };
 }
 
 /** One number and the text typed for it. The owner outlives the field on the screen. */
 export interface NumberBinding {
   readonly rule: Accessor<NumberRule>;
+  /** In the units that are typed. */
   readonly value: Accessor<number | null>;
   /** Text that is not usable, and so did not become the value; null if there is none. */
   readonly refused: Accessor<string | null>;

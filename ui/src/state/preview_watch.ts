@@ -9,17 +9,24 @@ const TICK_MS = 500;
 /** Longer than the wait between two pictures at the lowest preview rate, 1 per second. */
 const ALLOWED_GAP_MS = 2000;
 
+/** After this time without a trigger the daemon gives a live picture up, and starts the next one. */
+const PREVIEW_WAIT_MS = 5000;
+
 /** The trigger may hold pictures back for as long as it likes. */
 function waitsForTrigger(config: ApiWire.AcquisitionConfig | undefined): boolean {
-  const mode = config?.trigger?.mode;
-  return mode === "normal" || mode === "single";
+  const trigger = config?.trigger;
+  if (trigger?.mode === "normal" || trigger?.mode === "single") return true;
+  // An automatic trigger that never comes: 0 means never.
+  const auto = trigger?.mode === "auto" ? trigger.auto_trigger_ms : undefined;
+  return auto === 0 || (auto ?? 0) >= PREVIEW_WAIT_MS;
 }
 
 /** How long one picture may take with these settings. */
 function allowedGapMs(config: ApiWire.AcquisitionConfig | undefined): number {
   const acquiredMs = ((config?.num_samples ?? 0) / (config?.sample_rate_hz || 1)) * 1000;
   const trigger = config?.trigger;
-  const autoMs = trigger?.mode === "auto" ? (trigger.auto_trigger_ms ?? 0) : 0;
+  const autoMs =
+    trigger?.mode === "auto" && !waitsForTrigger(config) ? (trigger.auto_trigger_ms ?? 0) : 0;
   return ALLOWED_GAP_MS + acquiredMs + autoMs;
 }
 
@@ -43,17 +50,20 @@ export function createPreviewWatch(options: {
   let changedAt = 0;
   let checked = false;
 
-  function restart(): void {
+  function restart(next: Quiet = null): void {
     count = options.received();
     changedAt = timers.now();
     checked = false;
-    setQuiet(null);
+    setQuiet(next);
   }
 
   function tick(): void {
     timer = timers.setTimeout(tick, TICK_MS);
-    if (options.paused() || options.received() !== count) {
+    if (options.received() !== count) {
       restart();
+    } else if (options.paused()) {
+      // The picture still stands: a live view that waited for its trigger waits on after a capture.
+      restart(quiet() === "trigger" ? "trigger" : null);
     } else if (timers.now() - changedAt >= allowedGapMs(options.config())) {
       setQuiet(waitsForTrigger(options.config()) ? "trigger" : "no_data");
       if (!checked) {

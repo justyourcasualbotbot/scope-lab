@@ -1,20 +1,13 @@
-import {
-  createEffect,
-  createMemo,
-  createUniqueId,
-  type JSX,
-  Match,
-  on,
-  Show,
-  Switch,
-} from "solid-js";
+import { createMemo, createUniqueId, type JSX, Match, Show, Switch } from "solid-js";
 import type { CommonWire } from "../../../types/index";
 import { levelKeyStep } from "../../../ui-kit/plot/index";
 import { firstPin, isAnalog, type LevelLimits, levelLimits } from "../../config_fields";
 import { formatVoltSetting } from "../../format";
+import { roundTo, writeNumber } from "../../number_text";
 import { useWorkspace } from "../../workspace_model";
 import { Group, Problem, Row, Select } from "./fields";
 import { NumberField } from "./number_field";
+import { Slider } from "./slider";
 
 const MODE = { auto: "Auto", normal: "Normal", single: "Single", none: "None" } as const;
 const EDGE = { rising: "Rising", falling: "Falling", either: "Either" } as const;
@@ -68,6 +61,7 @@ export function TriggerGroup(props: { readonly disabled: boolean }): JSX.Element
               />
             </Row>
             <Level />
+            <Position />
             <Show when={current().mode === "auto"}>
               <NumberField
                 name="Trigger by itself after"
@@ -135,7 +129,18 @@ function Level(): JSX.Element {
             />
           </Row>
           <Show when={limits()}>
-            {(range) => <LevelSlider limits={range()} step={step()} disabled={off()} />}
+            {(range) => (
+              <Slider
+                label="Trigger level"
+                value={trigger()?.threshold_v ?? 0}
+                valueText={formatVoltSetting(trigger()?.threshold_v ?? 0)}
+                min={range().min}
+                max={range().max}
+                step={step()}
+                disabled={off()}
+                onMove={ws.config.setLevel}
+              />
+            )}
           </Show>
           <Problem id={`${id}-note`} text={ws.config.levelNote()} tone="note" />
         </div>
@@ -145,64 +150,46 @@ function Level(): JSX.Element {
 }
 
 /**
- * The steps are made here, not by the browser: it would only take levels that are whole steps, and
- * the thumb would stand beside a typed level.
+ * Where `t = 0` lies in the capture: 0 % at the left edge, 100 % at the right. It moves the time
+ * axis in mode `None` too, so it is never off.
  */
-function LevelSlider(props: {
-  readonly limits: LevelLimits;
-  readonly step: number;
-  readonly disabled: boolean;
-}): JSX.Element {
+function Position(): JSX.Element {
   const ws = useWorkspace();
-  let slider: HTMLInputElement | undefined;
-  const level = (): number => ws.config.config()?.trigger.threshold_v ?? 0;
-  const show = (): void => {
-    if (slider !== undefined) slider.value = String(level());
+  const id = createUniqueId();
+  const percent = (): number => roundTo((ws.config.config()?.pre_trigger_ratio ?? 0) * 100, 1e-6);
+  const note = (): string => {
+    const zero = ws.config.config()?.trigger.mode === "none" ? "time zero" : "the trigger";
+    return `${writeNumber(percent())} % of the capture is before ${zero}`;
   };
-  // Again with new limits: the browser may have moved the thumb into the old ones.
-  createEffect(on([level, () => props.limits], show));
-
-  function move(volts: number, step: number): void {
-    ws.config.setLevel(volts, step);
-    // The draft may have the same level as before, and then nothing else puts the thumb back.
-    show();
-  }
-
-  function onKeyDown(event: KeyboardEvent): void {
-    const { min, max } = props.limits;
-    const steps = {
-      ArrowUp: 1,
-      ArrowRight: 1,
-      ArrowDown: -1,
-      ArrowLeft: -1,
-      PageUp: 10,
-      PageDown: -10,
-    };
-    const count = steps[event.key as keyof typeof steps] as number | undefined;
-    const target =
-      event.key === "Home"
-        ? min
-        : event.key === "End"
-          ? max
-          : count && level() + count * props.step * (event.shiftKey ? 10 : 1);
-    if (target === undefined || event.ctrlKey || event.metaKey || event.altKey) return;
-    event.preventDefault();
-    move(target, 1e-6);
-  }
-
   return (
-    <input
-      ref={slider}
-      type="range"
-      class="scope-level-slider"
-      aria-label="Trigger level"
-      aria-valuetext={formatVoltSetting(level())}
-      disabled={props.disabled}
-      min={props.limits.min}
-      max={props.limits.max}
-      step="any"
-      onInput={(event) => move(event.currentTarget.valueAsNumber, props.step)}
-      onKeyDown={onKeyDown}
-    />
+    <div class="min-w-0">
+      <Row name="Position">
+        <NumberField
+          bare
+          class="w-28"
+          name="Trigger position in percent"
+          unit="%"
+          step={1}
+          number={ws.config.number("pre_trigger_ratio")}
+          problem={ws.config.problems().pre_trigger_ratio}
+          noteId={`${id}-note`}
+        />
+      </Row>
+      <Slider
+        label="Trigger position"
+        value={percent()}
+        valueText={note()}
+        min={0}
+        max={100}
+        step={1}
+        onMove={(value, grid) => {
+          const kept = Math.min(100, Math.max(0, roundTo(value, grid)));
+          ws.config.set({ pre_trigger_ratio: roundTo(kept / 100, 1e-8) });
+        }}
+      />
+      <p id={`${id}-note`} class="text-xs text-text-muted">
+        {note()}
+      </p>
+    </div>
   );
 }

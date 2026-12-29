@@ -48,7 +48,10 @@ export function NumberField(props: NumberFieldProps): JSX.Element {
     // Not after a change from elsewhere (slider, plot, daemon).
     const parsed = own === null ? null : parseNumber(own, rule());
     const same =
-      parsed !== null && "value" in parsed && writeNumber(parsed.value, exact) === written;
+      parsed !== null &&
+      "value" in parsed &&
+      writeNumber(parsed.value === null ? null : parsed.value * (rule().factor ?? 1), exact) ===
+        written;
     return own !== null && same ? own : written;
   }
 
@@ -102,10 +105,14 @@ export function NumberField(props: NumberFieldProps): JSX.Element {
         }}
         onBlur={() => setTyped(null)}
         onKeyDown={(event) => {
-          if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          const { key, ctrlKey, metaKey, altKey, isComposing } = event;
+          // Enter applies: from now on the field shows the number as it is sent.
+          if (key === "Enter" && !isComposing) setTyped(null);
+          if (ctrlKey || metaKey || altKey) return;
+          if (key === "ArrowUp" || key === "ArrowDown") {
             event.preventDefault();
             const tenfold = event.shiftKey ? 10 : 1;
-            step((event.key === "ArrowUp" ? 1 : -1) * tenfold);
+            step((key === "ArrowUp" ? 1 : -1) * tenfold);
           }
         }}
       />

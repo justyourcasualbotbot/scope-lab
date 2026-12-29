@@ -1,8 +1,11 @@
 import { For, type JSX, Show } from "solid-js";
 import type { ApiWire } from "../../../types/index";
+import { formatVoltSetting } from "../../format";
+import { roundTo } from "../../number_text";
 import { useWorkspace } from "../../workspace_model";
 import { Check, Group } from "./fields";
 import { NumberField } from "./number_field";
+import { Slider } from "./slider";
 
 /** `D0–D7`. */
 export const pinRange = (port: ApiWire.DigitalPortId): string =>
@@ -23,6 +26,13 @@ function Port(props: { readonly name: ApiWire.DigitalPortId }): JSX.Element {
   const ws = useWorkspace();
   const port = () => ws.config.config()?.digital_ports.find((entry) => entry.port === props.name);
   const threshold = () => `digital_ports.${props.name}.threshold_v` as const;
+  /** The limits of the oscilloscope; without them there is no slider. */
+  const limits = () => {
+    const caps = ws.app.device.capabilities();
+    return caps === null
+      ? null
+      : { min: caps.digital_logic_threshold_min_v, max: caps.digital_logic_threshold_max_v };
+  };
   return (
     <Show when={port()}>
       {(current) => (
@@ -48,6 +58,25 @@ function Port(props: { readonly name: ApiWire.DigitalPortId }): JSX.Element {
               problem={ws.config.problems()[threshold()]}
             />
           </div>
+          <Show when={limits()}>
+            {(range) => (
+              <div class="w-full">
+                <Slider
+                  label={`${props.name} threshold`}
+                  value={current().threshold_v}
+                  valueText={formatVoltSetting(current().threshold_v)}
+                  min={range().min}
+                  max={range().max}
+                  step={0.1}
+                  onMove={(value, grid) => {
+                    const { min, max } = range();
+                    const volts = Math.min(max, Math.max(min, roundTo(value, grid)));
+                    ws.config.set({ [threshold()]: volts });
+                  }}
+                />
+              </div>
+            )}
+          </Show>
         </div>
       )}
     </Show>

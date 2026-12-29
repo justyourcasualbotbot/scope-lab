@@ -84,7 +84,7 @@ const map = createErrorDisplayMap<Code, Text>({
     ),
     ManualLockActive: text(
       "Someone else is in control",
-      "Another user holds Manual control, so settings and captures are locked.",
+      "Another user holds Manual control, so settings, captures and USB are locked.",
       "Wait until they switch to Observe.",
     ),
     LeaseNotOwned: text(

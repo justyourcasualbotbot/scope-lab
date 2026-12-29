@@ -66,7 +66,7 @@ The preview felt jerky because it redrew about 16 times per second. The product 
 
 ## 4. Inspector
 
-- **HW Config** — analog channels (on, range, coupling, probe), digital ports (on, threshold), trigger (source, mode, edge, level), time (sample rate, samples, resolution, resulting capture time). Choices come from `/api/v1/capabilities`. Everything here waits for **Apply**, which sends the complete configuration with `expected_config_revision`. In Observe the form is read-only and explains why, with a button to switch to Manual.
+- **HW Config** — analog channels (on, range, coupling, probe), digital ports (on, threshold with a slider), trigger (source, mode, edge, level with a slider, position in percent with a slider: 0 % is the left edge), time (sample rate, samples, resolution, resulting capture time). Choices come from `/api/v1/capabilities`. Everything here waits for **Apply**, which sends the complete configuration with `expected_config_revision`. In Observe the form is read-only and explains why, with a button to switch to Manual.
 - **HW Config → This browser only** — trigger wait time for Single, and which digital rows to show. These act at once. `scoped` switches digital pins per port only, never one by one.
 - **Measure** — the installed measurement plugins, for the whole capture or from T1 to T2. In the live view it explains that measuring needs a capture and offers Single.
 - **Captures** — time, samples, ID, Open. Mentions that the oldest are deleted at the storage limit.

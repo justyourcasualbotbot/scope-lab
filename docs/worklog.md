@@ -811,3 +811,25 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Found, not solved here:** backlog items 31 (refused requests are not logged) and 32 (settings are lost at a restart). Open for the lead: `scoped` lets anyone release the USB connection while someone else holds Manual.
 - **Checks:** 418 unit tests; 161 browser tests in Chromium and Firefox in 232 s; JS bundle 100 of 250 KB.
 - **Not tested:** waiting for a trigger and Cancel (the simulator always triggers), a second physical machine, a real reverse proxy, real touch devices, Safari, screen readers. The browser tests have not run on GitHub yet; they do so at the pull request to `main`.
+
+---
+
+## Task `3.2.7` — Simulator Trigger and USB under the Manual Lock (`2026-12-30`)
+
+- **Simulator:** it now triggers like an oscilloscope. The source crosses the level at `t = 0`, on analog channels and on digital pins. A level that the signal never reaches means waiting in `Normal` and `Single`; `Auto` captures untriggered after its own time. Nothing is connected to `EXT`. The default configuration gives the same samples as before.
+- **USB:** while someone holds Manual, only that holder can release or acquire USB, also over the Unix socket. An administrator first ends the lock with `scope-cli lock release-admin`. `scope-cli hardware` has `--holder-id`.
+- **`CaptureTimeout` is HTTP `504` instead of `408`.** Browsers send a request again after `408`, so a missed trigger started one capture after another and the page never said "No trigger".
+- **New settings end a live picture that waits for its trigger.** Otherwise a corrected level would act up to 5 s later.
+- **Protected `hardware` files changed** (approved by the lead): `hardware_types.h`, `hardware_worker`, `lease_lock.cpp`, `mock_driver`, `mock_motion`, new `mock_trigger` and `mock_capabilities`, `hardware_system.cpp`. `acquisition` is unchanged; see backlog item 33.
+- **Checks:** 214 tests in `debug`, `dev-asan` and `dev-tsan`; tests for waiting, previews and USB 20 times under both sanitizers.
+
+---
+
+## Task `3.2.8` — Trigger Position, Threshold Sliders and Form Fixes (`2026-12-30`)
+
+- **Sliders** for the trigger position in percent and for the threshold of each digital port. They share one component with the level slider. On touch screens, scrolling the form no longer moves a slider.
+- **Waiting for a trigger** is shown on the plot and in the status, and stays while a Single in between fails too.
+- **Settings form, after an independent review** (Neon: 4 major, 3 minor points): a level that was moved into its range does not come back after an Apply whose answer got lost; numbers are not rounded into their limits; the page does not ask the daemon about problems that it knows itself; a refused Apply keeps the message beside its field; lost or broken answers make the page read the settings again.
+- **Review of both tasks** (Neon): no blocker, 3 major and 4 minor points, all fixed. The major ones: `Auto` with a very long own time was shown as lost data, a refused USB command did not refresh the lock, and a swipe at the end of the form moved a slider.
+- **Checks:** 459 unit tests; 172 browser tests in Chromium and Firefox, 2 skipped (touch in Firefox); JS bundle 101 of 250 KB.
+- **Not tested:** real touch devices, Safari, screen readers, real hardware.

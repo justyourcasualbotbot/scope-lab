@@ -113,7 +113,9 @@ export function PlotView(): JSX.Element {
         </Match>
         <Match when={picture.phase() === "loading"}>
           <Overlay>
-            <StateMessage title={loadingText()} />
+            <StateMessage title={loadingText()}>
+              {awaitsTrigger() ? "A picture appears as soon as the trigger happens." : null}
+            </StateMessage>
           </Overlay>
         </Match>
         <Match when={noRows()}>
@@ -125,8 +127,14 @@ export function PlotView(): JSX.Element {
     </section>
   );
 
+  /** The live view has no picture because the trigger has not happened. */
+  function awaitsTrigger(): boolean {
+    return ws.online() && ws.source().kind === "live" && ws.status().text === "Waiting for trigger";
+  }
+
   function loadingText(): string {
     if (!ws.online()) return "Connecting to the daemon";
+    if (awaitsTrigger()) return "Waiting for trigger";
     return ws.source().kind === "live" ? "Waiting for the signal" : "Loading the capture";
   }
 

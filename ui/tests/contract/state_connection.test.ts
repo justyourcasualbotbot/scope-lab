@@ -610,15 +610,34 @@ describe("a preview without pictures", () => {
     expect(h.app.live.quiet()).toBeNull();
   });
 
-  it("is normal while the trigger is awaited", async () => {
-    const { h } = await running({ mode: "normal" });
+  // With 0 the automatic trigger never comes, and from 5 s on the daemon gives up before it.
+  it.each([
+    { mode: "normal" },
+    { mode: "single" },
+    { mode: "auto", auto_trigger_ms: 0 },
+    { mode: "auto", auto_trigger_ms: 5000 },
+  ])("is normal while the trigger is awaited: %o", async (trigger) => {
+    const { h } = await running(trigger);
     await vi.advanceTimersByTimeAsync(3000);
     expect(h.app.live.quiet()).toBe("trigger");
   });
 
+  it("still awaits the trigger after a capture that did not get one either", async () => {
+    const { h } = await running({ mode: "normal" });
+    await vi.advanceTimersByTimeAsync(3000);
+    h.daemon.routes["POST /api/v1/capture"] = () => apiError("CaptureTimeout", 504);
+    void h.app.capture.take();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.live.quiet()).toBe("trigger");
+
+    h.sockets.current.binary(previewFrame());
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.app.live.quiet()).toBeNull();
+  });
+
   it("is normal while a picture takes that long, during a capture, and when stopped", async () => {
-    const slow = await running({ auto_trigger_ms: 10_000 });
-    await vi.advanceTimersByTimeAsync(8000);
+    const slow = await running({ auto_trigger_ms: 4000 });
+    await vi.advanceTimersByTimeAsync(5500);
     expect(slow.h.app.live.quiet()).toBeNull();
 
     const { h } = await running();

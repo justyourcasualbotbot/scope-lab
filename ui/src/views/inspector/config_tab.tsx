@@ -1,5 +1,6 @@
 import { type JSX, Match, Show, Switch } from "solid-js";
 import { Button, FourState, StateMessage } from "../../ui-kit/index";
+import { leaveBar } from "../unsaved_bar";
 import { useWorkspace } from "../workspace_model";
 import { AnalogGroup } from "./config/analog_group";
 import { BrowserGroup } from "./config/browser_group";
@@ -17,11 +18,13 @@ export function ConfigTab(): JSX.Element {
   /** Enter in a field applies; the browser-only fields have nothing to apply. */
   function onKeyDown(event: KeyboardEvent): void {
     const field = event.target as HTMLElement;
-    if (event.key === "Enter" && field.matches("[data-number]")) {
+    if (event.key === "Enter" && !event.isComposing && field.matches("[data-number]")) {
       event.preventDefault();
       // The field is off while applying, which drops the focus: give it back, unless it moved on.
       void ws.config.apply().then(() => {
-        if (document.activeElement === document.body) field.focus();
+        if (document.activeElement !== document.body) return;
+        if (field.isConnected) field.focus();
+        else leaveBar(false);
       });
     }
   }

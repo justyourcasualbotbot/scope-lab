@@ -15,7 +15,7 @@ export function leaveBar(dirty: boolean): void {
   const lost = focused === document.body || focused?.closest(".scope-unsaved") !== null;
   if (dirty || !lost) return;
   const places = document.querySelectorAll<HTMLElement>(
-    '[role="tab"][aria-selected="true"], [data-opens-inspector], .scope-seam-pill',
+    '[role="tab"][aria-selected="true"], [data-opens-inspector], .scope-seam-pill, [data-plot-full]',
   );
   [...places].find((place) => place.closest("[hidden]") === null)?.focus();
 }
@@ -36,8 +36,9 @@ export function UnsavedBar(): JSX.Element {
     if (failure === null) return null;
     if (failure.kind === "refused") {
       const [place] = Object.keys(draft.problems()) as ProblemPlace[];
-      return place === undefined || place === "inputs"
-        ? `Not applied. ${BAD_COMBINATION}`
+      if (place === undefined) return `Not applied. ${BAD_COMBINATION}`;
+      return place === "inputs"
+        ? `Not applied. ${draft.problems().inputs}`
         : `Not applied. Correct “${fieldName(place)}”.`;
     }
     const { title, action } = describeError(failure.error);

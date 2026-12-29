@@ -104,7 +104,7 @@ function collectProblems(ws: WorkspaceModel, dismissedSettings: () => string): P
       id: "locked",
       tone: "warning",
       title: "Someone else is in control.",
-      text: "You can watch. Captures and settings are locked.",
+      text: "You can watch. Captures, settings and USB are locked.",
     });
   }
   const failure = ws.failure();

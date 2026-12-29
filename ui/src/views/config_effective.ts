@@ -112,8 +112,11 @@ export function reconcile(
       continue;
     }
     const parsed = parseNumber(entry.text, rule);
-    if ("error" in parsed) refused.set(path, entry);
-    else if (parsed.value === readField(active, path)) edits.delete(path);
+    if ("error" in parsed) {
+      // What it would go back to is active by now, and so no edit any more.
+      const done = entry.before !== undefined && entry.before === readField(active, path);
+      refused.set(path, done ? { ...entry, before: undefined } : entry);
+    } else if (parsed.value === readField(active, path)) edits.delete(path);
     else edits.set(path, parsed.value ?? undefined);
   }
 
