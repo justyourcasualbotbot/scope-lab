@@ -16,7 +16,7 @@ Every verification in `scope-lab` is deterministic, reproducible inside `$WS_ROO
 
 Verification follows three ordered pillars:
 1. **Functionality & Security (First):** Mixed-signal acquisition correctness, bus contracts, `LeaseLock` arbitration, `request_id` retry idempotency, plugin accuracy, and `local`/`lan` auth/TLS/CIDR/confinement guardrails.
-2. **Visuals, Usability & Documentation (Second):** High-FPS `uPlot` + D0–D15 canvas clarity, `Full Detail / Agent View` ghost overlay legibility, Light & Dark WCAG 2.2 AA contrast, zero layout clipping across all approved D22 orientation-aware display classes (min/max edges and dynamic cross-class transitions), coarse-pointer/narrow-viewport hygiene, and hands-on clarity of `docs/user/` and `docs/agent/` guides.
+2. **Visuals, Usability & Documentation (Second):** High-FPS analog + D0–D15 canvas clarity, `Full Detail / Agent View` ghost overlay legibility, Light & Dark WCAG 2.2 AA contrast, zero layout clipping across all approved D22 orientation-aware display classes (min/max edges and dynamic cross-class transitions), coarse-pointer/narrow-viewport hygiene, and hands-on clarity of `docs/user/` and `docs/agent/` guides.
 3. **Performance & Resource Budgets (Third):** `0` hot-path heap allocations, SIMD/RLE throughput floors, binary WS encode latency, UI frame cadence, and gzipped JS bundle ceilings.
 
 Core rules:

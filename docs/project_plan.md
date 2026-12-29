@@ -455,7 +455,7 @@
 
 **Design (approved by the lead, `2026-12-26`):** [`docs/ui-blueprints/scope-workspace/`](ui-blueprints/scope-workspace/scope-workspace-ui-blueprint.md) covers the shell, the live workspace, and saved captures. Where a task below describes another layout (side rail, bottom sheet, `control_rail`, separate capture view), the blueprint wins. Its section 7 lists API gaps to settle first.
 
-**Phase Goal:** Deliver the 4-layer SolidJS + Tailwind v4 + `uPlot` + `@tanstack/solid-virtual` browser UI served directly by `scoped`, verify all UI Always-Tested invariants and full `lan` HTTPS/Bearer/`ws-ticket` operation across Chromium & Firefox, and ship the Web UI & Troubleshooting user guides.
+**Phase Goal:** Deliver the 4-layer SolidJS + Tailwind v4 + `@tanstack/solid-virtual` browser UI served directly by `scoped`, verify all UI Always-Tested invariants and full `lan` HTTPS/Bearer/`ws-ticket` operation across Chromium & Firefox, and ship the Web UI & Troubleshooting user guides. *(Amended `2026-12-30`: `uPlot`, named in the task texts of Phases 0 and 3, was replaced by our own Canvas drawing and removed; numbers in `docs/worklog.md`, Stage 3.1.)*
 
 ## Stage 3.1 — Generated Wire Types, Transport Client, Projection Registry & App Shell
 
@@ -677,7 +677,7 @@
 - **Delivers:** Protocol annotation overlay + virtualized decode table in `ui/`, Vitest L2 + Playwright L3 E2E protocol tests, updated `docs/user/operation/{web-ui-guide,cli-guide}.md`, and `tests/stage_5_2_user_test.md`.
 - **Depends on:** `5.1`.
 - **Stage context:**
-  - Protocol overlays share the exact time axis `[t_start_ns, t_end_ns]` with `uPlot` and `digital_lanes_canvas.tsx`; clicking any row in the `@tanstack/solid-virtual` decode table centers/highlights that packet on the waveform canvas.
+  - Protocol overlays share the exact time axis `[t_start_ns, t_end_ns]` with the analog traces and the digital lanes; clicking any row in the `@tanstack/solid-virtual` decode table centers/highlights that packet on the waveform canvas.
   - Active D22 display classes & exact min/max bounds: **Class 2** (`1280×720`/`1599×900`) `Primary`; **Class 1** (`1600×900`/`2560×1080` cap), **Class 3a** (`900×640`/`1279×800`), **Class 3b** (`640×900`/`899×900`/`1080×1920`), **Class 4** (`360×800`/`639×900` + `320px` reflow), and **Class 5** (`800×480`/`1280×500`) `Supported`, plus programmatic cross-class transition sweep (`2560×1080 → … → 360×800` and `1080×1920 ↔ 1920×1080`, `800×480 ↔ 480×800`). Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `5.2.1`): run `/ui-design-blueprint` to update/lock `docs/ui-blueprints/protocol-overlays/`. `decode_table.tsx` adapts via `@container` (reflowing to stacked/compact decode rows on Class 4 with zero horizontal scroll).
   - Maintain `<= 250 KB` initial gzipped JS bundle ceiling and `<= 16.6 ms` frame budget with 10,000 decoded packets loaded.
   - Never run `git` or `gh` inside code tasks.
