@@ -549,13 +549,14 @@ export interface LockResponse {
   config_revision: number;
 }
 /**
- * Request payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire.
+ * Request payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire. holder_id is needed while someone holds the manual lock.
  *
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
  * via the `definition` "HardwareLifecycleRequest".
  */
 export interface HardwareLifecycleRequest {
   reason?: string;
+  holder_id?: string;
 }
 /**
  * Response payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire.

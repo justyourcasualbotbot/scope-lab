@@ -1,8 +1,20 @@
 import { ok } from "ws-error-typescript";
 import { type HttpClient, TIMEOUT_MS } from "../client/index";
-import type { ApiWire } from "../types/index";
+import type { ApiWire, ClientError } from "../types/index";
 import type { CommandKind, CommandResult, PendingCommands } from "./pending_commands";
 import type { ProjectionStore } from "./projection_store";
+
+const STALE: ReadonlySet<string> = new Set([
+  "ConfigRevisionMismatch",
+  "RequestTimeout",
+  "ManualLockActive",
+  "LeaseNotOwned",
+  "HardwareReleased",
+]);
+
+/** Stale form or lock, or the outcome is unknown: the truth has to be read again. */
+const isStale = (error: ClientError): boolean =>
+  STALE.has(error.code) || (error.kind !== "api" && error.kind !== "aborted");
 
 /** Configuration and USB commands. Views update only from what the daemon confirms. */
 export function createDeviceCommands(options: {
@@ -25,7 +37,10 @@ export function createDeviceCommands(options: {
   }
 
   async function usb(action: "release" | "acquire", reason?: string): CommandResult<void> {
-    const body = reason === undefined ? {} : { reason };
+    const body = {
+      holder_id: holderId,
+      ...(reason === undefined ? {} : { reason }),
+    };
     const result = await run(
       action === "release" ? "usb_release" : "usb_acquire",
       TIMEOUT_MS.hardware,
@@ -35,9 +50,11 @@ export function createDeviceCommands(options: {
           : http.acquireHardware(body, { signal, correlationId }),
     );
     if (!result.ok) {
+      if (isStale(result.error)) options.resync();
       return result;
     }
     projections.patchStatus({ hardware_state: result.value.hardware_state });
+    options.onWrite();
     return ok();
   }
 
@@ -56,12 +73,7 @@ export function createDeviceCommands(options: {
       if (result.ok) {
         projections.applyConfig(result.value);
         options.onWrite();
-      } else if (
-        // Stale form, or the outcome is unknown: read the truth again.
-        result.error.code === "ConfigRevisionMismatch" ||
-        result.error.code === "RequestTimeout" ||
-        result.error.kind === "timeout"
-      ) {
+      } else if (isStale(result.error)) {
         options.resync();
       }
       return result;

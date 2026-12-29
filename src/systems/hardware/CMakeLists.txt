@@ -2,8 +2,10 @@
 
 add_library(ws-sys-hardware STATIC
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/device_profile.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/mock_capabilities.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/mock_driver.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/mock_motion.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/mock_trigger.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/lease_lock.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/hardware/hardware_worker.cpp"
   "${CMAKE_SOURCE_DIR}/src/systems/hardware/hardware_system.cpp"
@@ -45,6 +47,27 @@ if(BUILD_TESTING)
   scope_lab_apply_warnings(scope_lab_mock_driver_profile_test)
 
   catch_discover_tests(scope_lab_mock_driver_profile_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      TIMEOUT 30
+  )
+
+  add_executable(scope_lab_mock_trigger_test
+    "${CMAKE_SOURCE_DIR}/tests/unit/hardware/mock_trigger_test.cpp"
+  )
+  target_include_directories(scope_lab_mock_trigger_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_mock_trigger_test
+    PRIVATE
+      ws-sys-hardware
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_mock_trigger_test)
+
+  catch_discover_tests(scope_lab_mock_trigger_test
     DISCOVERY_MODE PRE_TEST
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     PROPERTIES

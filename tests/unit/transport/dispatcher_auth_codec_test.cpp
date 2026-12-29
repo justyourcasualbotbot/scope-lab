@@ -391,6 +391,7 @@ struct MockBusHarness {
   acq::RawCapturePart last_raw_part = acq::RawCapturePart::Bin;
   std::string last_lock_action;
   std::string last_lifecycle_reason;
+  std::optional<std::string> last_lifecycle_holder;
 
   MockBusHarness() {
     auto ep_res = bus.create_endpoint(
@@ -510,6 +511,7 @@ struct MockBusHarness {
         [this](const hw::ReleaseHardware& req)
             -> hw::HardwareResult<hw::HardwareLifecycleResult> {
           last_lifecycle_reason = req.reason;
+          last_lifecycle_holder = req.holder_id;
           hw_status.state = hw::HardwareState::Released;
           return hw::HardwareLifecycleResult{
               .hardware_state = hw::HardwareState::Released,
@@ -522,6 +524,7 @@ struct MockBusHarness {
         [this](const hw::AcquireHardware& req)
             -> hw::HardwareResult<hw::HardwareLifecycleResult> {
           last_lifecycle_reason = req.reason;
+          last_lifecycle_holder = req.holder_id;
           hw_status.state = hw::HardwareState::Idle;
           return hw::HardwareLifecycleResult{
               .hardware_state = hw::HardwareState::Idle,
@@ -1442,7 +1445,7 @@ TEST_CASE("ApiDispatcher routes all 18 endpoints, errors & golden fixtures",
     };
     const auto cap_timeout_r =
         dispatcher.dispatch(make_req("POST", "/api/v1/capture", "{}"));
-    REQUIRE(cap_timeout_r.status == 408);
+    REQUIRE(cap_timeout_r.status == 504);
     const auto cap_timeout_json = nlohmann::json::parse(cap_timeout_r.body);
     CHECK(cap_timeout_json["code"] == "CaptureTimeout");
     CHECK(cap_timeout_json["source"] == "hardware");
@@ -1642,6 +1645,19 @@ TEST_CASE("ApiDispatcher routes all 18 endpoints, errors & golden fixtures",
         dispatcher.dispatch(make_req("POST", "/api/v1/hardware/acquire", "{}"));
     REQUIRE(hw_acq.status == 200);
     CHECK(nlohmann::json::parse(hw_acq.body)["released"] == false);
+    CHECK_FALSE(harness.last_lifecycle_holder.has_value());
+
+    for (const std::string action : {"release", "acquire"}) {
+      const std::string path = "/api/v1/hardware/" + action;
+      CHECK(dispatcher
+                .dispatch(make_req("POST", path, R"({"holder_id":"tab-1"})"))
+                .status == 200);
+      CHECK(harness.last_lifecycle_holder == "tab-1");
+      for (const char* bad : {R"({"holder_id":""})", R"({"holder_id":1})",
+                              R"({"holder":"tab-1"})"}) {
+        CHECK(dispatcher.dispatch(make_req("POST", path, bad)).status == 400);
+      }
+    }
 
     // UI config
     const auto ui_r = dispatcher.dispatch(make_req("GET", "/api/v1/ui-config"));

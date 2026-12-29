@@ -227,7 +227,7 @@ Executed host-native on the Linux machine connected to the physical PicoScope 54
 4. **`[Human / Gate 4B]`** Physically toggle probe attenuation (`1x` vs `10x`), update channel config, and verify reported volts scale accurately and display the matching UI badge.
 5. **`[Human / Gate 4B]`** Verify USB handoff: `scope-cli hardware release` → open desktop PicoScope 7 & capture → close PicoScope 7 → `scope-cli hardware acquire` → resume `scoped` capture without restarting the daemon.
 6. **`[Human / Gate 4B]`** Verify clean recovery on physical USB unplug/replug (`DeviceNotFound` degraded state -> `acquire` recovery).
-7. **`[Gate 4A -> 4B]`** **Unreachable-trigger watchdog abort on real hardware:** arm `Normal` trigger above the live signal amplitude, confirm `ps5000aStop` aborts cleanly at `timeout_ms` (`408 CaptureTimeout`), and confirm subsequent captures succeed without wedging the USB handle.
+7. **`[Gate 4A -> 4B]`** **Unreachable-trigger watchdog abort on real hardware:** arm `Normal` trigger above the live signal amplitude, confirm `ps5000aStop` aborts cleanly at `timeout_ms` (`504 CaptureTimeout`), and confirm subsequent captures succeed without wedging the USB handle.
 8. **`[Gate 4A -> 4B]`** **Real analog clipping/overrange:** set voltage range below the physical probe-cal/test signal amplitude and verify `clipped: true` in CLI stats and a visible clip indicator in the Browser UI.
 9. **`[Human / Gate 4B]`** **Live USB preview + agent interleaving UX:** observe live physical traces in the Browser UI while issuing `scope-cli capture` and `scope-cli slice`, verifying smooth pause/resume and accurate ghost overlays on real signals.
 

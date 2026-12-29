@@ -14,7 +14,7 @@
 | `slice CAPTURE_ID` | `--from-ns T`, `--to-ns T` (both required), `--bins N`, `--channels A,PORT0`, `--transitions` |
 | `export CAPTURE_ID` | `--out DIR` (required) |
 | `lock status` \| `lock release-admin` | `--reason TEXT` |
-| `hardware release` \| `hardware acquire` | `--reason TEXT` |
+| `hardware release` \| `hardware acquire` | `--reason TEXT`, `--holder-id ID` |
 
 `capture` and `analyze` send `"source": "agent"`. In `captures`, `temporary: true` means the capture is only in memory: `export` it to keep it.
 

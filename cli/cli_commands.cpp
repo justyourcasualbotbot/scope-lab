@@ -80,7 +80,7 @@ Commands:
   lock release-admin        take the manual lock away from its holder
       --reason TEXT
   hardware release|acquire  hand the oscilloscope to or from other software
-      --reason TEXT
+      --reason TEXT, --holder-id ID
 
 Times are nanoseconds relative to the trigger.
 
@@ -275,8 +275,8 @@ Result get(const Call& call, const std::string& target) {
   return call.client.send({.target = target});
 }
 
-Result post_with_reason(const Call& call, const std::string& target) {
-  json body = json::object();
+Result post_with_reason(const Call& call, const std::string& target,
+                        json body = json::object()) {
   put_text(body, "reason", call.options, "--reason");
   return call.client.send(
       {.method = "POST", .target = target, .body = dump_json_utf8_safe(body)});
@@ -580,7 +580,10 @@ Result run_lock(const Call& call) {
 }
 
 Result run_hardware(const Call& call) {
-  return post_with_reason(call, "/api/v1/hardware/" + call.args.front());
+  json body = json::object();
+  put_text(body, "holder_id", call.options, "--holder-id");
+  return post_with_reason(call, "/api/v1/hardware/" + call.args.front(),
+                          std::move(body));
 }
 
 [[nodiscard]] const std::vector<Command>& commands() {
@@ -641,7 +644,7 @@ Result run_hardware(const Call& call) {
        .args = {"status|release-admin"},
        .run = run_lock},
       {.name = "hardware",
-       .options = {{.name = "--reason"}},
+       .options = {{.name = "--reason"}, {.name = "--holder-id"}},
        .args = {"release|acquire"},
        .run = run_hardware},
   };

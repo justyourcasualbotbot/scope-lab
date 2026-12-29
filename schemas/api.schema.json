@@ -619,11 +619,12 @@
     },
     "HardwareLifecycleRequest": {
       "title": "HardwareLifecycleRequest",
-      "description": "Request payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire.",
+      "description": "Request payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire. holder_id is needed while someone holds the manual lock.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "reason": { "type": "string" }
+        "reason": { "type": "string" },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
       }
     },
     "HardwareLifecycleResponse": {

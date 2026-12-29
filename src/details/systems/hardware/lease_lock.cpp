@@ -275,7 +275,9 @@ HardwareResult<void> LeaseLock::check_write_allowed(
   return std::unexpected(make_lease_error(
       HardwareErrorCode::ManualLockActive,
       "Write blocked by active Manual control lease held by '" +
-          holder_id_.value_or(std::string("unknown")) + "'"));
+          holder_id_.value_or(std::string("unknown")) +
+          "'. Wait, or ask the holder to end it. Only an administrator may "
+          "take it away: 'scope-cli lock release-admin'"));
 }
 
 void LeaseLock::announce_renewal(

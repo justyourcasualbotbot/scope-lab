@@ -1272,6 +1272,16 @@ TEST_CASE("HardwareWorker keeps Previewing only for a running preview",
   REQUIRE_FALSE(timeout.has_value());
   CHECK(timeout.error().code == HardwareErrorCode::CaptureTimeout);
   CHECK(worker.state() == HardwareState::Previewing);
+
+  // Aborted soon after a preview that was fine: that one does not count.
+  auto again = worker.enqueue_preview_capture(target, std::nullopt, 30000);
+  REQUIRE(again.has_value());
+  while (again->wait_for(std::chrono::milliseconds{5}) !=
+         std::future_status::ready) {
+    worker.request_abort_active_capture();
+  }
+  CHECK(again->get().error().code == HardwareErrorCode::CaptureAborted);
+  CHECK(worker.state() == HardwareState::Idle);
   worker.stop();
 }
 
@@ -1989,4 +1999,207 @@ TEST_CASE("The mock_motion setting reaches the mock driver",
     REQUIRE(hw.stop().has_value());
     REQUIRE(bus.stop_and_drain().has_value());
   }
+}
+
+namespace {
+
+// Nothing reaches 1.9 V in the default config, and Normal mode never gives up
+// by itself.
+[[nodiscard]] AcquisitionConfig never_triggers() {
+  AcquisitionConfig config = default_acquisition_config();
+  config.trigger.mode = ws::systems::hardware::TriggerMode::Normal;
+  config.trigger.threshold_v = 1.9;
+  return config;
+}
+
+}  // namespace
+
+TEST_CASE("A preview waiting for its trigger makes way for other work",
+          "[hardware][preview][trigger]") {
+  MockDriverConfig mcfg;
+  mcfg.profiles_dir = kProfilesDir;
+  std::mutex states_mutex;
+  std::vector<HardwareState> states;
+  HardwareWorkerConfig wcfg;
+  wcfg.profiles_dir = kProfilesDir;
+  wcfg.on_state_change = [&](HardwareState state,
+                             const std::optional<std::string>&) {
+    std::scoped_lock lock(states_mutex);
+    states.push_back(state);
+  };
+  HardwareWorker worker(std::make_unique<MockDriver>(mcfg), std::move(wcfg));
+  REQUIRE(worker.start(never_triggers()).has_value());
+  std::vector<std::int16_t> buf(4096, 0);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(buf);
+
+  const auto waiting_preview = [&] {
+    auto preview = worker.enqueue_preview_capture(target, std::nullopt, 30000);
+    REQUIRE(preview.has_value());
+    return std::move(*preview);
+  };
+  const auto aborted_soon = [](auto& future) {
+    REQUIRE(future.wait_for(std::chrono::seconds{5}) ==
+            std::future_status::ready);
+    const auto result = future.get();
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().code == HardwareErrorCode::CaptureAborted);
+  };
+
+  auto running = waiting_preview();
+  REQUIRE(running.wait_for(std::chrono::milliseconds{50}) ==
+          std::future_status::timeout);
+  {
+    auto change = worker.enqueue_apply_config(never_triggers());
+    REQUIRE(change.has_value());
+    REQUIRE(change->wait_for(std::chrono::seconds{5}) ==
+            std::future_status::ready);
+    REQUIRE(change->get().has_value());
+  }
+  aborted_soon(running);
+  // Live view goes on: the state does not drop to Idle and back.
+  CHECK(worker.state() == HardwareState::Previewing);
+  {
+    std::scoped_lock lock(states_mutex);
+    CHECK(states == std::vector<HardwareState>{HardwareState::Idle,
+                                               HardwareState::Previewing});
+  }
+
+  // A preview that had not started yet must not hold up what came after it.
+  auto first = worker.enqueue_block_capture(target, std::nullopt, 30000);
+  REQUIRE(first.has_value());
+  auto queued = waiting_preview();
+  auto change = worker.enqueue_apply_config(never_triggers());
+  REQUIRE(change.has_value());
+  worker.request_abort_active_capture();
+  // The abort may come before the block capture is armed: repeat it.
+  while (first->wait_for(std::chrono::milliseconds{5}) !=
+         std::future_status::ready) {
+    worker.request_abort_active_capture();
+  }
+  aborted_soon(queued);
+  REQUIRE(change->wait_for(std::chrono::seconds{5}) ==
+          std::future_status::ready);
+  worker.stop();
+}
+
+TEST_CASE("Waiting for a preview trigger is not a hardware error",
+          "[hardware][preview][trigger]") {
+  ws::Bus bus;
+  HardwareSystem hw(bus);
+  REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
+  REQUIRE(hw.start().has_value());
+  REQUIRE(must_request<HardwareResult<HardwareConfigOperationResult>>(
+              bus, ApplyHardwareConfig{.config = never_triggers()})
+              .has_value());
+  std::vector<std::int16_t> buf(4096, 0);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(buf);
+  for (int i = 0; i < 3; ++i) {
+    const auto preview = must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus, ExecutePreviewCapture{.target = target, .timeout_ms = 20U});
+    REQUIRE_FALSE(preview.has_value());
+    CHECK(preview.error().code == HardwareErrorCode::CaptureTimeout);
+    CHECK(hw.status_snapshot().state == HardwareState::Previewing);
+  }
+  CHECK_FALSE(hw.status_snapshot().last_error.has_value());
+  REQUIRE(hw.stop().has_value());
+}
+
+TEST_CASE("USB release and acquire respect the manual lock",
+          "[hardware][lease][usb]") {
+  FakeClock clock;
+  ws::Bus bus;
+  HardwareBusObserver observer(bus);
+  HardwareSystemOptions opts;
+  opts.clock_now = clock.fn();
+  opts.tier1_overrides_json = R"({"manual_lock_idle_timeout_s":60})";
+  HardwareSystem hw(bus, std::move(opts));
+  REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
+  REQUIRE(hw.start().has_value());
+
+  using Lifecycle = HardwareResult<HardwareLifecycleResult>;
+  const auto release = [&](std::optional<std::string> holder) {
+    return must_request<Lifecycle>(
+        bus, ReleaseHardware{.reason = "x", .holder_id = std::move(holder)});
+  };
+  const auto acquire = [&](std::optional<std::string> holder) {
+    return must_request<Lifecycle>(
+        bus, AcquireHardware{.reason = "x", .holder_id = std::move(holder)});
+  };
+  const auto lock = [&] {
+    REQUIRE(must_request<HardwareResult<LeaseOperationResult>>(
+                bus, AcquireLease{.holder_id = "ui-1"})
+                .has_value());
+  };
+  const auto refused = [](const Lifecycle& result) {
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().code == HardwareErrorCode::ManualLockActive);
+    CHECK(result.error().message->find("scope-cli lock release-admin") !=
+          std::string::npos);
+  };
+
+  lock();
+  for (const auto& other :
+       {std::optional<std::string>{}, std::optional<std::string>{"agent"}}) {
+    refused(release(other));
+    CHECK(hw.status_snapshot().state == HardwareState::Idle);
+  }
+  CHECK(observer.released.snapshot().empty());
+
+  // The holder may do both, and doing so keeps the lease alive.
+  clock.advance_s(50);
+  REQUIRE(release("ui-1").has_value());
+  clock.advance_s(50);
+  for (const auto& other :
+       {std::optional<std::string>{}, std::optional<std::string>{"agent"}}) {
+    refused(acquire(other));
+    CHECK(hw.status_snapshot().state == HardwareState::Released);
+  }
+  REQUIRE(acquire("ui-1").has_value());
+
+  // An expired lease blocks nobody.
+  clock.advance_s(61);
+  REQUIRE(release("agent").has_value());
+  REQUIRE(acquire(std::nullopt).has_value());
+
+  lock();
+  refused(release(std::nullopt));
+  REQUIRE(must_request<HardwareResult<LeaseOperationResult>>(
+              bus, ForceReleaseLease{.reason = "admin"})
+              .has_value());
+  REQUIRE(release(std::nullopt).has_value());
+  REQUIRE(acquire(std::nullopt).has_value());
+  REQUIRE(hw.stop().has_value());
+}
+
+TEST_CASE("A refused release leaves the running preview alone",
+          "[hardware][lease][usb]") {
+  ws::Bus bus;
+  HardwareSystem hw(bus);
+  REQUIRE(hw.initialize(kHardwareConfigPath, "{}").has_value());
+  REQUIRE(hw.start().has_value());
+  REQUIRE(must_request<HardwareResult<HardwareConfigOperationResult>>(
+              bus, ApplyHardwareConfig{.config = never_triggers()})
+              .has_value());
+  REQUIRE(must_request<HardwareResult<LeaseOperationResult>>(
+              bus, AcquireLease{.holder_id = "ui-1"})
+              .has_value());
+  std::vector<std::int16_t> buf(4096, 0);
+  CaptureBufferTarget target;
+  target.analog[0] = std::span<std::int16_t>(buf);
+  auto preview = std::async(std::launch::async, [&] {
+    return must_request<HardwareResult<CapturedBlockMetadata>>(
+        bus, ExecutePreviewCapture{.target = target, .timeout_ms = 2000U});
+  });
+  while (hw.status_snapshot().state != HardwareState::Previewing) {
+    REQUIRE(preview.wait_for(std::chrono::milliseconds{2}) ==
+            std::future_status::timeout);
+  }
+  const auto refused = must_request<HardwareResult<HardwareLifecycleResult>>(
+      bus, ReleaseHardware{.reason = "x"});
+  REQUIRE_FALSE(refused.has_value());
+  // It ran to its own end: nothing aborted it.
+  CHECK(preview.get().error().code == HardwareErrorCode::CaptureTimeout);
+  REQUIRE(hw.stop().has_value());
 }

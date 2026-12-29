@@ -725,12 +725,16 @@ struct LeaseOperationResult {
 
 struct ReleaseHardware {
   std::string reason;
+  // Who is asking; needed while someone holds the manual lock.
+  std::optional<std::string> holder_id = std::nullopt;
 
   [[nodiscard]] bool operator==(const ReleaseHardware&) const = default;
 };
 
 struct AcquireHardware {
   std::string reason;
+  // Who is asking; needed while someone holds the manual lock.
+  std::optional<std::string> holder_id = std::nullopt;
 
   [[nodiscard]] bool operator==(const AcquireHardware&) const = default;
 };

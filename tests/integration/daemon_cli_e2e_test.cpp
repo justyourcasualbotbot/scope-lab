@@ -564,6 +564,79 @@ TEST_CASE("scope-cli export saves the capture exactly as the daemon stored it",
   CHECK(bytes == read_file(installed.root() / "var/captures" / (id + ".bin")));
 }
 
+namespace {
+
+// What a browser sends to take the lock; scope-cli has no command for it.
+[[nodiscard]] json http_post(const std::string& port, const std::string& path,
+                             const std::string& body) {
+  const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  REQUIRE(fd >= 0);
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<std::uint16_t>(std::stoi(port)));
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  REQUIRE(::connect(fd, reinterpret_cast<const sockaddr*>(&addr),
+                    sizeof(addr)) == 0);
+  const std::string request = std::format(
+      "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: "
+      "application/json\r\nContent-Length: {}\r\nConnection: "
+      "close\r\n\r\n{}",
+      path, port, body.size(), body);
+  REQUIRE(::send(fd, request.data(), request.size(), MSG_NOSIGNAL) ==
+          static_cast<ssize_t>(request.size()));
+  std::string reply;
+  std::array<char, 4096> chunk{};
+  for (ssize_t got = 0; (got = ::read(fd, chunk.data(), chunk.size())) > 0;) {
+    reply.append(chunk.data(), static_cast<std::size_t>(got));
+  }
+  ::close(fd);
+  INFO(reply);
+  REQUIRE(reply.starts_with("HTTP/1.1 200"));
+  return json::parse(reply.substr(reply.find("\r\n\r\n") + 4U));
+}
+
+}  // namespace
+
+TEST_CASE("Only the lock holder hands the oscilloscope over",
+          "[e2e][cli][lock]") {
+  const InstalledConfig installed;
+  Daemon daemon(installed);
+  const EnvMap env{{"SCOPED_UNIX", installed.socket().string()}};
+  const std::string url = "http://127.0.0.1:" + daemon.port();
+  const auto run = [&env](std::vector<std::string> args) {
+    return cli(std::move(args), env);
+  };
+
+  check_schema(http_post(daemon.port(), "/api/v1/lock",
+                         R"({"action":"acquire","holder_id":"ui"})"),
+               "LockResponse");
+
+  // The same over the local socket and over HTTP.
+  for (const auto& route :
+       {std::vector<std::string>{}, std::vector<std::string>{"--url", url}}) {
+    for (const std::string action : {"release", "acquire"}) {
+      std::vector<std::string> args{"hardware", action};
+      args.insert(args.end(), route.begin(), route.end());
+      const auto refused = run(args);
+      CHECK(refused.failed(1) == "ManualLockActive");
+      CHECK(refused.err.contains("scope-cli lock release-admin"));
+      args.insert(args.end(), {"--holder-id", "someone-else"});
+      CHECK(run(args).failed(1) == "ManualLockActive");
+      args.back() = "ui";
+      const auto done = run(args).ok();
+      check_schema(done, "HardwareLifecycleResponse");
+      CHECK(done.at("released") == (action == "release"));
+    }
+  }
+
+  // The administrator's way.
+  CHECK(run({"hardware", "release"}).failed(1) == "ManualLockActive");
+  check_schema(run({"lock", "release-admin"}).ok(), "LockResponse");
+  check_schema(run({"hardware", "release"}).ok(), "HardwareLifecycleResponse");
+  check_schema(run({"hardware", "acquire"}).ok(), "HardwareLifecycleResponse");
+  CHECK(daemon.stop() == 0);
+}
+
 TEST_CASE("scope-cli finds the daemon by URL, profile and default socket",
           "[e2e][cli][connection]") {
   InstalledConfig installed;

@@ -33,7 +33,7 @@ The **log of `scoped`** is what it prints in the terminal where it runs. For a s
 | Banner `Stale data — reconnecting...`, state `Reconnecting`, **Old data** on the plot | The daemon does not answer: stopped, network or tunnel broken | Check `scoped` and the tunnel. The page reconnects by itself; **Try now** does not wait |
 | After a restart of `scoped`, only channel A is on and other settings are gone | Channel, trigger and time settings are not kept; `scoped` starts with built-in ones | Apply them again. To keep a setup, run `scope-cli config > my-setup.json` before the restart and `scope-cli config --file my-setup.json` after it |
 | State `No new data` | No pictures arrive although the daemon answers | Wait; if it stays, check the trigger settings and the log |
-| State `Waiting for trigger`, with **Cancel** | **Single** waits for the trigger condition | Change level, source or edge, choose mode `Auto`, or press **Cancel**. The simulator always triggers |
+| State `Waiting for trigger`, with **Cancel** | **Single** waits for the trigger condition | Change level, source or edge, choose mode `Auto`, or press **Cancel**. A level outside the signal never triggers |
 | `No trigger` | The trigger did not happen within the wait time | Same as above, or raise **Wait for Single** under **This browser only** |
 
 ## Control and Settings

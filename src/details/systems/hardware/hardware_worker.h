@@ -193,6 +193,8 @@ class HardwareWorker {
       HardwareState next_state,
       std::optional<std::string> detail = std::nullopt) const;
   void abort_active_capture_locked() noexcept;
+  // A preview may wait long for its trigger, so newer work stops it.
+  void preempt_preview() noexcept;
   void transition_state(HardwareState next_state,
                         std::optional<std::string> detail = std::nullopt);
 
@@ -247,6 +249,8 @@ class HardwareWorker {
   bool watchdog_armed_ = false;
   bool watchdog_fired_ = false;
   bool active_capture_is_preview_ = false;
+  // The preview was stopped for newer work; live view goes on.
+  bool preview_preempted_ = false;
 };
 
 }  // namespace ws::systems::hardware::detail

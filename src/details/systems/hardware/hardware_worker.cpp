@@ -171,6 +171,14 @@ void HardwareWorker::request_abort_active_capture() noexcept {
   abort_active_capture_locked();
 }
 
+void HardwareWorker::preempt_preview() noexcept {
+  std::scoped_lock lock(watchdog_mutex_);
+  if (active_capture_is_preview_) {
+    preview_preempted_ = true;
+    abort_active_capture_locked();
+  }
+}
+
 HardwareResult<std::future<HardwareResult<AcquisitionConfig>>>
 HardwareWorker::enqueue_apply_config(
     AcquisitionConfig config,
@@ -196,6 +204,8 @@ HardwareWorker::enqueue_apply_config(
   task.not_after = not_after;
   auto future = task.promise.get_future();
   queue_.emplace_back(std::move(task));
+  // Under the lock, so that it cannot hit a preview that starts afterwards.
+  preempt_preview();
   queue_cv_.notify_one();
   return future;
 }
@@ -230,18 +240,8 @@ HardwareWorker::enqueue_block_capture(
     task.expected_config_revision = expected_config_revision;
     future = task.promise.get_future();
     queue_.emplace_back(std::move(task));
-  }
-
-  // Yield any active preview capture promptly so explicit block captures do not
-  // stall behind preview frames.
-  {
-    std::scoped_lock wd_lock(watchdog_mutex_);
-    if (active_capture_is_preview_ && active_capture_stop_ != nullptr) {
-      active_capture_stop_->request_stop();
-      if (driver_) {
-        driver_->abort_capture();
-      }
-    }
+    // Under the lock, so that it cannot hit a preview that starts afterwards.
+    preempt_preview();
   }
 
   queue_cv_.notify_one();
@@ -538,11 +538,23 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
   bool state_changed = false;
   {
     std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
+    preview_preempted_ = false;
     if (stopping_ || worker_stop_token.stop_requested() ||
         pending_release_requests_ > 0 || released_) {
       return std::unexpected(
           make_worker_error(HardwareErrorCode::CaptureAborted,
                             "Hardware capture aborted before arming"));
+    }
+    // The same for work that was queued before this preview could be stopped.
+    preview_preempted_ =
+        is_preview && std::ranges::any_of(queue_, [](const WorkerTask& task) {
+          return std::holds_alternative<ApplyConfigTask>(task) ||
+                 std::holds_alternative<BlockCaptureTask>(task);
+        });
+    if (preview_preempted_) {
+      return std::unexpected(
+          make_worker_error(HardwareErrorCode::CaptureAborted,
+                            "Preview made way for queued work"));
     }
     watchdog_armed_ = true;
     watchdog_fired_ = false;
@@ -733,12 +745,16 @@ void HardwareWorker::handle_preview_capture_task(
 
   auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
                                                stop_token, /*is_preview=*/true);
-  // A preview that waits for its trigger is still running. One that was aborted
-  // or failed must not keep the state up.
-  if (capture_res.has_value() ||
-      capture_res.error().code == HardwareErrorCode::CaptureTimeout) {
-    std::scoped_lock lock(queue_mutex_);
-    previewing_until_ = std::chrono::steady_clock::now() + kPreviewLinger;
+  {
+    std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
+    // A preview that waits for its trigger, or made way for newer work, is
+    // still running. One that was aborted or failed must not keep the state up.
+    const bool running =
+        capture_res.has_value() || preview_preempted_ ||
+        capture_res.error().code == HardwareErrorCode::CaptureTimeout;
+    previewing_until_ = running
+                            ? std::chrono::steady_clock::now() + kPreviewLinger
+                            : std::chrono::steady_clock::time_point{};
   }
 
   return_to_resting_state();

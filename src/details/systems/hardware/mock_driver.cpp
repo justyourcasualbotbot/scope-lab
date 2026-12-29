@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -16,12 +15,14 @@
 #include <vector>
 
 #include "details/systems/hardware/device_profile.h"
+#include "details/systems/hardware/mock_capabilities.h"
 
 namespace ws::systems::hardware::detail {
 namespace {
 
 constexpr std::string_view kMockSource = "hardware.mock_driver";
-constexpr double kTwoPi = 2.0 * std::numbers::pi;
+// How often a waiting trigger looks at the changing signal again.
+constexpr std::chrono::milliseconds kMotionTick{10};
 
 [[nodiscard]] HardwareError make_mock_error(HardwareErrorCode code,
                                             std::string message) {
@@ -49,232 +50,6 @@ constexpr double kTwoPi = 2.0 * std::numbers::pi;
   return ns > 0 ? static_cast<std::uint64_t>(ns) : 0ULL;
 }
 
-[[nodiscard]] double evaluate_analog_sample(const MockChannelSignal& signal,
-                                            double t_sec,
-                                            bool clip_injected) noexcept {
-  const double phase_angle =
-      ((kTwoPi * signal.frequency_hz) * t_sec) + signal.phase_rad;
-  if (clip_injected) {
-    const double wave = std::sin(phase_angle);
-    return wave >= 0.0 ? 1.5 : -1.5;
-  }
-
-  switch (signal.kind) {
-    case MockSignalKind::Sine:
-      return signal.dc_offset_ratio +
-             (signal.amplitude_ratio * std::sin(phase_angle));
-    case MockSignalKind::Square: {
-      const double cycles =
-          (signal.frequency_hz * t_sec) + (signal.phase_rad / kTwoPi);
-      const double frac = cycles - std::floor(cycles);
-      const double polarity = (frac < 0.5) ? 1.0 : -1.0;
-      return signal.dc_offset_ratio + (signal.amplitude_ratio * polarity);
-    }
-    case MockSignalKind::Pwm: {
-      const double duty = std::clamp(signal.duty_cycle, 0.01, 0.99);
-      const double cycles =
-          (signal.frequency_hz * t_sec) + (signal.phase_rad / kTwoPi);
-      const double frac = cycles - std::floor(cycles);
-      const double polarity = (frac < duty) ? 1.0 : -1.0;
-      return signal.dc_offset_ratio + (signal.amplitude_ratio * polarity);
-    }
-    case MockSignalKind::ClippedRail:
-      return signal.dc_offset_ratio + (1.5 * std::sin(phase_angle));
-  }
-  return 0.0;
-}
-
-[[nodiscard]] std::int16_t synthesize_digital_port_sample(
-    std::size_t port_idx, std::uint64_t sample_index,
-    std::uint64_t seed) noexcept {
-  if (port_idx == 0) {
-    // PORT0 (D0..D7): D0..D3 binary clock dividers + D4..D7 seeded nibble.
-    const auto low_nibble = static_cast<std::uint16_t>(
-        ((sample_index & 1ULL) << 0U) | (((sample_index >> 1U) & 1ULL) << 1U) |
-        (((sample_index >> 2U) & 1ULL) << 2U) |
-        (((sample_index >> 3U) & 1ULL) << 3U));
-    const auto high_nibble = static_cast<std::uint16_t>(
-        (((sample_index >> 4U) ^ (seed & 0x0FULL)) & 0x0FULL) << 4U);
-    return static_cast<std::int16_t>(low_nibble | high_nibble);
-  }
-
-  // PORT1 (D8..D15): D8..D11 shifted counter + D12..D15 seeded nibble.
-  const auto low_nibble =
-      static_cast<std::uint16_t>((((sample_index >> 2U) + 1ULL) & 0x0FULL));
-  const auto high_nibble = static_cast<std::uint16_t>(
-      (((sample_index >> 5U) ^ ((seed >> 4U) & 0x0FULL)) & 0x0FULL) << 4U);
-  return static_cast<std::int16_t>(low_nibble | high_nibble);
-}
-
-[[nodiscard]] DeviceCapabilities make_ps5444d_live_capabilities() {
-  return DeviceCapabilities{
-      .profile_id = "",
-      .variant = "5444DMSO",
-      .display_name = "PicoScope 5444D MSO (Mock)",
-      .driver_family = "ps5000a",
-      .driver_kind = DriverKind::Mock,
-      .profile_matched = false,
-      .bandwidth_mhz = 200.0,
-      .analog_channel_count = 4,
-      .couplings = {Coupling::Dc, Coupling::Ac},
-      .voltage_ranges_mv = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000,
-                            20000},
-      .probe_attenuations = {ProbeAttenuation::X1, ProbeAttenuation::X10,
-                             ProbeAttenuation::X100},
-      .bandwidth_limiters_mhz = {20},
-      .resolution_modes =
-          {
-              ResolutionModeCapabilities{
-                  .resolution_bits = FlexResBits::Bits8,
-                  .max_analog_channels = 4,
-                  .digital_ports_allowed = true,
-                  .max_sample_rate_hz_by_channels = {1'000'000'000.0,
-                                                     500'000'000.0,
-                                                     250'000'000.0,
-                                                     250'000'000.0},
-                  .max_buffer_samples = 536'870'912ULL,
-                  .adc_count_min = -32512,
-                  .adc_count_max = 32512,
-              },
-              ResolutionModeCapabilities{
-                  .resolution_bits = FlexResBits::Bits12,
-                  .max_analog_channels = 4,
-                  .digital_ports_allowed = true,
-                  .max_sample_rate_hz_by_channels = {500'000'000.0,
-                                                     250'000'000.0,
-                                                     125'000'000.0,
-                                                     125'000'000.0},
-                  .max_buffer_samples = 268'435'456ULL,
-                  .adc_count_min = -32512,
-                  .adc_count_max = 32512,
-              },
-              ResolutionModeCapabilities{
-                  .resolution_bits = FlexResBits::Bits14,
-                  .max_analog_channels = 4,
-                  .digital_ports_allowed = true,
-                  .max_sample_rate_hz_by_channels = {125'000'000.0,
-                                                     125'000'000.0,
-                                                     125'000'000.0,
-                                                     125'000'000.0},
-                  .max_buffer_samples = 268'435'456ULL,
-                  .adc_count_min = -32512,
-                  .adc_count_max = 32512,
-              },
-              ResolutionModeCapabilities{
-                  .resolution_bits = FlexResBits::Bits15,
-                  .max_analog_channels = 2,
-                  .digital_ports_allowed = true,
-                  .max_sample_rate_hz_by_channels = {125'000'000.0,
-                                                     125'000'000.0, 0.0, 0.0},
-                  .max_buffer_samples = 268'435'456ULL,
-                  .adc_count_min = -32512,
-                  .adc_count_max = 32512,
-              },
-              ResolutionModeCapabilities{
-                  .resolution_bits = FlexResBits::Bits16,
-                  .max_analog_channels = 1,
-                  .digital_ports_allowed = false,
-                  .max_sample_rate_hz_by_channels = {62'500'000.0, 0.0, 0.0,
-                                                     0.0},
-                  .max_buffer_samples = 268'435'456ULL,
-                  .adc_count_min = -32767,
-                  .adc_count_max = 32767,
-              },
-          },
-      .digital_mso_supported = true,
-      .digital_channel_count = 16,
-      .digital_ports =
-          {
-              DigitalPortDescriptor{
-                  .id = DigitalPortId::Port0,
-                  .bit_offset = 0,
-                  .pins = {"D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"},
-              },
-              DigitalPortDescriptor{
-                  .id = DigitalPortId::Port1,
-                  .bit_offset = 8,
-                  .pins = {"D8", "D9", "D10", "D11", "D12", "D13", "D14",
-                           "D15"},
-              },
-          },
-      .logic_threshold_min_v = -5.0,
-      .logic_threshold_max_v = 5.0,
-      .logic_threshold_default_v = 1.5,
-      .digital_max_sample_rate_hz = 500'000'000.0,
-      .trigger_sources = {TriggerSource::A, TriggerSource::B, TriggerSource::C,
-                          TriggerSource::D, TriggerSource::Ext,
-                          TriggerSource::Port0, TriggerSource::Port1},
-      .trigger_modes = {TriggerMode::Auto, TriggerMode::Normal,
-                        TriggerMode::Single, TriggerMode::None},
-      .trigger_directions = {TriggerDirection::Rising,
-                             TriggerDirection::Falling,
-                             TriggerDirection::Either},
-      .auto_trigger_ms_max = 60000,
-      .awg_present = true,
-  };
-}
-
-[[nodiscard]] DeviceCapabilities make_conservative_unknown_capabilities(
-    std::string_view variant) {
-  return DeviceCapabilities{
-      .profile_id = "",
-      .variant = std::string(variant),
-      .display_name =
-          "Generic Mock Oscilloscope (" + std::string(variant) + ")",
-      .driver_family = "ps5000a",
-      .driver_kind = DriverKind::Mock,
-      .profile_matched = false,
-      .bandwidth_mhz = 50.0,
-      .analog_channel_count = 4,
-      .couplings = {Coupling::Dc, Coupling::Ac},
-      .voltage_ranges_mv = {50, 100, 200, 500, 1000, 2000, 5000, 10000},
-      .probe_attenuations = {ProbeAttenuation::X1, ProbeAttenuation::X10,
-                             ProbeAttenuation::X100},
-      .bandwidth_limiters_mhz = {},
-      .resolution_modes =
-          {
-              ResolutionModeCapabilities{
-                  .resolution_bits = FlexResBits::Bits8,
-                  .max_analog_channels = 4,
-                  .digital_ports_allowed = false,
-                  .max_sample_rate_hz_by_channels = {100'000'000.0,
-                                                     50'000'000.0, 25'000'000.0,
-                                                     25'000'000.0},
-                  .max_buffer_samples = 67'108'864ULL,
-                  .adc_count_min = -32512,
-                  .adc_count_max = 32512,
-              },
-              ResolutionModeCapabilities{
-                  .resolution_bits = FlexResBits::Bits12,
-                  .max_analog_channels = 4,
-                  .digital_ports_allowed = false,
-                  .max_sample_rate_hz_by_channels = {50'000'000.0, 25'000'000.0,
-                                                     12'500'000.0,
-                                                     12'500'000.0},
-                  .max_buffer_samples = 33'554'432ULL,
-                  .adc_count_min = -32512,
-                  .adc_count_max = 32512,
-              },
-          },
-      .digital_mso_supported = false,
-      .digital_channel_count = 0,
-      .digital_ports = {},
-      .logic_threshold_min_v = -5.0,
-      .logic_threshold_max_v = 5.0,
-      .logic_threshold_default_v = 1.5,
-      .digital_max_sample_rate_hz = 0.0,
-      .trigger_sources = {TriggerSource::A, TriggerSource::B, TriggerSource::C,
-                          TriggerSource::D, TriggerSource::Ext},
-      .trigger_modes = {TriggerMode::Auto, TriggerMode::Normal,
-                        TriggerMode::Single, TriggerMode::None},
-      .trigger_directions = {TriggerDirection::Rising,
-                             TriggerDirection::Falling,
-                             TriggerDirection::Either},
-      .auto_trigger_ms_max = 60000,
-      .awg_present = false,
-  };
-}
-
 }  // namespace
 
 MockDriver::MockDriver() : MockDriver(MockDriverConfig{}) {}
@@ -288,10 +63,9 @@ MockDriver::MockDriver(MockDriverConfig config)
 
 DeviceCapabilities MockDriver::build_live_capabilities(
     std::string_view variant) {
-  if (iequals_ascii(variant, "5444DMSO")) {
-    return make_ps5444d_live_capabilities();
-  }
-  return make_conservative_unknown_capabilities(variant);
+  return iequals_ascii(variant, "5444DMSO")
+             ? make_ps5444d_live_capabilities()
+             : make_unknown_mock_capabilities(variant);
 }
 
 HardwareResult<void> MockDriver::open() {
@@ -394,7 +168,7 @@ void MockDriver::rebuild_capture_plan(const AcquisitionConfig& config) {
       static_cast<double>(plan.num_samples - 1 - plan.trigger_index) *
       plan.sample_interval_ns));
   plan.resolution_bits = config.resolution_bits;
-  plan.trigger_fired = (config.trigger.mode != TriggerMode::None);
+  plan.trigger = config.trigger;
 
   if (const auto* mode =
           capabilities_.find_resolution_mode(config.resolution_bits);
@@ -454,34 +228,9 @@ void MockDriver::rebuild_capture_plan(const AcquisitionConfig& config) {
   capture_plan_ = plan;
 }
 
-HardwareResult<void> MockDriver::wait_for_capture_window(
-    std::uint32_t timeout_ms, std::stop_token stop_token,
-    std::uint64_t start_abort_epoch) {
-  const bool force_timeout = inject_timeout_.load(std::memory_order_acquire);
-  const std::uint32_t delay_ms =
-      simulated_delay_ms_.load(std::memory_order_acquire);
-
-  if (!force_timeout && delay_ms == 0) {
-    if (stop_token.stop_requested() ||
-        abort_epoch_.load(std::memory_order_acquire) != start_abort_epoch) {
-      return std::unexpected(make_mock_error(HardwareErrorCode::CaptureAborted,
-                                             "Mock capture aborted"));
-    }
-    return {};
-  }
-
-  std::stop_callback stop_cb(stop_token, [this]() {
-    {
-      std::scoped_lock lock(wait_mutex_);
-    }
-    wait_cv_.notify_all();
-  });
-
-  const std::uint32_t wait_ms =
-      force_timeout ? timeout_ms : std::min(delay_ms, timeout_ms);
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(wait_ms);
-
+HardwareResult<void> MockDriver::wait_until(
+    std::chrono::steady_clock::time_point deadline,
+    const std::stop_token& stop_token, std::uint64_t start_abort_epoch) {
   std::unique_lock lock(wait_mutex_);
   const bool interrupted = wait_cv_.wait_until(lock, deadline, [&]() {
     return stop_token.stop_requested() ||
@@ -494,18 +243,123 @@ HardwareResult<void> MockDriver::wait_for_capture_window(
         make_mock_error(HardwareErrorCode::DeviceNotFound,
                         "Mock oscilloscope disconnected during capture"));
   }
-  if (interrupted || stop_token.stop_requested() ||
-      abort_epoch_.load(std::memory_order_acquire) != start_abort_epoch) {
+  if (interrupted) {
     return std::unexpected(
         make_mock_error(HardwareErrorCode::CaptureAborted,
                         "Mock capture aborted before completion"));
   }
-  if (force_timeout || delay_ms >= timeout_ms) {
+  return {};
+}
+
+MockChannelSignal MockDriver::signal_for(
+    std::size_t channel, const MockMotion& motion) const noexcept {
+  MockChannelSignal signal = config_.channel_signals[channel];
+  signal.amplitude_ratio *= motion.gain[channel];
+  signal.duty_cycle += motion.duty_shift[channel];
+  return signal;
+}
+
+std::optional<MockTriggerShift> MockDriver::find_trigger(
+    const MockMotion& motion) const noexcept {
+  const PreparedCapturePlan& plan = capture_plan_;
+  MockTriggerInput input{
+      .scales = {plan.analog_scales.data(), plan.analog_scale_count},
+      .clip_injected_mask = inject_clip_mask_.load(std::memory_order_acquire),
+      .adc_count_min = plan.adc_count_min,
+      .adc_count_max = plan.adc_count_max,
+      .trigger_index = plan.trigger_index,
+      .seed = config_.seed,
+  };
+  for (std::size_t i = 0; i < kAnalogChannelCount; ++i) {
+    input.signals[i] = signal_for(i, motion);
+  }
+  return mock_find_trigger(plan.trigger, input);
+}
+
+MockDriver::Acquisition MockDriver::next_acquisition() noexcept {
+  Acquisition out;
+  out.sequence = capture_sequence_.fetch_add(1ULL, std::memory_order_relaxed);
+  if (config_.motion) {
+    out.motion = mock_motion_at(config_.seed, out.sequence);
+  }
+  return out;
+}
+
+HardwareResult<MockDriver::Acquisition> MockDriver::wait_for_trigger(
+    std::uint32_t timeout_ms, const std::stop_token& stop_token,
+    std::uint64_t start_abort_epoch) {
+  using std::chrono::milliseconds;
+  using std::chrono::steady_clock;
+
+  std::stop_callback stop_cb(stop_token, [this]() {
+    {
+      std::scoped_lock lock(wait_mutex_);
+    }
+    wait_cv_.notify_all();
+  });
+  const auto timed_out = []() {
     return std::unexpected(
         make_mock_error(HardwareErrorCode::CaptureTimeout,
                         "Mock capture timed out waiting for trigger"));
+  };
+
+  const auto start = steady_clock::now();
+  const auto timeout_at = start + milliseconds(timeout_ms);
+  const bool force_timeout = inject_timeout_.load(std::memory_order_acquire);
+  const std::uint32_t delay_ms =
+      simulated_delay_ms_.load(std::memory_order_acquire);
+  const auto armed_at =
+      force_timeout ? timeout_at
+                    : std::min(start + milliseconds(delay_ms), timeout_at);
+  if (const auto waited = wait_until(armed_at, stop_token, start_abort_epoch);
+      !waited.has_value()) {
+    return std::unexpected(waited.error());
   }
-  return {};
+  if (force_timeout || (delay_ms > 0 && delay_ms >= timeout_ms)) {
+    return timed_out();
+  }
+
+  const PreparedCapturePlan& plan = capture_plan_;
+  const auto untriggered = [this](Acquisition acquisition) {
+    if (config_.motion) {
+      acquisition.shift = mock_free_run(config_.seed, acquisition.sequence);
+    }
+    return acquisition;
+  };
+  if (plan.trigger.mode == TriggerMode::None) {
+    return untriggered(next_acquisition());
+  }
+  auto auto_at = steady_clock::time_point::max();
+  if (plan.trigger.mode == TriggerMode::Auto &&
+      plan.trigger.auto_trigger_ms > 0) {
+    auto_at = armed_at + milliseconds(plan.trigger.auto_trigger_ms);
+  }
+
+  for (;;) {
+    Acquisition acquisition = next_acquisition();
+    if (const auto found = find_trigger(acquisition.motion);
+        found.has_value()) {
+      acquisition.shift = *found;
+      acquisition.triggered = true;
+      return acquisition;
+    }
+    const auto now = steady_clock::now();
+    if (auto_at < timeout_at && now >= auto_at) {
+      return untriggered(acquisition);
+    }
+    if (now >= timeout_at) {
+      return timed_out();
+    }
+    auto wake_at = std::min(timeout_at, auto_at);
+    if (config_.motion) {
+      // The signal changes while we wait, so it may reach the level later.
+      wake_at = std::min(wake_at, now + kMotionTick);
+    }
+    if (const auto waited = wait_until(wake_at, stop_token, start_abort_epoch);
+        !waited.has_value()) {
+      return std::unexpected(waited.error());
+    }
+  }
 }
 
 HardwareResult<void> MockDriver::validate_capture_buffers(
@@ -533,7 +387,7 @@ HardwareResult<void> MockDriver::validate_capture_buffers(
 
 std::uint8_t MockDriver::fill_analog_buffers(
     const CaptureBufferTarget& target, const MockMotion& motion,
-    std::uint64_t sequence) const noexcept {
+    std::uint64_t sequence, double time_shift_s) const noexcept {
   const PreparedCapturePlan& plan = capture_plan_;
   const std::uint8_t clip_mask =
       inject_clip_mask_.load(std::memory_order_acquire);
@@ -548,15 +402,14 @@ std::uint8_t MockDriver::fill_analog_buffers(
       continue;
     }
     const bool clip_injected = (clip_mask & (1U << idx)) != 0U;
-    MockChannelSignal signal = config_.channel_signals[idx];
-    signal.amplitude_ratio *= motion.gain[idx];
-    signal.duty_cycle += motion.duty_shift[idx];
+    const MockChannelSignal signal = signal_for(idx, motion);
     const auto out = target.analog[idx];
     bool channel_clipped = false;
 
     for (std::uint64_t i = 0; i < plan.num_samples; ++i) {
-      const double t_sec = (static_cast<double>(i) - trig_idx_d) * inv_rate;
-      const double norm = evaluate_analog_sample(signal, t_sec, clip_injected);
+      const double t_sec =
+          ((static_cast<double>(i) - trig_idx_d) * inv_rate) + time_shift_s;
+      const double norm = mock_signal_at(signal, t_sec, clip_injected);
       const auto raw_i64 = std::llround(norm * adc_max_d);
       const auto clamped = static_cast<std::int16_t>(std::clamp<std::int64_t>(
           raw_i64, plan.adc_count_min, plan.adc_count_max));
@@ -578,7 +431,8 @@ std::uint8_t MockDriver::fill_analog_buffers(
 }
 
 void MockDriver::fill_digital_buffers(
-    const CaptureBufferTarget& target) const noexcept {
+    const CaptureBufferTarget& target,
+    std::uint64_t sample_shift) const noexcept {
   const PreparedCapturePlan& plan = capture_plan_;
   for (std::size_t port_idx = 0; port_idx < kDigitalPortCount; ++port_idx) {
     if (!plan.digital_enabled[port_idx]) {
@@ -587,7 +441,7 @@ void MockDriver::fill_digital_buffers(
     const auto out = target.digital[port_idx];
     for (std::uint64_t i = 0; i < plan.num_samples; ++i) {
       out[static_cast<std::size_t>(i)] =
-          synthesize_digital_port_sample(port_idx, i, config_.seed);
+          mock_digital_sample(port_idx, i + sample_shift, config_.seed);
     }
   }
 }
@@ -611,10 +465,10 @@ HardwareResult<CapturedBlockMetadata> MockDriver::arm_and_capture_into(
 
   const std::uint64_t start_abort_epoch =
       abort_epoch_.load(std::memory_order_acquire);
-  if (const auto wait_res =
-          wait_for_capture_window(timeout_ms, stop_token, start_abort_epoch);
-      !wait_res.has_value()) {
-    return std::unexpected(wait_res.error());
+  const auto acquired =
+      wait_for_trigger(timeout_ms, stop_token, start_abort_epoch);
+  if (!acquired.has_value()) {
+    return std::unexpected(acquired.error());
   }
 
   if (inject_disconnect_.load(std::memory_order_acquire)) {
@@ -623,12 +477,10 @@ HardwareResult<CapturedBlockMetadata> MockDriver::arm_and_capture_into(
                         "Mock oscilloscope disconnected during capture"));
   }
 
-  const std::uint64_t seq =
-      capture_sequence_.fetch_add(1ULL, std::memory_order_relaxed);
-  const MockMotion motion =
-      config_.motion ? mock_motion_at(config_.seed, seq) : MockMotion{};
-  const std::uint8_t clipped_mask = fill_analog_buffers(target, motion, seq);
-  fill_digital_buffers(target);
+  const std::uint64_t seq = acquired->sequence;
+  const std::uint8_t clipped_mask = fill_analog_buffers(
+      target, acquired->motion, seq, acquired->shift.time_s);
+  fill_digital_buffers(target, acquired->shift.digital_samples);
 
   const PreparedCapturePlan& plan = capture_plan_;
   const std::uint64_t captured_at_ns =
@@ -645,7 +497,7 @@ HardwareResult<CapturedBlockMetadata> MockDriver::arm_and_capture_into(
   metadata.t_start_ns = plan.t_start_ns;
   metadata.t_end_ns = plan.t_end_ns;
   metadata.resolution_bits = plan.resolution_bits;
-  metadata.trigger_fired = plan.trigger_fired;
+  metadata.trigger_fired = acquired->triggered;
   metadata.analog_scales = plan.analog_scales;
   metadata.analog_scale_count = plan.analog_scale_count;
   metadata.enabled_digital_ports = plan.enabled_digital_ports;

@@ -142,6 +142,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 - Default mode is `observe`: browser control rail is read-only; agent captures pause preview cleanly, capture a block, and resume preview.
 - Acquiring `manual` via `POST /api/v1/lock` (`action: "acquire"`) grants exclusive write control to `holder_id` (optionally tied to `ws_client_id`).
 - While `manual` is active, foreign mutating `PUT /api/v1/config` or `POST /api/v1/capture` requests fail fast with `409 Conflict` (`HardwareErrorCode::ManualLockActive`).
+- `POST /api/v1/hardware/release` and `/hardware/acquire` are refused the same way. `HardwareLifecycleRequest` takes an optional `holder_id`, with the same rules as in the config request. There is no exception for the Unix socket; an admin ends the lock first (`scope-cli lock release-admin`).
 - Automatic expiry reverts `manual` → `observe` after `manual_lock_idle_timeout_s` (`300 s`, CI `5 s`) of inactivity, or `ws_disconnect_grace_s` (`15 s`, CI `2 s`) after the lock-holding WS client disconnects.
 - `lease.changed` is also sent when the holder renews the lease (`reason: "renewed"`), directly or through a change or capture. A renewal is announced only if it moves the end by at least `1 s`, so there is at most one per second.
 - `LeaseStatus.acquired_at_ns` and `expires_at_ns` are Unix time in nanoseconds; use `remaining_s` when the client clock may differ from the daemon's.
@@ -303,7 +304,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `LeaseNotOwned` | `403` | Recoverable | Caller tried to release/renew another session's lease | Refresh `GET /api/v1/status`; do not mutate foreign lease |
 | `ConfigInvalid` | `400` | Recoverable | Requested channel/timebase/trigger exceeds device capabilities | Check `GET /api/v1/capabilities` or `PUT /api/v1/config?dry_run=true` |
 | `ConfigRevisionMismatch` | `409` | Recoverable | `expected_config_revision` does not match active revision | Re-read `GET /api/v1/config` and retry with updated revision |
-| `CaptureTimeout` | `408` | Recoverable | Trigger did not fire within `timeout_ms`; watchdog aborted | Check trigger source/threshold/auto-trigger or raise `timeout_ms` |
+| `CaptureTimeout` | `504` | Recoverable | Trigger did not fire within `timeout_ms`; watchdog aborted. Not `408`, which browsers answer by sending the request again | Check trigger source/threshold/auto-trigger or raise `timeout_ms` |
 | `CaptureAborted` | `499` | Recoverable | Capture cancelled by shutdown, `release`, or caller cancel | Re-issue capture once hardware is idle |
 | `ProfileLoadFailed` | `500` | Degraded | Static device profile JSON malformed or unreadable | Fix `config/profiles/*.json`; live hardware falls back with `profile_matched: false` |
 | `QueueFull` | `503` | Recoverable | Hardware command queue saturated | Back off and retry with a fresh correlation ID |

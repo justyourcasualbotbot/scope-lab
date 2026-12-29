@@ -268,7 +268,7 @@ Realizes `system_architecture_spec.md` §6.3 and `web_ui_tech_spec.md` §6.3. Ev
 | `LeaseNotOwned` | `403` | Recoverable | Caller tried to release/renew a lease owned by another session | Refresh status snapshot; do not mutate foreign lease |
 | `ConfigInvalid` | `400` | Recoverable | Requested channel/timebase/trigger exceeds hardware capabilities | Call `/api/v1/capabilities` or `config --check` (`?dry_run=true`) |
 | `ConfigRevisionMismatch` | `409` | Recoverable | `expected_config_revision` does not match active revision | Re-read `/api/v1/config` and retry with updated revision |
-| `CaptureTimeout` | `408` | Recoverable | Trigger did not fire within `timeout_ms`; watchdog aborted | Check trigger source/threshold/auto-trigger or raise `timeout_ms` |
+| `CaptureTimeout` | `504` | Recoverable | Trigger did not fire within `timeout_ms`; watchdog aborted. Not `408`, which browsers answer by sending the request again | Check trigger source/threshold/auto-trigger or raise `timeout_ms` |
 | `CaptureAborted` | `499` | Recoverable | Capture cancelled by shutdown, `release_hardware`, or caller cancel | Re-issue capture once hardware is idle |
 | `ProfileLoadFailed` | `500` | Degraded | Profile JSON malformed or unreadable | Fix `config/profiles/*.json`; live hardware falls back with `profile_matched: false` |
 | `QueueFull` | `503` | Recoverable | Hardware command queue saturated | Back off and retry with a fresh correlation id |

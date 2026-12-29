@@ -2,7 +2,7 @@
 
 `scope-lab` turns a USB oscilloscope into a service. One program, `scoped`, owns the oscilloscope. People and AI agents then capture and measure signals through it, from the same machine or from another one.
 
-> **Version 0.1.0 works with simulated hardware only.** You can try every command below without an oscilloscope. The simulated one always triggers at once. Support for the PicoScope 5444D MSO arrives in `v0.3.0`.
+> **Version 0.1.0 works with simulated hardware only.** You can try every command below without an oscilloscope. The simulated one reacts to the trigger settings like a real one, but nothing is connected to `EXT`. Support for the PicoScope 5444D MSO arrives in `v0.3.0`.
 
 ## The Parts
 

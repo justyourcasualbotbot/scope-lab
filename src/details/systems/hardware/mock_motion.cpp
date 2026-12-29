@@ -14,6 +14,8 @@ namespace {
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 constexpr double kGainDepth = 0.03;
 constexpr double kDutyDepth = 0.01;
+// Longer than two periods of the slowest default signal.
+constexpr double kFreeRunSpanS = 1.0e-3;
 // Length of one slow cycle in acquisitions. They differ, so that the channels
 // do not move in step.
 constexpr std::array<std::uint64_t, kAnalogChannelCount> kGainPeriods{97, 131,
@@ -50,6 +52,14 @@ MockMotion mock_motion_at(std::uint64_t seed, std::uint64_t sequence) noexcept {
                                             sequence, kDutyPeriods[ch]);
   }
   return out;
+}
+
+MockTriggerShift mock_free_run(std::uint64_t seed,
+                               std::uint64_t sequence) noexcept {
+  const std::uint64_t random = mix(mix(seed) ^ sequence);
+  return {.time_s =
+              static_cast<double>(random % 1'000'000U) * 1.0e-6 * kFreeRunSpanS,
+          .digital_samples = random >> 32U};
 }
 
 void add_mock_noise(std::span<std::int16_t> samples, std::uint64_t seed,

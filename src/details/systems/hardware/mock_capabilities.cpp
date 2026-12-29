@@ -1,0 +1,176 @@
+#include "details/systems/hardware/mock_capabilities.h"
+
+#include <string>
+#include <string_view>
+
+namespace ws::systems::hardware::detail {
+
+DeviceCapabilities make_ps5444d_live_capabilities() {
+  return DeviceCapabilities{
+      .profile_id = "",
+      .variant = "5444DMSO",
+      .display_name = "PicoScope 5444D MSO (Mock)",
+      .driver_family = "ps5000a",
+      .driver_kind = DriverKind::Mock,
+      .profile_matched = false,
+      .bandwidth_mhz = 200.0,
+      .analog_channel_count = 4,
+      .couplings = {Coupling::Dc, Coupling::Ac},
+      .voltage_ranges_mv = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000,
+                            20000},
+      .probe_attenuations = {ProbeAttenuation::X1, ProbeAttenuation::X10,
+                             ProbeAttenuation::X100},
+      .bandwidth_limiters_mhz = {20},
+      .resolution_modes =
+          {
+              ResolutionModeCapabilities{
+                  .resolution_bits = FlexResBits::Bits8,
+                  .max_analog_channels = 4,
+                  .digital_ports_allowed = true,
+                  .max_sample_rate_hz_by_channels = {1'000'000'000.0,
+                                                     500'000'000.0,
+                                                     250'000'000.0,
+                                                     250'000'000.0},
+                  .max_buffer_samples = 536'870'912ULL,
+                  .adc_count_min = -32512,
+                  .adc_count_max = 32512,
+              },
+              ResolutionModeCapabilities{
+                  .resolution_bits = FlexResBits::Bits12,
+                  .max_analog_channels = 4,
+                  .digital_ports_allowed = true,
+                  .max_sample_rate_hz_by_channels = {500'000'000.0,
+                                                     250'000'000.0,
+                                                     125'000'000.0,
+                                                     125'000'000.0},
+                  .max_buffer_samples = 268'435'456ULL,
+                  .adc_count_min = -32512,
+                  .adc_count_max = 32512,
+              },
+              ResolutionModeCapabilities{
+                  .resolution_bits = FlexResBits::Bits14,
+                  .max_analog_channels = 4,
+                  .digital_ports_allowed = true,
+                  .max_sample_rate_hz_by_channels = {125'000'000.0,
+                                                     125'000'000.0,
+                                                     125'000'000.0,
+                                                     125'000'000.0},
+                  .max_buffer_samples = 268'435'456ULL,
+                  .adc_count_min = -32512,
+                  .adc_count_max = 32512,
+              },
+              ResolutionModeCapabilities{
+                  .resolution_bits = FlexResBits::Bits15,
+                  .max_analog_channels = 2,
+                  .digital_ports_allowed = true,
+                  .max_sample_rate_hz_by_channels = {125'000'000.0,
+                                                     125'000'000.0, 0.0, 0.0},
+                  .max_buffer_samples = 268'435'456ULL,
+                  .adc_count_min = -32512,
+                  .adc_count_max = 32512,
+              },
+              ResolutionModeCapabilities{
+                  .resolution_bits = FlexResBits::Bits16,
+                  .max_analog_channels = 1,
+                  .digital_ports_allowed = false,
+                  .max_sample_rate_hz_by_channels = {62'500'000.0, 0.0, 0.0,
+                                                     0.0},
+                  .max_buffer_samples = 268'435'456ULL,
+                  .adc_count_min = -32767,
+                  .adc_count_max = 32767,
+              },
+          },
+      .digital_mso_supported = true,
+      .digital_channel_count = 16,
+      .digital_ports =
+          {
+              DigitalPortDescriptor{
+                  .id = DigitalPortId::Port0,
+                  .bit_offset = 0,
+                  .pins = {"D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7"},
+              },
+              DigitalPortDescriptor{
+                  .id = DigitalPortId::Port1,
+                  .bit_offset = 8,
+                  .pins = {"D8", "D9", "D10", "D11", "D12", "D13", "D14",
+                           "D15"},
+              },
+          },
+      .logic_threshold_min_v = -5.0,
+      .logic_threshold_max_v = 5.0,
+      .logic_threshold_default_v = 1.5,
+      .digital_max_sample_rate_hz = 500'000'000.0,
+      .trigger_sources = {TriggerSource::A, TriggerSource::B, TriggerSource::C,
+                          TriggerSource::D, TriggerSource::Ext,
+                          TriggerSource::Port0, TriggerSource::Port1},
+      .trigger_modes = {TriggerMode::Auto, TriggerMode::Normal,
+                        TriggerMode::Single, TriggerMode::None},
+      .trigger_directions = {TriggerDirection::Rising,
+                             TriggerDirection::Falling,
+                             TriggerDirection::Either},
+      .auto_trigger_ms_max = 60000,
+      .awg_present = true,
+  };
+}
+
+DeviceCapabilities make_unknown_mock_capabilities(std::string_view variant) {
+  return DeviceCapabilities{
+      .profile_id = "",
+      .variant = std::string(variant),
+      .display_name =
+          "Generic Mock Oscilloscope (" + std::string(variant) + ")",
+      .driver_family = "ps5000a",
+      .driver_kind = DriverKind::Mock,
+      .profile_matched = false,
+      .bandwidth_mhz = 50.0,
+      .analog_channel_count = 4,
+      .couplings = {Coupling::Dc, Coupling::Ac},
+      .voltage_ranges_mv = {50, 100, 200, 500, 1000, 2000, 5000, 10000},
+      .probe_attenuations = {ProbeAttenuation::X1, ProbeAttenuation::X10,
+                             ProbeAttenuation::X100},
+      .bandwidth_limiters_mhz = {},
+      .resolution_modes =
+          {
+              ResolutionModeCapabilities{
+                  .resolution_bits = FlexResBits::Bits8,
+                  .max_analog_channels = 4,
+                  .digital_ports_allowed = false,
+                  .max_sample_rate_hz_by_channels = {100'000'000.0,
+                                                     50'000'000.0, 25'000'000.0,
+                                                     25'000'000.0},
+                  .max_buffer_samples = 67'108'864ULL,
+                  .adc_count_min = -32512,
+                  .adc_count_max = 32512,
+              },
+              ResolutionModeCapabilities{
+                  .resolution_bits = FlexResBits::Bits12,
+                  .max_analog_channels = 4,
+                  .digital_ports_allowed = false,
+                  .max_sample_rate_hz_by_channels = {50'000'000.0, 25'000'000.0,
+                                                     12'500'000.0,
+                                                     12'500'000.0},
+                  .max_buffer_samples = 33'554'432ULL,
+                  .adc_count_min = -32512,
+                  .adc_count_max = 32512,
+              },
+          },
+      .digital_mso_supported = false,
+      .digital_channel_count = 0,
+      .digital_ports = {},
+      .logic_threshold_min_v = -5.0,
+      .logic_threshold_max_v = 5.0,
+      .logic_threshold_default_v = 1.5,
+      .digital_max_sample_rate_hz = 0.0,
+      .trigger_sources = {TriggerSource::A, TriggerSource::B, TriggerSource::C,
+                          TriggerSource::D, TriggerSource::Ext},
+      .trigger_modes = {TriggerMode::Auto, TriggerMode::Normal,
+                        TriggerMode::Single, TriggerMode::None},
+      .trigger_directions = {TriggerDirection::Rising,
+                             TriggerDirection::Falling,
+                             TriggerDirection::Either},
+      .auto_trigger_ms_max = 60000,
+      .awg_present = false,
+  };
+}
+
+}  // namespace ws::systems::hardware::detail

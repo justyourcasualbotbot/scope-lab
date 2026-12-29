@@ -389,6 +389,33 @@ tx::TransportResult<std::string> parse_optional_reason_request(
   return std::string{};
 }
 
+tx::TransportResult<ParsedLifecycleRequest> parse_lifecycle_request(
+    std::string_view body) {
+  auto obj_res = parse_json_object_body(body, true);
+  if (!obj_res.has_value()) {
+    return std::unexpected(std::move(obj_res.error()));
+  }
+  ParsedLifecycleRequest out;
+  for (const auto& [k, v] : obj_res->items()) {
+    if (k == "reason") {
+      if (!v.is_string()) {
+        return std::unexpected(bad_request("'reason' must be a string"));
+      }
+      out.reason = v.get<std::string>();
+    } else if (k == "holder_id") {
+      auto holder = parse_holder_id(v);
+      if (!holder.has_value()) {
+        return std::unexpected(std::move(holder.error()));
+      }
+      out.holder_id = std::move(*holder);
+    } else {
+      return std::unexpected(
+          bad_request("Unknown field '" + k + "' in HardwareLifecycleRequest"));
+    }
+  }
+  return out;
+}
+
 tx::TransportResult<void> validate_empty_object_request(std::string_view body) {
   auto obj_res = parse_json_object_body(body, true);
   if (!obj_res.has_value()) {

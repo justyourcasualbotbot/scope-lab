@@ -67,7 +67,7 @@ describe("run and stop", () => {
 
   it("only freezes the last frame when the capture fails, and says why", async () => {
     const h = harness();
-    h.daemon.routes["POST /api/v1/capture"] = () => apiError("CaptureTimeout", 408);
+    h.daemon.routes["POST /api/v1/capture"] = () => apiError("CaptureTimeout", 504);
     await h.live();
     h.app.live.run();
     h.sockets.current.binary(previewFrame(1));
@@ -361,5 +361,39 @@ describe("configuration", () => {
       holder_id: h.app.control.holderId,
     });
     expect(h.app.device.config()?.config_revision).toBe(8);
+  });
+});
+
+describe("USB commands", () => {
+  it.each([
+    ["ManualLockActive", 409],
+    ["RequestTimeout", 504],
+  ])("read the truth again after %s", async (code, status) => {
+    const h = harness();
+    h.daemon.routes["POST /api/v1/hardware/release"] = () => apiError(code, status);
+    await h.live();
+    const before = h.daemon.count("GET /api/v1/status");
+    await h.app.device.releaseUsb();
+    await flush();
+    expect(h.daemon.count("GET /api/v1/status")).toBe(before + 1);
+  });
+
+  it("say who is asking, so the lock holder may release and take back", async () => {
+    const h = harness();
+    for (const action of ["release", "acquire"]) {
+      h.daemon.routes[`POST /api/v1/hardware/${action}`] = () => ({
+        body: { hardware_state: "idle", released: action === "release", message: "" },
+      });
+    }
+    await h.live();
+    await h.app.device.releaseUsb("bench work");
+    await h.app.device.acquireUsb();
+
+    const holder_id = h.app.control.holderId;
+    expect(h.daemon.last("POST /api/v1/hardware/release").body).toEqual({
+      holder_id,
+      reason: "bench work",
+    });
+    expect(h.daemon.last("POST /api/v1/hardware/acquire").body).toEqual({ holder_id });
   });
 });
