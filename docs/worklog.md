@@ -833,3 +833,13 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Review of both tasks** (Neon): no blocker, 3 major and 4 minor points, all fixed. The major ones: `Auto` with a very long own time was shown as lost data, a refused USB command did not refresh the lock, and a swipe at the end of the form moved a slider.
 - **Checks:** 459 unit tests; 172 browser tests in Chromium and Firefox, 2 skipped (touch in Firefox); JS bundle 101 of 250 KB.
 - **Not tested:** real touch devices, Safari, screen readers, real hardware.
+
+---
+
+## Gate 3.5 — Stage 3.2 External Review (`2026-12-30`)
+
+- **AI Studio** (`b1bab49..6cbacb3`): no blocker, 1 major, 9 minor findings and 2 questions. A separate read-only agent (Neon) checked each against the code: the major one is minor, 5 are rejected with evidence, nothing had to be fixed before Gate 4A.
+- **Fixed anyway, because small:** new settings that end a wait for the trigger get their own time before "No new data"; two browser tests wait for drawn pictures instead of a fixed time; a stress test no longer hides unexpected errors; the test budget of the browser suite, the touch limits of the automated tests, and connection limits behind a reverse proxy are documented.
+- **Left as it is:** `MockDriver::clear_faults()` writes an atomic flag without the mutex. It cannot cause a fault, nothing calls it, and `hardware` is protected; change it with the next edit there.
+- **`uPlot` removed** after the lead had seen the traces and axes. The built page is unchanged by that.
+- **Checks:** 214 C++ tests; 460 UI unit tests; 172 browser tests, 2 skipped (touch in Firefox).

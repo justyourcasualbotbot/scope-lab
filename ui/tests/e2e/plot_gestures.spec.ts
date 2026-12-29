@@ -76,6 +76,14 @@ test("a line that is scrolled out of sight does not take the press of a flag", a
   await expect.poll(() => value(v1)).toBe(before);
 });
 
+/** Until the page has drawn what an input or a new size caused. */
+const frames = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
+    for (let count = 0; count < 3; count += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  });
+
 test("a click in another lane leaves the voltage cursor where it is", async ({ page, daemon }) => {
   await page.setViewportSize({ width: 1400, height: 800 });
   await openWithCursors(page, daemon, ["V1 V2"]);
@@ -86,7 +94,7 @@ test("a click in another lane leaves the voltage cursor where it is", async ({ p
   const before = await value(v1);
   const plot = await boxOf(plotRegion(page));
   await page.mouse.click(plot.x + 500, plot.y + plot.height * 0.6);
-  await page.waitForTimeout(100);
+  await frames(page);
   expect(await value(v1)).toBe(before);
 });
 
@@ -145,8 +153,10 @@ test("resizing does not move the rows of a scrolled plot", async ({ page, daemon
     e.scrollTop = 55;
   });
   for (const height of [600, 560, 620, 640]) {
+    const old = await scroller(page).evaluate((e) => e.clientHeight);
     await page.setViewportSize({ width: 1280, height });
-    await page.waitForTimeout(200);
+    await expect.poll(() => scroller(page).evaluate((e) => e.clientHeight)).not.toBe(old);
+    await frames(page);
     expect(await scrollTop(page), `height ${height}`).toBe(55);
   }
 });

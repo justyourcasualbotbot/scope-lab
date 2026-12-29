@@ -49,6 +49,8 @@ export function createPreviewWatch(options: {
   let count = 0;
   let changedAt = 0;
   let checked = false;
+  /** Whether the settings let the trigger hold pictures back, at the last look. */
+  let waited = false;
 
   function restart(next: Quiet = null): void {
     count = options.received();
@@ -59,13 +61,17 @@ export function createPreviewWatch(options: {
 
   function tick(): void {
     timer = timers.setTimeout(tick, TICK_MS);
-    if (options.received() !== count) {
+    const waits = waitsForTrigger(options.config());
+    // New settings that end the wait get their own time for a picture.
+    const ended = waited && !waits;
+    waited = waits;
+    if (options.received() !== count || ended) {
       restart();
     } else if (options.paused()) {
       // The picture still stands: a live view that waited for its trigger waits on after a capture.
       restart(quiet() === "trigger" ? "trigger" : null);
     } else if (timers.now() - changedAt >= allowedGapMs(options.config())) {
-      setQuiet(waitsForTrigger(options.config()) ? "trigger" : "no_data");
+      setQuiet(waits ? "trigger" : "no_data");
       if (!checked) {
         checked = true;
         options.check();

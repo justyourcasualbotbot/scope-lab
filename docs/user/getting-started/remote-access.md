@@ -122,7 +122,7 @@ rm server-key.pem
 
 - `allowed_origins`: every address that clients use. Names and IP addresses that are not listed get `ForbiddenOrigin`.
 - `allowed_cidrs`: networks that may connect. Connections from others are closed at once. Leave it out to allow all.
-- If a reverse proxy handles HTTPS, set `"behind_tls_proxy": true` instead of the three `tls_` settings.
+- If a reverse proxy handles HTTPS, set `"behind_tls_proxy": true` instead of the three `tls_` settings. `scoped` then no longer limits connections per address, because all of them come from the proxy: set such a limit in the proxy.
 
 **3. Set the token and start:**
 

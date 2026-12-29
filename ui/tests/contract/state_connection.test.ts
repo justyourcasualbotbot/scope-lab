@@ -622,6 +622,20 @@ describe("a preview without pictures", () => {
     expect(h.app.live.quiet()).toBe("trigger");
   });
 
+  it("gives new settings their own time after a wait for the trigger", async () => {
+    const { h, pings } = await running({ mode: "normal" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect([h.app.live.quiet(), pings()]).toEqual(["trigger", 1]);
+
+    const answer = structuredClone(h.app.device.config()) as { config: { trigger: object } };
+    Object.assign(answer.config.trigger, { mode: "auto", auto_trigger_ms: 1000 });
+    h.sockets.current.event("hardware.config_applied", { ...answer, config_revision: 4 });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect([h.app.live.quiet(), pings()]).toEqual([null, 1]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect([h.app.live.quiet(), pings()]).toEqual(["no_data", 2]);
+  });
+
   it("still awaits the trigger after a capture that did not get one either", async () => {
     const { h } = await running({ mode: "normal" });
     await vi.advanceTimersByTimeAsync(3000);

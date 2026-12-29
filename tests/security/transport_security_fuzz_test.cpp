@@ -2384,29 +2384,27 @@ TEST_CASE("Security 14: Concurrent WS upgrade + BeastServer::stop() stress",
 
     std::atomic<bool> go{false};
     std::atomic<int> attempted{0};
-    std::atomic<int> expected_errors{0};
     constexpr int kClients = 8;
     std::vector<std::thread> threads;
     threads.reserve(kClients);
     for (int i = 0; i < kClients; ++i) {
-      threads.emplace_back([port, &go, &attempted, &expected_errors]() {
+      threads.emplace_back([port, &go, &attempted]() {
         while (!go.load(std::memory_order_acquire)) {
           std::this_thread::yield();
         }
         attempted.fetch_add(1, std::memory_order_release);
-        try {
-          asio::io_context ioc;
-          websocket::stream<tcp::socket> ws(ioc);
-          ws.next_layer().connect(
-              tcp::endpoint(asio::ip::address_v4::loopback(), port));
-          ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+        // Any step may fail: BeastServer::stop() closes sockets mid-upgrade.
+        beast::error_code ec;
+        asio::io_context ioc;
+        websocket::stream<tcp::socket> ws(ioc);
+        if (!ws.next_layer().connect(
+                tcp::endpoint(asio::ip::address_v4::loopback(), port), ec)) {
+          ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream", ec);
+        }
+        if (!ec) {
           beast::flat_buffer buf;
-          beast::error_code ec;
           ws.read(buf, ec);
           ws.close(websocket::close_code::normal, ec);
-        } catch (...) {
-          // Expected when BeastServer::stop() closes sockets mid-upgrade.
-          expected_errors.fetch_add(1, std::memory_order_relaxed);
         }
       });
     }

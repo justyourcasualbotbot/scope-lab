@@ -72,7 +72,7 @@ In **Manual**, under **HW Config**:
 
 - [ ] Drag **Position** to `0 %`, apply: `t = 0` is at the left edge. At `100 %` it is at the right edge.
 - [ ] Drag each **Threshold** slider and **Level**; the field follows, and **Discard** puts both back. Arrow keys, `Shift`, `Home` and `End` work on each.
-- [ ] At 360 px width, scroll the form with the finger (or the device emulation of the developer tools) starting on a slider: no value changes. A tap or a sideways drag does change it.
+- [ ] At 360 px width, scroll the form with the finger (or the device emulation of the developer tools) starting on a slider: no value changes. A tap or a sideways drag does change it. Do it in Firefox too: the automatic tests cover touch in Chromium only.
 
 ### Waiting for the Trigger
 
