@@ -46,7 +46,8 @@ struct WsSessionCallbacks {
 
 // Abstract WebSocket session for /ws/stream (plain TCP or native OpenSSL TLS).
 // Implements:
-//   - Strict 1-slot drop-oldest binary preview mailbox (zero back-pressure)
+//   - Strict 1-slot drop-oldest binary preview mailbox (zero back-pressure),
+//     emptied only as fast as the client confirms previews (PreviewWindow)
 //   - Bounded JSON text event queue (drop-oldest on saturation)
 //   - Single strand-serialized write pump (never overlapping Beast
 //   writes/pings)

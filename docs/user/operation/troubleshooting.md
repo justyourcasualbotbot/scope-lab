@@ -25,6 +25,7 @@ The **log of `scoped`** is what it prints in the terminal where it runs. For a s
 | `This token is wrong` | Typing error, or the token was changed | Copy it again; ask who set it up |
 | The dialog comes back after a reload | The page never stores the token | Enter it again |
 | Banner `Page address not allowed` | The address in the browser is not in `allowed_origins` | Open the configured address, or add this one to `allowed_origins` and restart |
+| Only a line of text with `Disallowed Host header` | The address is not allowed, and `scoped` refuses the page itself | Same as for `Page address not allowed` |
 
 ## Connection While You Use It
 
@@ -40,7 +41,7 @@ The **log of `scoped`** is what it prints in the terminal where it runs. For a s
 
 | What you see | Why | What to do |
 |---|---|---|
-| Banner `Someone else is in control.` with `Time left` | Another tab, `scope-cli`, or an agent holds **Manual** | Wait for it to end, or ask its user to switch to **Observe**. After its tab is closed it ends by itself in about 15 seconds. An administrator can use `scope-cli lock release-admin` on the daemon's machine |
+| Banner `Someone else is in control.` with `Time left` | Another tab, `scope-cli`, or an agent holds **Manual** | Wait for it to end, or ask its user to switch to **Observe**. Closing its tab ends it at once; if that tab only lost its connection, it ends by itself in about 15 seconds. An administrator can use `scope-cli lock release-admin` on the daemon's machine |
 | **Manual**, **Single**, **Release USB** or **Acquire USB**, and the form are greyed out | Same | Same |
 | `Apply or discard your changes before you leave Manual.` | You pressed **Observe** with unsaved changes | Press **Apply** or **Discard** first |
 | The browser asks whether to leave or reload the page | There are unsaved changes | Stay and press **Apply**, or leave and lose them |
@@ -89,4 +90,4 @@ The **log of `scoped`** is what it prints in the terminal where it runs. For a s
 
 ## Slow Connection
 
-Over a slow SSH or network connection, live pictures arrive less often: the daemon drops old ones instead of queueing them, so what you see stays current. Buttons and cursors react at once; anything that needs the daemon takes a round trip.
+Over a slow SSH or network connection, live pictures arrive less often. The daemon sends new pictures only as fast as your browser receives them, and skips the others. So what you see is usually less than a second old. On a very slow connection it is as old as one or two pictures take to arrive. Buttons and cursors react at once; anything that needs the daemon takes a round trip.

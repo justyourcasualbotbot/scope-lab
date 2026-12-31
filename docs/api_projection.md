@@ -160,9 +160,10 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 
 ### 4.1 Connection Lifecycle & Backpressure
 - **Snapshot-then-stream:** Clients fetch `/api/v1/ui-config`, `/api/v1/status`, `/api/v1/capabilities`, and `/api/v1/config` on initial load and after every reconnect, then apply `/ws/stream` updates.
-- **Heartbeats:** Server sends RFC 6455 Ping frames every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
+- **Heartbeats:** Server sends RFC 6455 Ping frames at least every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
 - **Preview subscription:** Preview is off after connecting. Send `{"type":"subscribe","preview_enabled":true}` to receive binary preview frames and `false` to stop them. The oscilloscope previews only while at least one client is subscribed, at `acquisition.preview_target_fps` (default `30`).
 - **Preview mailbox:** Each WS client owns a strict **1-slot drop-oldest** binary preview mailbox so slow SSH/LAN clients never back-pressure `HardwareSystem` or `AcquisitionSystem`.
+- **Preview flow control:** After each preview the server sends a Ping frame with the number of that preview as its payload. The Pong, which every WebSocket client sends by itself, confirms all previews up to that number. The server allows between 1 and 8 unconfirmed previews: more while Pongs return within `400 ms`, fewer when they are late (so a round trip above `400 ms` gets one preview at a time). Until then the newest preview waits in the mailbox, so pictures stay current even when a tunnel buffers megabytes. Text events never wait for a Pong. A client that does not answer Pings gets one preview and no more.
 - **No send delay:** `scoped` sets `TCP_NODELAY` on every TCP connection, so frames leave one by one instead of in clumps.
 - **Application ping:** Send `{"type":"ping","client_ts_ms":N}` (`N` is a non-negative integer) to measure the round trip. Only that client gets a `pong` event with the same `client_ts_ms`. It waits in the client's bounded text queue with the other events, so the oldest are dropped when a client does not read.
 
@@ -240,7 +241,7 @@ Emitted in ascending bit order of `analog_mask`. Each `ChannelScaleRecord` is `1
 | `+0` | `4` | `float32` | `volts_per_count` | Volts per ADC count (already multiplied by `probe_attenuation`) |
 | `+4` | `4` | `float32` | `offset_volts` | DC offset in volts (after attenuation) |
 | `+8` | `2` | `int16_t` | `clip_low` | Lower ADC clip threshold (e.g. `-32512`) |
-| `+10` | `2` | `int16_t` | `clip_high` | Upper ADC clip threshold (e.g. `32512`) |
+| `+10` | `2` | `int16_t` | `clip_high` | Upper ADC clip threshold (e.g. `32512`). `volts_per_count * clip_high` is the range at the probe tip (`range_mv / 1000 * probe_attenuation`): the browser UI draws the scale from it, so every driver must keep this |
 | `+12` | `1` | `uint8_t` | `channel_index` | `0 = A`, `1 = B`, `2 = C`, `3 = D` |
 | `+13` | `1` | `uint8_t` | `probe_attenuation` | `1`, `10`, or `100` (echoed for UI attenuation badge) |
 | `+14` | `1` | `uint8_t` | `channel_flags` | Bit 0 = `clipped`, Bit 1 = `ac_coupled`, Bits 2..7 = `0` |
