@@ -51,7 +51,8 @@ export function Banner(props: BannerProps): JSX.Element {
 export function DetailsDisclosure(props: { readonly text: string }): JSX.Element {
   const [copied, setCopied] = createSignal<boolean | null>(null);
   return (
-    <details class="mt-0.5 text-text-muted">
+    // Also inside a centred message: lines of an error are hard to read centred.
+    <details class="mt-0.5 text-left text-text-muted">
       <summary class="w-fit cursor-pointer py-1">Details</summary>
       <div class="flex flex-wrap items-start gap-2 pb-1">
         <pre class="max-h-28 min-w-0 flex-[1_1_200px] select-text overflow-auto overscroll-contain font-mono text-xs whitespace-pre-wrap text-text-secondary [overflow-wrap:anywhere]">

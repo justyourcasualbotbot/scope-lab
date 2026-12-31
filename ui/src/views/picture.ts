@@ -11,7 +11,13 @@ import {
 import type { AppState } from "../state/index";
 import type { ApiWire, ClientError, PlotFrame, TimeWindow } from "../types/index";
 import type { ViewPhase } from "../ui-kit/index";
-import { type SignalSetup, setupFromConfig, setupFromMetadata } from "./lanes";
+import {
+  type SignalSetup,
+  sameSetup,
+  setupFromConfig,
+  setupFromFrame,
+  setupFromMetadata,
+} from "./lanes";
 import { type ChannelReading, readChannels } from "./readings_data";
 
 /** Where the picture comes from. */
@@ -64,35 +70,39 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
   });
   const kind = createMemo(() => source().kind);
 
-  /** The settings of the last live picture. A picture that stands still must not follow later ones. */
-  let liveSetup: SignalSetup | null = null;
+  /**
+   * What the picture on screen was taken with. It may be older than the settings: the trigger has
+   * not happened since they changed, or the frame was still on its way.
+   */
+  const [shownSetup, setShownSetup] = createSignal<SignalSetup | null>(null, {
+    equals: sameSetup,
+  });
   const setup = createMemo((): SignalSetup | null => {
-    const capture = details();
-    if (capture !== null) {
-      return setupFromMetadata(capture.metadata);
-    }
-    const current = kind();
-    if (liveSetup !== null && (current === "stopping" || current === "frozen")) {
-      return liveSetup;
+    const shown = shownSetup();
+    if (shown !== null) {
+      return shown;
     }
     const active = app.device.config();
-    const next = active === null ? null : setupFromConfig(active.config);
-    if (current === "live") {
-      liveSetup = next;
-    }
-    return next;
+    return active === null ? null : setupFromConfig(active.config);
   });
 
   let seen = false;
-  function show(next: PlotFrame | null): void {
+  /** Shows a live frame, which says itself what it was taken with, or a capture. */
+  function show(next: PlotFrame | null, capture: CaptureDetails | null = null): void {
     seen ||= next !== null;
     frame = next;
+    // Before the plot gets the frame, so that the lanes are right when it draws.
+    batch(() => {
+      setDetails(capture);
+      if (capture !== null) setShownSetup(setupFromMetadata(capture.metadata));
+      else setShownSetup(next === null ? null : setupFromFrame(next));
+      setShape(
+        next === null
+          ? null
+          : { tStartNs: next.tStartNs, tEndNs: next.tEndNs, binCount: next.binCount },
+      );
+    });
     sink(next);
-    setShape(
-      next === null
-        ? null
-        : { tStartNs: next.tStartNs, tEndNs: next.tEndNs, binCount: next.binCount },
-    );
   }
 
   let read: PlotFrame | null = null;
@@ -121,10 +131,7 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
     if (envelope.ok && metadata.ok) {
       const { num_samples: samples, sample_interval_ns: sampleNs } = metadata.value.metadata;
       const { frame } = envelope.value;
-      batch(() => {
-        setDetails(metadata.value);
-        show(frame.binCount < samples ? frame : widenToSamples(frame, sampleNs));
-      });
+      show(frame.binCount < samples ? frame : widenToSamples(frame, sampleNs), metadata.value);
       updateReadings();
     }
   }
@@ -137,7 +144,7 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
       }
       if (current === "live") {
         // `subscribe` hands out the last frame at once, so the picture is never blank.
-        onCleanup(app.live.frames.subscribe(show));
+        onCleanup(app.live.frames.subscribe((next) => show(next)));
         updateReadings();
         const timer = setInterval(() => {
           if (frame !== read) {
@@ -161,10 +168,7 @@ export function createPicture(app: AppState, source: Accessor<PictureSource>) {
         setError(null);
         // Nothing of one capture may stay under the name of another.
         if (id !== null && shown !== undefined && shown !== id) {
-          batch(() => {
-            setDetails(null);
-            show(null);
-          });
+          show(null);
         }
       }
       if (id !== null && isOnline && untrack(details)?.capture_id !== id) {

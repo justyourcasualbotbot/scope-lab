@@ -12,6 +12,11 @@ export interface PlotAnalogTrace {
   readonly offsetVolts: number;
   readonly probeAttenuation: ApiWire.ProbeAttenuation;
   readonly clipped: boolean;
+  /**
+   * Volts from the middle of the range to its edge, at the probe tip. Only live frames have it:
+   * a capture tells its range in the metadata.
+   */
+  readonly halfRangeVolts?: number;
 }
 
 /** Digital pins of a PlotFrame. Bit k of every mask is pin Dk. */
@@ -33,6 +38,8 @@ export interface PlotFrame {
   readonly triggerFired: boolean;
   readonly analog: readonly PlotAnalogTrace[];
   readonly digital: PlotDigitalTrace | null;
+  /** Of a detail frame: it is all there is to see, and nothing of the frame below is drawn. */
+  readonly standsAlone?: boolean;
 }
 
 /** Visible time range. It may differ from the range a PlotFrame covers. */

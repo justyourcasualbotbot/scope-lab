@@ -238,4 +238,76 @@ describe("touch", () => {
     await drag(position(), "70");
     expect(control(POSITION).value).toBe("70");
   });
+
+  // Firefox sends one more `input` after the finger has lifted.
+  it.each(["before", "only after"])(
+    "takes a tap with its value %s the lift, once",
+    async (when) => {
+      await open();
+      await finger(position(), "pointerdown");
+      if (when === "before") await drag(position(), "60");
+      await finger(position(), "pointerup");
+      await drag(position(), "60");
+      expect([control(POSITION).value, position().value]).toEqual(["60", "60"]);
+      await drag(position(), "80");
+      expect([control(POSITION).value, position().value]).toEqual(["60", "60"]);
+    },
+  );
+
+  it("is not changed by an input after a drag", async () => {
+    await open();
+    await finger(position(), "pointerdown");
+    await drag(position(), "60");
+    await finger(position(), "pointermove", 112, 101);
+    await drag(position(), "70");
+    await finger(position(), "pointerup", 112, 101);
+    await drag(position(), "30");
+    expect([control(POSITION).value, position().value]).toEqual(["70", "70"]);
+  });
+
+  it.each(["pointerup", "pointercancel"])(
+    "is not changed by an input after a scroll that ends in %s",
+    async (end) => {
+      await open();
+      await finger(position(), "pointerdown");
+      await drag(position(), "60");
+      await finger(position(), "pointermove", 101, 140);
+      await finger(position(), end, 101, 140);
+      await drag(position(), "60");
+      expect([control(POSITION).value, position().value, barShown()]).toEqual(["10", "10", false]);
+    },
+  );
+
+  // They change the value without a pointer or a key.
+  it.each(["pointerup", "pointercancel"])(
+    "leaves a later input of a screen reader alone after %s",
+    async (end) => {
+      await open();
+      await finger(position(), "pointerdown");
+      await finger(position(), "pointermove", 101, 140);
+      await finger(position(), end, 101, 140);
+      const event = new Event("input", { bubbles: true });
+      Object.defineProperty(event, "timeStamp", { value: performance.now() + 1000 });
+      position().value = "40";
+      position().dispatchEvent(event);
+      await settle();
+      expect(control(POSITION).value).toBe("40");
+    },
+  );
+
+  it("leaves the keys and the next input alone", async () => {
+    await open();
+    await finger(position(), "pointerdown");
+    await finger(position(), "pointercancel");
+    await key(position(), "ArrowRight");
+    await drag(position(), "40");
+    expect(control(POSITION).value).toBe("40");
+
+    await finger(position(), "pointerdown");
+    await drag(position(), "60");
+    await finger(position(), "pointerup");
+    position().dispatchEvent(new Event("change", { bubbles: true }));
+    await drag(position(), "70");
+    expect(control(POSITION).value).toBe("70");
+  });
 });

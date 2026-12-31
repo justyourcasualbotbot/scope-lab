@@ -9,6 +9,22 @@ export function formatClock(timestampNs: number): string {
     .join(":");
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * For lists that reach back over days: the clock, with the date before it if that is not today
+ * (`29 Dec 14:03:22`), and with the year if it is not this year.
+ */
+export function formatWhen(timestampNs: number): string {
+  const date = new Date(timestampNs / 1e6);
+  const now = new Date();
+  const clock = formatClock(timestampNs);
+  if (date.toDateString() === now.toDateString()) return clock;
+  const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  const year = date.getFullYear() === now.getFullYear() ? "" : ` ${date.getFullYear()}`;
+  return `${day}${year} ${clock}`;
+}
+
 /** Remaining seconds as `4:07`. */
 export function formatCountdown(seconds: number): string {
   const whole = Math.ceil(seconds);

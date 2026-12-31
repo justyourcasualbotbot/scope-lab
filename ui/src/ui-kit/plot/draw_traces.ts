@@ -54,7 +54,8 @@ export class TracePainter {
       this.map.update(detail, view, columns);
       ({ begin, end } = this.map);
     }
-    if (begin > 0 || end < columns) {
+    const alone = detail?.standsAlone === true;
+    if (!alone && (begin > 0 || end < columns)) {
       this.drawFrame(ctx, scene, frame, mode, left, columns);
     }
     if (detail !== null && end > begin) {
@@ -66,7 +67,7 @@ export class TracePainter {
       this.drawFrame(ctx, scene, detail, mode, left, columns);
     }
     ctx.restore();
-    this.drawClippedBadges(ctx, scene, frame);
+    this.drawClippedBadges(ctx, scene, alone ? detail : frame);
   }
 
   private drawFrame(

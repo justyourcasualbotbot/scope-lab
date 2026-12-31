@@ -1,5 +1,5 @@
 import { type Accessor, createEffect, createMemo, createSignal, on } from "solid-js";
-import type { AppState } from "../state/index";
+import type { AppState, LookedAt } from "../state/index";
 import type { TimeWindow } from "../types/index";
 import {
   limitWindow,
@@ -21,11 +21,13 @@ export const ZOOM_STEP = 2;
 export interface AgentMark extends TimeWindow {
   /** For example `timing_edges`. */
   readonly tool: string | null;
+  /** What the agent got of it; absent for a measurement. */
+  readonly steps?: LookedAt["steps"];
 }
 
 export interface ShowRequest {
   readonly captureId: string;
-  readonly window: TimeWindow;
+  readonly window: LookedAt;
   readonly tool: string | null;
 }
 
@@ -97,7 +99,8 @@ export function createPlotViewState(
     const tEndNs = Math.min(request.window.tEndNs, bounds.tEndNs);
     // A window outside the capture marks nothing.
     const inside = tEndNs >= tStartNs;
-    setMark(inside ? { tStartNs, tEndNs, tool: request.tool } : null);
+    const { steps } = request.window;
+    setMark(inside ? { tStartNs, tEndNs, tool: request.tool, steps } : null);
     const span = Math.max((tEndNs - tStartNs) / MARK_SHARE, minSpanNs);
     const middle = (tStartNs + tEndNs) / 2;
     setView(inside ? { tStartNs: middle - span / 2, tEndNs: middle + span / 2 } : null);
@@ -108,6 +111,7 @@ export function createPlotViewState(
     capture: capture(),
     view: view(),
     agent: displayMode() === "agent",
+    inspection: displayMode() === "agent" && mark()?.steps ? mark() : null,
     columns: columns(),
     whole: picture.shape(),
     online: app.connection.state().phase === "live",

@@ -1,4 +1,4 @@
-import type { ApiWire, CommonWire } from "../types/index";
+import type { ApiWire, CommonWire, PlotFrame } from "../types/index";
 import type { PlotLanes } from "../ui-kit/plot/index";
 import { formatChannelScale } from "./format";
 
@@ -20,6 +20,48 @@ export interface SignalSetup {
 }
 
 const PINS_PER_PORT = 8;
+const PORT_MASKS = [
+  ["PORT0", 0x00ff],
+  ["PORT1", 0xff00],
+] as const;
+
+/** Asked for every live frame. */
+export function sameSetup(a: SignalSetup | null, b: SignalSetup | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.analog.length === b.analog.length &&
+    a.ports.length === b.ports.length &&
+    a.ports.every((port, index) => port === b.ports[index]) &&
+    a.analog.every((one, index) => {
+      const other = b.analog[index];
+      return (
+        one.channel === other?.channel &&
+        one.rangeMv === other.rangeMv &&
+        one.probe === other.probe &&
+        one.centerVolts === other.centerVolts
+      );
+    })
+  );
+}
+
+/** A frame says itself what it was taken with; null if it does not. */
+export function setupFromFrame(frame: PlotFrame): SignalSetup | null {
+  const analog: ChannelSetup[] = [];
+  for (const trace of frame.analog) {
+    const { channel, probeAttenuation: probe, halfRangeVolts, offsetVolts } = trace;
+    const rangeMv = Math.round(((halfRangeVolts ?? 0) / probe) * 1000);
+    if (!(rangeMv > 0)) return null;
+    analog.push({
+      channel,
+      rangeMv,
+      probe,
+      // The wire has single precision: 0.1 arrives as 0.10000000149.
+      centerVolts: Number(offsetVolts.toPrecision(7)),
+    });
+  }
+  const mask = frame.digital?.mask ?? 0;
+  return { analog, ports: PORT_MASKS.filter(([, pins]) => mask & pins).map(([port]) => port) };
+}
 
 export function setupFromConfig(config: ApiWire.AcquisitionConfig): SignalSetup {
   return {

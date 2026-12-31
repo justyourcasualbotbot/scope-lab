@@ -1,6 +1,6 @@
-import { createMemo, type JSX, Match, Show, Switch } from "solid-js";
+import { type Component, createMemo, type JSX, Match, onCleanup, Show, Switch } from "solid-js";
 import { describeError } from "../state/index";
-import { Button, DetailsDisclosure, StateMessage } from "../ui-kit/index";
+import { Button, type ButtonProps, DetailsDisclosure, StateMessage } from "../ui-kit/index";
 import { levelKeyStep, OscilloscopePlot, type PlotEngine } from "../ui-kit/plot/index";
 import { errorDetails } from "./problems";
 import { createTriggerMarker } from "./trigger_marker";
@@ -38,14 +38,35 @@ export function PlotView(): JSX.Element {
   const stale = (): boolean => {
     const old =
       ws.app.connection.state().phase === "stale" ||
-      (ws.source().kind === "live" && ws.app.live.quiet() === "no_data");
+      (ws.source().kind === "live" && (ws.app.live.quiet() === "no_data" || ws.usbMissing()));
     return old && picture.phase() === "data";
   };
   const label = (): string =>
     ws.source().kind === "live" ? "Live signal" : `Signal, ${ws.status().text}`;
 
+  let overlays: HTMLElement | undefined;
+  /**
+   * A button in the middle of the plot goes away when it has done its work. The focus it had, and
+   * only that, moves to the button that replaces it, or else to the plot.
+   */
+  const PlotAction = (props: ButtonProps): JSX.Element => {
+    let button: HTMLButtonElement | undefined;
+    onCleanup(() => {
+      if (button !== undefined && button === document.activeElement) {
+        // Once the button is gone.
+        queueMicrotask(() => {
+          const next = overlays?.querySelector<HTMLElement>("[data-plot-next]:not(:disabled)");
+          if (next) next.focus();
+          else engine?.focus();
+        });
+      }
+    });
+    return <Button {...props} ref={button} />;
+  };
+
   return (
     <section
+      ref={overlays}
       aria-label="Waveform"
       // The plot is dark in both themes, and so is everything on it.
       data-theme="dark"
@@ -108,7 +129,7 @@ export function PlotView(): JSX.Element {
         </Match>
         <Match when={picture.phase() === "empty"}>
           <Overlay>
-            <FirstStart />
+            <FirstStart action={PlotAction} />
           </Overlay>
         </Match>
         <Match when={picture.phase() === "loading"}>
@@ -163,8 +184,9 @@ function Overlay(props: { readonly children: JSX.Element }): JSX.Element {
   );
 }
 
-function FirstStart(): JSX.Element {
+function FirstStart(props: { readonly action: Component<ButtonProps> }): JSX.Element {
   const ws = useWorkspace();
+  const Action = props.action;
   const connecting = (): boolean => ws.app.connection.state().phase === "connecting";
   const off = (): boolean => !ws.online() || ws.usbMissing();
   return (
@@ -175,12 +197,13 @@ function FirstStart(): JSX.Element {
           <StateMessage
             title="Waiting for trigger"
             actions={
-              <Button
+              <Action
+                data-plot-next=""
                 busy={ws.app.capture.active()?.cancelling ?? false}
                 onClick={() => void ws.single()}
               >
                 Cancel
-              </Button>
+              </Action>
             }
           >
             The capture starts when the trigger happens.
@@ -191,16 +214,17 @@ function FirstStart(): JSX.Element {
           title={ws.picture.seen() ? "No picture" : "No signal yet"}
           actions={
             <>
-              <Button disabled={off()} onClick={ws.toggleRun}>
+              <Action disabled={off()} onClick={ws.toggleRun}>
                 Run
-              </Button>
-              <Button
+              </Action>
+              <Action
+                data-plot-next=""
                 variant="primary"
                 disabled={off() || ws.lockedByOther()}
                 onClick={() => void ws.single()}
               >
                 Single
-              </Button>
+              </Action>
             </>
           }
         >

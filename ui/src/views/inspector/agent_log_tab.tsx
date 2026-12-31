@@ -2,7 +2,7 @@ import { type JSX, Show } from "solid-js";
 import type { AgentLogEntry } from "../../state/index";
 import { Button, FourState, StateMessage, VirtualList } from "../../ui-kit/index";
 import { formatTime } from "../../ui-kit/plot/index";
-import { formatClock } from "../format";
+import { formatWhen } from "../format";
 import { useWorkspace } from "../workspace_model";
 import { ListRow, ROW_HEIGHT } from "./list_row";
 
@@ -16,7 +16,8 @@ export function AgentLogTab(): JSX.Element {
       error={null}
       empty={
         <StateMessage title="Nothing yet">
-          When an AI agent captures or measures something, it appears here.
+          What an AI agent captures or measures from now on appears here. The log starts empty when
+          the page is opened.
         </StateMessage>
       }
     >
@@ -31,7 +32,7 @@ export function AgentLogTab(): JSX.Element {
           <ListRow
             title={
               <>
-                <span class="font-mono">{formatClock(entry().timestampNs)}</span> {titleOf(entry())}
+                <span class="font-mono">{formatWhen(entry().timestampNs)}</span> {titleOf(entry())}
               </>
             }
             subtitle={<span title={entry().summary ?? undefined}>{subtitleOf(entry())}</span>}
@@ -41,7 +42,7 @@ export function AgentLogTab(): JSX.Element {
               when={entry().kind !== "capture" && entry().window}
               fallback={
                 <Button
-                  aria-label={`Open the capture of ${formatClock(entry().timestampNs)}`}
+                  aria-label={`Open the capture of ${formatWhen(entry().timestampNs)}`}
                   onClick={() => ws.openCapture(entry().captureId)}
                 >
                   Open
@@ -50,7 +51,7 @@ export function AgentLogTab(): JSX.Element {
             >
               {(window) => (
                 <Button
-                  aria-label={`Show the part of ${formatClock(entry().timestampNs)}`}
+                  aria-label={`Show the part of ${formatWhen(entry().timestampNs)}`}
                   onClick={() =>
                     ws.showWindow({
                       captureId: entry().captureId,

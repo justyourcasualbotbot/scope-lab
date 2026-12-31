@@ -82,6 +82,19 @@
     "bar seam inspector";
 }
 
+/*
+ * Just above the row with Discard and Apply, so that a message never covers them. Without changes
+ * that row has no height, and the message sits at the bottom of the window.
+ */
+.scope-toasts {
+  position: absolute;
+  grid-area: bar;
+  right: 16px;
+  bottom: 100%;
+  max-width: calc(100% - 32px);
+  margin-bottom: 16px;
+}
+
 .scope-plot-box {
   position: relative;
   flex: 1;
@@ -131,7 +144,8 @@
   justify-self: end;
   /* Above the plot and the view bar, below the menu of the top bar. */
   z-index: 5;
-  width: min(340px, 100%);
+  /* Wide enough for all the tabs beside the close button. */
+  width: min(420px, 100%);
   background: var(--scope-bg-canvas);
   border-left: 3px solid var(--scope-seam);
 }

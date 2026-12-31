@@ -407,7 +407,7 @@ describe("captures and agent log", () => {
       ["analysis", "c2", "basic"],
       ["capture", "c1", null],
     ]);
-    expect(first[0]?.window).toEqual({ tStartNs: 5, tEndNs: 6 });
+    expect(first[0]?.window).toMatchObject({ tStartNs: 5, tEndNs: 6 });
     expect(first[2]?.channels).toEqual(["A", "PORT0"]);
 
     for (let i = 0; i < 98; i += 1) {

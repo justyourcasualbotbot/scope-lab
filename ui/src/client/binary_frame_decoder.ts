@@ -105,6 +105,8 @@ export function decodeEnvelopeFrame(buffer: ArrayBuffer): Result<DecodedFrame, C
       offsetVolts,
       probeAttenuation,
       clipped: (channelFlags & 0x1) !== 0,
+      // The highest count is the edge of the range.
+      halfRangeVolts: voltsPerUnit * view.getInt16(record + 10, true),
     });
   }
 
@@ -138,7 +140,12 @@ export function envelopeToPlotFrame(
   options: { readonly triggerFired?: boolean } = {},
 ): Result<PlotFrame, ClientError> {
   const { bin_count: binCount, t_start_ns: tStartNs, t_end_ns: tEndNs } = envelope;
-  if (!Number.isInteger(binCount) || binCount < 1 || !(tEndNs > tStartNs)) {
+  // A single sample has no width.
+  if (
+    !Number.isInteger(binCount) ||
+    binCount < 1 ||
+    !(tEndNs > tStartNs || (binCount === 1 && tEndNs === tStartNs))
+  ) {
     return reject("Envelope has no usable bins or time window.");
   }
   const analog: PlotAnalogTrace[] = [];

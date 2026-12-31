@@ -9,6 +9,8 @@ import { startDaemon } from "./support/daemon";
 /** One user holds Manual: another tab, the command line, and the API can only watch. */
 
 const GRACE_S = 2;
+/** The daemon's own, so that only a release can free the lock sooner. */
+const DEFAULT_GRACE_S = 15;
 const CLI = path.resolve(
   fileURLToPath(new URL("../../..", import.meta.url)),
   process.env["SCOPE_CLI_BIN"] ?? "build/debug/scope-cli",
@@ -67,9 +69,13 @@ test("a second tab and the command line wait until Manual is free", async ({ con
       stderr: expect.stringContaining("ManualLockActive"),
     });
 
+    // As if its connection were cut: the release that closing sends does not arrive.
+    await first.evaluate(() => {
+      window.fetch = () => new Promise<Response>(() => {});
+    });
     await first.close();
     const closedAt = Date.now();
-    // Not at once: a reload or a short loss of the network must not cost the control.
+    // Not at once: a short loss of the network must not cost the control.
     expect((await lease()).mode).toBe("manual");
     await expect(lockedBanner(second)).toBeHidden({ timeout: (GRACE_S + 5) * 1000 });
     expect(Date.now() - closedAt).toBeGreaterThan((GRACE_S - 0.5) * 1000);
@@ -78,6 +84,58 @@ test("a second tab and the command line wait until Manual is free", async ({ con
     await topButton(second, "Single").click();
     await second.waitForURL(/\/captures\//);
     await expect(status(second)).toHaveAttribute("title", /^Capture /);
+  } finally {
+    await daemon.dispose();
+  }
+});
+
+for (const leaving of ["reload", "close"] as const) {
+  test(`${leaving} in Manual gives control back at once`, async ({ context }) => {
+    const daemon = await startDaemon({
+      settings: () => ({ hardware: { ws_disconnect_grace_s: DEFAULT_GRACE_S } }),
+    });
+    try {
+      const page = await context.newPage();
+      await appPage(daemon).openLive(page);
+      await control(page, "Manual").click();
+      await expect(control(page, "Manual")).toHaveAttribute("aria-pressed", "true");
+
+      // As a user closes it; Playwright's plain `close` does not tell the page in every browser.
+      await (leaving === "reload" ? page.reload() : page.close({ runBeforeUnload: true }));
+      await expect
+        .poll(async () => ((await daemon.api("GET", "/api/v1/lock")) as Lease).mode, {
+          timeout: 2000,
+        })
+        .toBe("observe");
+      if (leaving === "reload") {
+        await control(page, "Manual").click({ timeout: 2000 });
+        await expect(control(page, "Manual")).toHaveAttribute("aria-pressed", "true");
+        await expect(lockedBanner(page)).toHaveCount(0);
+      }
+    } finally {
+      await daemon.dispose();
+    }
+  });
+}
+
+test("staying on the page with unsaved changes keeps Manual", async ({ context }) => {
+  const daemon = await startDaemon();
+  try {
+    const page = await context.newPage();
+    await appPage(daemon).openLive(page);
+    await control(page, "Manual").click();
+    await page.getByRole("textbox", { name: "Trigger level in volts" }).fill("0.1");
+    await expect(page.getByText("1 change")).toBeVisible();
+
+    const asked = page.waitForEvent("dialog");
+    await page.close({ runBeforeUnload: true });
+    const dialog = await asked;
+    expect(dialog.type()).toBe("beforeunload");
+    await dialog.dismiss();
+    // Long enough for a release that was sent to arrive.
+    await page.waitForTimeout(500);
+    expect(((await daemon.api("GET", "/api/v1/lock")) as Lease).mode).toBe("manual");
+    await expect(control(page, "Manual")).toHaveAttribute("aria-pressed", "true");
   } finally {
     await daemon.dispose();
   }

@@ -310,6 +310,101 @@ test("every tab of the inspector fits its box", async ({ page, daemon }) => {
   expect(problems).toEqual([]);
 });
 
+/** Tabs that are not wholly inside their row, or not what a press at their place reaches. */
+const hiddenTabs = (page: Page): Promise<string[]> =>
+  page.getByRole("tablist", { name: "Inspector" }).evaluate((list) => {
+    const row = list.getBoundingClientRect();
+    return [...list.querySelectorAll<HTMLElement>("[role=tab]")].flatMap((tab) => {
+      const box = tab.getBoundingClientRect();
+      const inside = box.left >= row.left - 0.5 && box.right <= row.right + 0.5;
+      const reached = [box.left + 2, box.left + box.width / 2, box.right - 2].every((x) =>
+        tab.contains(document.elementFromPoint(x, box.top + box.height / 2)),
+      );
+      return inside &&
+        reached &&
+        box.height >= (document.documentElement.dataset["touch"] === "true" ? 44 : 0)
+        ? []
+        : [
+            `${tab.textContent}: ${Math.round(box.left)} to ${Math.round(box.right)} of ${row.right}`,
+          ];
+    });
+  });
+
+/** How much of the row of tabs is still free behind the last one. */
+const spareRoom = (page: Page): Promise<number> =>
+  page.getByRole("tablist", { name: "Inspector" }).evaluate((list) => {
+    const tabs = [...list.querySelectorAll("[role=tab]")];
+    const end = (tabs.at(-1) as Element).getBoundingClientRect().right;
+    return (
+      list.getBoundingClientRect().right - end - parseFloat(getComputedStyle(list).paddingRight)
+    );
+  });
+
+test("all five tabs of the inspector are in sight", async ({ page, daemon }) => {
+  await appPage(daemon).openCapture(page);
+  const problems: string[] = [];
+  for (const [displayClass, width, height] of [
+    ["1", 1600, 900],
+    ["3a", 900, 640],
+    ["3a", 1279, 800],
+    ["5", 800, 480],
+    ["5", 1280, 500],
+    ["4", 360, 800],
+    ["4", 320, 640],
+  ] as const) {
+    await resize(page, displayClass, width, height);
+    const drawer = displayClass === "3a" || displayClass === "5";
+    const opener = page.getByRole("button", { name: "Inspector", exact: true });
+    if (drawer && (await opener.getAttribute("aria-expanded")) === "false") await opener.click();
+    // The side inspector at its narrowest.
+    if (displayClass === "1") {
+      await page.getByRole("separator", { name: "Resize inspector" }).press("Home");
+      await settled(page);
+    }
+    // The chosen tab is bold, and so a little wider.
+    for (const name of TABS) {
+      await page.getByRole("tab", { name }).click();
+      const found = await hiddenTabs(page);
+      const spare = drawer ? await spareRoom(page) : 8;
+      if (spare < 8) found.push(`only ${spare} px to spare`);
+      problems.push(...found.map((fault) => `${width} x ${height}, ${name} chosen: ${fault}`));
+    }
+  }
+  expect(problems).toEqual([]);
+});
+
+test("a message never lies over Discard and Apply", async ({ page, daemon }) => {
+  await appPage(daemon).openLive(page);
+  const bar = page.getByRole("region", { name: "Unsaved changes" });
+  const toast = page.locator(".scope-toast");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Switch to Manual").click();
+  await page.getByRole("combobox", { name: "Channel A range" }).selectOption("5000");
+  await expect(bar).toBeVisible();
+  try {
+    for (const [displayClass, width, height] of [
+      ["1", 1600, 900],
+      ["3a", 900, 640],
+      ["4", 360, 800],
+    ] as const) {
+      await resize(page, displayClass, width, height);
+      // Any message will do; this one can be had while there are unsaved changes.
+      await page.keyboard.press("Control+k");
+      await page.getByRole("combobox", { name: /command/i }).fill("Copy readings");
+      await page.keyboard.press("Enter");
+      await expect(toast).toBeVisible();
+      const [message, row] = [await toast.boundingBox(), await bar.boundingBox()];
+      if (message === null || row === null) throw new Error("not on screen");
+      expect(message.y + message.height, `${width} x ${height}`).toBeLessThanOrEqual(row.y);
+      expect(message.x, `${width} x ${height}`).toBeGreaterThanOrEqual(0);
+      await expect(toast).toBeHidden();
+    }
+  } finally {
+    await bar.getByRole("button", { name: "Discard" }).click();
+    await button("Observe").click();
+  }
+});
+
 test("a fade shows that the plot can be scrolled further", async ({ page, daemon }) => {
   await page.setViewportSize({ width: 640, height: 900 });
   await appPage(daemon).openLive(page);

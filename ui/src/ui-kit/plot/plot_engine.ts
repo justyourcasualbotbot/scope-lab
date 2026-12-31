@@ -269,6 +269,10 @@ export class PlotEngine {
     this.callbacks = callbacks;
   }
 
+  focus(): void {
+    this.surface.scroller.focus();
+  }
+
   setLabel(label: string): void {
     this.surface.scroller.setAttribute("aria-label", label);
   }

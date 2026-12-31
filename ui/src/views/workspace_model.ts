@@ -141,6 +141,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
   const config = createConfigDraft({
     app,
     owner: controlOwner,
+    onStale: clearToast,
     onArrived: () => notify("The settings did arrive and are active."),
     onDropped: (names) =>
       setFailure({
@@ -209,6 +210,11 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
         : { tone: "problem", text: "No capture", short: "No capture" };
     }
     return { tone: "idle", text: "Stopped", short: "Stopped" };
+  }
+
+  function clearToast(): void {
+    clearTimeout(toastTimer);
+    setToast(null);
   }
 
   function notify(message: string): void {

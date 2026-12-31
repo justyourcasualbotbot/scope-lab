@@ -6,6 +6,18 @@ import { type Daemon, startDaemon } from "./daemon";
  * also after a failure.
  */
 export const test = base.extend<object, { daemon: Daemon }>({
+  // The daemon outlives the test, so Manual must not: Playwright's close does not tell the page.
+  page: async ({ page, daemon }, use) => {
+    await use(page);
+    await page.close();
+    const { mode, holder_id } = (await daemon.api("GET", "/api/v1/lock")) as {
+      mode: string;
+      holder_id?: string;
+    };
+    if (mode === "manual") {
+      await daemon.api("POST", "/api/v1/lock", { action: "release", holder_id });
+    }
+  },
   daemon: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads fixture names from the pattern.
     async ({}, use) => {

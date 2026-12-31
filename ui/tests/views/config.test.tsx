@@ -74,6 +74,46 @@ describe("draft", () => {
     expect(text()).toContain("Settings applied");
   });
 
+  const toast = (): string => document.querySelector(".scope-toast")?.textContent ?? "";
+
+  it("takes the message of success away as soon as the form changes again", async () => {
+    await open();
+    await choose("Channel A coupling", "AC");
+    await press("Apply", ".scope-unsaved");
+    expect(toast()).toBe("Settings applied");
+    await choose("Channel A range", 5000);
+    expect(toast()).toBe("");
+  });
+
+  it("takes the message away when a new Apply starts, and when one fails", async () => {
+    await open();
+    await choose("Channel A coupling", "AC");
+    const held = deferred();
+    lab.page.daemon.routes[APPLY] = () => held.promise;
+    await press("Apply", ".scope-unsaved");
+    // Another message may come while an Apply is under way.
+    for (const [path, hardware_state] of [
+      ["release", "released"],
+      ["acquire", "ready"],
+    ]) {
+      lab.page.daemon.routes[`POST /api/v1/hardware/${path}`] = () => ({
+        body: { hardware_state, released: path === "release", message: "" },
+      });
+    }
+    await press("Release USB", "header");
+    await press("Release USB", "dialog");
+    expect(toast()).toBe("USB released");
+    held.resolve(apiError("QueueFull", 503));
+    await settle();
+    expect(toast()).toBe("");
+
+    await press("Acquire USB", ".scope-banners");
+    expect(toast()).toBe("USB acquired");
+    lab.page.daemon.routes[APPLY] = () => deferred().promise;
+    await press("Apply", ".scope-unsaved");
+    expect(toast()).toBe("");
+  });
+
   it("ignores a second press while applying", async () => {
     const held = deferred();
     await open();

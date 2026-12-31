@@ -7,6 +7,10 @@ export interface PageEnv {
   onActivity(callback: () => void): () => void;
   /** The page became visible or the network came back. */
   onWake(callback: () => void): () => void;
+  /** The page is closed, reloaded, or left; `sure` is false while the browser may still ask. */
+  onLeave(callback: (sure: boolean) => void): () => void;
+  /** A page that was left is shown again, from the back/forward cache. */
+  onReturn(callback: () => void): () => void;
 }
 
 export interface KeyValueStorage {
@@ -47,6 +51,24 @@ export function browserPageEnv(): PageEnv {
         offOnline();
         offVisible();
       };
+    },
+    onLeave(callback) {
+      // `beforeunload` too: Firefox drops a request made on `pagehide` when a tab or window closes.
+      const offAsk = listen(page, ["beforeunload"], () => callback(false));
+      const offHide = listen(page, ["pagehide"], () => callback(true));
+      return () => {
+        offAsk();
+        offHide();
+      };
+    },
+    onReturn(callback) {
+      const shown = (event: Event): void => {
+        if ((event as PageTransitionEvent).persisted) {
+          callback();
+        }
+      };
+      page?.addEventListener("pageshow", shown);
+      return () => page?.removeEventListener("pageshow", shown);
     },
   };
 }

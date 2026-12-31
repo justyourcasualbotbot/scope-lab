@@ -1,4 +1,4 @@
-export { type AgentLogEntry, MAX_LOG_ENTRIES } from "./agent_log";
+export { type AgentLogEntry, type LookedAt, MAX_LOG_ENTRIES } from "./agent_log";
 export { type AppState, type AppStateDeps, createAppState } from "./app_state";
 export type { ActiveCapture, TakeCaptureOptions } from "./capture_control";
 export type {

@@ -1,13 +1,24 @@
 import { createSignal } from "solid-js";
 import type { StreamEvent } from "../client/index";
 
+/** A window that an agent worked on. */
+export interface LookedAt {
+  readonly tStartNs: number;
+  readonly tEndNs: number;
+  /**
+   * What an inspection got of it, for the Agent view. It goes with the window, so that whoever
+   * shows the window passes it on. No channels means all of them, as in a request.
+   */
+  readonly steps?: { readonly bins: number; readonly channels: readonly string[] };
+}
+
 export interface AgentLogEntry {
   readonly id: string;
   readonly kind: "inspection" | "capture" | "analysis";
   readonly timestampNs: number;
   readonly captureId: string;
   /** Window relative to the trigger; null when the daemon did not say. */
-  readonly window: { readonly tStartNs: number; readonly tEndNs: number } | null;
+  readonly window: LookedAt | null;
   readonly channels: readonly string[];
   /** Tool or plugin name. */
   readonly tool: string | null;
@@ -18,7 +29,7 @@ export const MAX_LOG_ENTRIES = 1000;
 
 type Draft = Omit<AgentLogEntry, "id" | "timestampNs">;
 
-const windowOf = (start: number | undefined, end: number | undefined): Draft["window"] =>
+const windowOf = (start: number | undefined, end: number | undefined): LookedAt | null =>
   start === undefined || end === undefined ? null : { tStartNs: start, tEndNs: end };
 
 /** What the event says an agent did, or null for events of this UI and others. */
@@ -26,11 +37,13 @@ function draftOf(event: StreamEvent): Draft | null {
   switch (event.type) {
     case "agent.inspection_recorded": {
       const { payload } = event;
+      const { bins, channels } = payload;
+      const window = windowOf(payload.t_start_ns, payload.t_end_ns);
       return {
         kind: "inspection",
         captureId: payload.capture_id,
-        window: windowOf(payload.t_start_ns, payload.t_end_ns),
-        channels: payload.channels,
+        window: window && { ...window, steps: { bins, channels } },
+        channels,
         tool: payload.source_tool ?? null,
         summary: payload.summary ?? null,
       };

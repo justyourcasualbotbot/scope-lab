@@ -1,7 +1,7 @@
 import { createMemo, type JSX, onMount, Show } from "solid-js";
 import type { CaptureEntry } from "../../state/index";
 import { Badge, Button, FourState, StateMessage, VirtualList } from "../../ui-kit/index";
-import { formatClock, formatCount } from "../format";
+import { formatCount, formatWhen } from "../format";
 import { useWorkspace } from "../workspace_model";
 import { ListRow, ROW_HEIGHT } from "./list_row";
 
@@ -73,31 +73,36 @@ function CaptureRow(props: { readonly capture: CaptureEntry }): JSX.Element {
     const source = ws.source();
     return source.kind === "capture" && source.captureId === id();
   };
-  const clock = (): string => formatClock(props.capture.captured_at_ns);
+  const when = (): string => formatWhen(props.capture.captured_at_ns);
   return (
     <ListRow
       current={shown()}
       title={
         <>
-          <span class="font-mono">{clock()}</span> · {formatCount(props.capture.num_samples)}{" "}
-          samples
+          <span class="font-mono">{when()}</span> · {formatCount(props.capture.num_samples)} samples
         </>
       }
-      subtitle={<span class="font-mono">{id()}</span>}
+      subtitle={
+        <div class="flex items-center gap-1.5">
+          <Show when={props.capture.temporary}>
+            <Badge title="Only in memory: it is not on disk and is lost when scoped stops">
+              NOT SAVED
+            </Badge>
+          </Show>
+          <Show when={props.capture.source === "agent"}>
+            <Badge title="Taken by an AI agent or a script">AGENT</Badge>
+          </Show>
+          <span class="min-w-0 truncate font-mono" title={id()}>
+            {id()}
+          </span>
+        </div>
+      }
     >
-      <Show when={props.capture.temporary}>
-        <Badge title="Only in memory: it is not on disk and is lost when scoped stops">
-          NOT SAVED
-        </Badge>
-      </Show>
-      <Show when={props.capture.source === "agent"}>
-        <Badge title="Taken by an AI agent or a script">AGENT</Badge>
-      </Show>
       {/* Left of "Shown", which stays where "Open" was: a double click there must do nothing. */}
       <Show when={shown()}>
         <Button
           data-testid="row-files"
-          aria-label={`Download the files of the capture of ${clock()}`}
+          aria-label={`Download the files of the capture of ${when()}`}
           onClick={() => ws.showTab("json")}
         >
           Files
@@ -106,7 +111,7 @@ function CaptureRow(props: { readonly capture: CaptureEntry }): JSX.Element {
       <Button
         class="min-w-[4.5rem]"
         disabled={shown()}
-        aria-label={`Open the capture of ${clock()}`}
+        aria-label={`Open the capture of ${when()}`}
         onClick={() => ws.openCapture(id())}
       >
         {shown() ? "Shown" : "Open"}

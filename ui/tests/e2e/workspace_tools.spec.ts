@@ -1,3 +1,7 @@
+import { execFile } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { Locator, Page, Request } from "@playwright/test";
 import { appPage, topButton } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
@@ -8,6 +12,12 @@ import { cursorHandle, plotRegion } from "./support/scenarios";
 /** Zoom, cursors, readings, and the Agent view on the real product. */
 
 test.use({ viewport: { width: 1400, height: 800 } });
+
+const CLI = path.resolve(
+  fileURLToPath(new URL("../../..", import.meta.url)),
+  process.env["SCOPE_CLI_BIN"] ?? "build/debug/scope-cli",
+);
+const run = promisify(execFile);
 
 const viewBar = (page: Page): Locator => page.getByRole("region", { name: "View" });
 const readings = (page: Page): Locator => page.getByRole("region", { name: "Readings" });
@@ -146,6 +156,39 @@ test("Show opens what an agent looked at", async ({ page, daemon }) => {
   await expect(viewBar(page).getByRole("button", { name: "Zoom in" })).toBeDisabled();
 });
 
+test("the Agent view after Show is what scope-cli slice printed", async ({ page, daemon }) => {
+  await appPage(daemon).openLive(page);
+  const { capture_id: id, metadata } = (await daemon.api("POST", "/api/v1/capture", {
+    persist: false,
+  })) as { capture_id: string; metadata: { t_start_ns: number; t_end_ns: number } };
+  const span = metadata.t_end_ns - metadata.t_start_ns;
+  const from = Math.round(metadata.t_start_ns + span * 0.4);
+  const to = Math.round(metadata.t_start_ns + span * 0.5);
+  const args = `--unix ${daemon.dir}/s slice ${id} --from-ns ${from} --to-ns ${to}`;
+  const { stdout } = await run(CLI, `${args} --bins 40 --channels A,PORT0`.split(" "));
+  const printed = JSON.parse(stdout) as Record<string, unknown>;
+  await page.getByRole("tab", { name: "Agent Log" }).click();
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: "scope-cli slice" })
+    .filter({ hasText: "A, PORT0" })
+    .getByRole("button", { name: /^Show the part/ })
+    .first()
+    .click();
+  await page.waitForURL(new RegExp(`/captures/${id}$`));
+  const [request] = await Promise.all([
+    page.waitForRequest(isDetail),
+    viewBar(page).getByRole("button", { name: "Agent view" }).click(),
+  ]);
+  const drawn = (await (await request.response())?.json()) as Record<string, unknown>;
+  expect(drawn["bin_count"]).toBe(40);
+  for (const field of ["t_start_ns", "t_end_ns", "bin_count", "analog", "digital_envelope"]) {
+    expect(drawn[field], field).toEqual(printed[field]);
+  }
+  await expect(page.getByText("not what the agent got")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("inspection.png") });
+});
+
 const minimum = async (handle: Locator): Promise<number> =>
   Number(await handle.getAttribute("aria-valuemin"));
 
@@ -263,4 +306,27 @@ test("a phone with both cursor pairs on still shows the plot", async ({ page, da
   expect(await heightOf("Inspector")).toBeLessThan(inspector + 24);
   await page.keyboard.press("ArrowDown");
   await expect.poll(() => heightOf("Inspector")).toBeLessThan(inspector + 6);
+});
+
+test("the focused plot has an outline, in both themes", async ({ page, daemon }) => {
+  await appPage(daemon).openCapture(page);
+  const scroller = page.locator("[data-plot-scroller]");
+  const box = await scroller.boundingBox();
+  if (box === null) throw new Error("no plot");
+  // A piece of the left edge, where nothing else is drawn differently by the focus.
+  const clip = { x: box.x, y: box.y + box.height / 2, width: 2, height: 40 };
+  const themes: (string | null)[] = [];
+  for (let theme = 0; theme < 2; theme += 1) {
+    themes.push(await page.locator("html").getAttribute("data-theme"));
+    await scroller.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(scroller).not.toBeFocused();
+    const before = await page.screenshot({ clip });
+    await page.keyboard.press("Tab");
+    await expect(scroller).toBeFocused();
+    expect((await page.screenshot({ clip })).equals(before)).toBe(false);
+    await page.getByRole("button", { name: "Light or dark theme" }).click();
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme", themes[theme] ?? "");
+  }
+  expect([...themes].sort()).toEqual(["dark", "light"]);
 });

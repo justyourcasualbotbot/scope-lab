@@ -16,6 +16,8 @@ export interface SliderProps {
 
 /** How far a finger moves before it counts as dragging or scrolling, in CSS pixels. */
 const MOVED = 8;
+/** An `input` that comes later than this after a touch, in ms, does not belong to it. */
+const TRAILING_MS = 250;
 
 /**
  * A range input whose steps are made here, not by the browser: it would only take values that are
@@ -39,32 +41,63 @@ export function Slider(props: SliderProps): JSX.Element {
    * A finger moves the thumb as soon as it lands, also when it only wants to scroll the form. So
    * its value waits until it has moved sideways or lifted. A scroll cancels the pointer before,
    * but not where the form ends: there moving up or down is enough to forget the value.
+   *
+   * The touch is remembered after the finger has lifted: Firefox sends one more `input` then,
+   * which must change nothing after a scroll or a value that was taken already.
    */
-  let landed: { x: number; y: number; value: number | null; scrolls: boolean } | null = null;
+  let touch: {
+    x: number;
+    y: number;
+    value: number | null;
+    moved: "not yet" | "sideways" | "scrolls";
+    /** When the finger lifted or the browser took over to scroll. */
+    endedAt: number | null;
+    taken: boolean;
+  } | null = null;
 
-  function onInput(value: number): void {
-    if (landed === null) move(value, props.step);
+  function onInput(value: number, at: number): void {
+    // Screen readers change the value without a pointer or a key.
+    if (touch !== null && touch.endedAt !== null && at - touch.endedAt > TRAILING_MS) forget();
+    const done =
+      touch !== null && (touch.moved === "scrolls" || (touch.endedAt !== null && touch.taken));
+    if (touch === null) move(value, props.step);
+    else if (done) show();
     else {
-      if (!landed.scrolls) landed.value = value;
-      show();
+      touch.value = value;
+      if (touch.moved === "sideways" || touch.endedAt !== null) take();
+      else show();
     }
   }
 
   function take(): void {
-    const value = landed?.value ?? null;
-    landed = null;
-    if (value !== null) move(value, props.step);
+    if (touch === null || touch.value === null) return;
+    touch.taken = true;
+    move(touch.value, props.step);
   }
 
   function onPointerMove(event: PointerEvent): void {
-    if (landed === null || landed.scrolls) return;
-    const across = Math.abs(event.clientX - landed.x);
-    const along = Math.abs(event.clientY - landed.y);
-    if (across >= MOVED && across > along) take();
-    else if (along >= MOVED) landed = { ...landed, value: null, scrolls: true };
+    if (touch === null || touch.endedAt !== null || touch.moved !== "not yet") return;
+    const across = Math.abs(event.clientX - touch.x);
+    const along = Math.abs(event.clientY - touch.y);
+    if (across >= MOVED && across > along) {
+      touch.moved = "sideways";
+      take();
+    } else if (along >= MOVED) touch.moved = "scrolls";
+  }
+
+  function onPointerUp(event: PointerEvent): void {
+    if (touch === null) return;
+    touch.endedAt = event.timeStamp;
+    if (!touch.taken && touch.moved !== "scrolls") take();
+  }
+
+  /** The touch is over: what comes now is another way of moving the slider. */
+  function forget(): void {
+    touch = null;
   }
 
   function onKeyDown(event: KeyboardEvent): void {
+    forget();
     const steps = {
       ArrowUp: 1,
       ArrowRight: 1,
@@ -96,17 +129,28 @@ export function Slider(props: SliderProps): JSX.Element {
       min={props.min}
       max={props.max}
       step="any"
-      onInput={(event) => onInput(event.currentTarget.valueAsNumber)}
+      onInput={(event) => onInput(event.currentTarget.valueAsNumber, event.timeStamp)}
       onPointerDown={(event) => {
         const { pointerType, clientX: x, clientY: y } = event;
-        landed = pointerType === "touch" ? { x, y, value: null, scrolls: false } : null;
+        touch =
+          pointerType === "touch"
+            ? { x, y, value: null, moved: "not yet", endedAt: null, taken: false }
+            : null;
       }}
       onPointerMove={onPointerMove}
-      onPointerUp={take}
-      onPointerCancel={() => {
-        landed = null;
+      onPointerUp={onPointerUp}
+      onPointerCancel={(event) => {
+        if (touch !== null) {
+          touch.moved = "scrolls";
+          touch.endedAt = event.timeStamp;
+        }
         show();
       }}
+      // Comes when the browser is done with a touch that set a value, and never before it.
+      onChange={() => {
+        if (touch !== null && touch.endedAt !== null) forget();
+      }}
+      onBlur={forget}
       onKeyDown={onKeyDown}
     />
   );

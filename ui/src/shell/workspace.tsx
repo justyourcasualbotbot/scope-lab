@@ -143,9 +143,9 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
           <Inspector onCloseDrawer={() => ws.setDrawerOpen(false)} />
         </aside>
         <UnsavedBar />
+        <Toast message={ws.toast()} />
       </div>
       <WorkspaceDialogs />
-      <Toast message={ws.toast()} />
     </WorkspaceProvider>
   );
 }

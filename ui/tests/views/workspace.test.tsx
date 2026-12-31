@@ -27,12 +27,13 @@ const open = async (options?: Parameters<typeof openPage>[0]): Promise<Page> => 
   return page;
 };
 
-/** One live frame on channel A with a swing of `counts`. */
-function sendFrame(counts = 0): void {
-  const buffer = previewFrame(1);
-  const view = new DataView(buffer);
-  view.setFloat32(40, 0.001, true);
-  view.setInt16(40 + 16 + 2, counts, true);
+/** As `hardwareConfig()` has it: A at 10x and ±20 V, and PORT0. */
+const AS_SET = { probe: 10, voltsPerCount: 0.001, clipHigh: 20_000, digitalMask: 0x00ff };
+
+/** One live frame with a swing of `counts` on channel A. */
+function sendFrame(counts = 0, scale = AS_SET, mask = 1): void {
+  const buffer = previewFrame(mask, 2, scale);
+  new DataView(buffer).setInt16(40 + 16 * (mask === 1 ? 1 : 2) + 2, counts, true);
   page.sockets.current.binary(buffer);
   page.draw();
 }
@@ -110,6 +111,26 @@ describe("live view", () => {
     expect(text("main")).not.toContain("Old data");
   });
 
+  it("marks the last picture as old when the USB device is released, not after Stop", async () => {
+    await open();
+    await run();
+    sendFrame();
+    await wait(100);
+    expect(text("main")).not.toContain("Old data");
+    const answer = page.daemon.routes["GET /api/v1/status"] as () => {
+      body: Record<string, unknown>;
+    };
+    page.daemon.routes["GET /api/v1/status"] = () => ({
+      body: { ...answer().body, hardware_state: "released" },
+    });
+    page.sockets.current.event("hardware.released", {});
+    await settle();
+    expect(status()).toBe("No signal");
+    expect(text("main")).toContain("Old data");
+    await press("Stop", "header");
+    expect(text("main")).not.toContain("Old data");
+  });
+
   it("Stop shows the capture it took", async () => {
     await open();
     serveCapture(page, "cap-9");
@@ -172,6 +193,67 @@ describe("a stopped picture", () => {
     expect(page.app.device.config()?.config.digital_ports).toEqual([]);
     expect(plot.lanes()).toEqual(before);
     expect(text("main")).toContain(sentence);
+  });
+});
+
+describe("a picture that is older than the settings", () => {
+  /** A at ±10 V now, and B switched on at ±2 V. */
+  async function change(): Promise<void> {
+    const next = hardwareConfig();
+    next.config_revision = 4;
+    Object.assign(next.config.channels[0] ?? {}, { range_mv: 1000 });
+    Object.assign(next.config.channels[1] ?? {}, { enabled: true });
+    next.config.digital_ports = [];
+    page.sockets.current.event("hardware.config_applied", next);
+    await settle();
+    expect(page.app.device.config()?.config_revision).toBe(4);
+  }
+
+  const tags = (): string[] => plot.lanes().analog.map((lane) => lane.tag);
+  const readings = (): string => text('[aria-label="Readings"]');
+
+  it("keeps its range, rows and readings until a picture of the new settings comes", async () => {
+    await open();
+    await run();
+    await wait(300);
+    sendFrame(2500);
+    await wait(300);
+    const before = plot.lanes();
+    await change();
+    await wait(500);
+    expect(plot.lanes()).toEqual(before);
+    expect(readings()).toContain("2.50 Vpp");
+    expect(readings()).not.toContain("B");
+
+    // A frame of the old settings that was still on its way.
+    sendFrame(2000);
+    page.draw();
+    await wait(500);
+    expect(plot.lanes()).toEqual(before);
+
+    sendFrame(1000, { ...AS_SET, clipHigh: 10_000, digitalMask: 0 }, 3);
+    page.draw();
+    await wait(100);
+    expect(tags()).toEqual(["A 10x ±10 V", "B 10x ±10 V"]);
+    expect(plot.lanes().digital).toHaveLength(0);
+    expect(readings()).toContain("1.00 Vpp");
+    expect(readings()).toContain("B 10x");
+  });
+
+  it("follows the settings as long as there is no picture", async () => {
+    await open();
+    await press("Run", "header");
+    await change();
+    expect(tags()).toEqual(["A 10x ±10 V", "B 1x ±2 V"]);
+  });
+
+  it("is a capture: Run keeps its scale until the first live picture", async () => {
+    await open({ path: "/captures/cap-1", prepare: (lab) => serveCapture(lab, "cap-1") });
+    await change();
+    const before = plot.lanes();
+    await press("Run", "header");
+    expect(plot.lanes()).toEqual(before);
+    expect(tags()).toEqual(["A 10x ±20 V"]);
   });
 });
 
@@ -411,6 +493,58 @@ describe("the ... menu", () => {
   });
 });
 
+describe("a button in the middle of the plot goes away", () => {
+  const plotElement = (): Element | null => document.querySelector("[data-plot]");
+
+  it("leaves the focus on the plot after Run", async () => {
+    await open();
+    const run = button("Run", "main");
+    run.focus();
+    run.click();
+    await settle();
+    expect(run.isConnected).toBe(false);
+    expect(document.activeElement).toBe(plotElement());
+  });
+
+  it("moves the focus on to Cancel, and back to Single", async () => {
+    const capture = deferred();
+    await open({
+      prepare: ({ daemon }) => {
+        const answer = hardwareConfig();
+        answer.config.trigger.mode = "normal";
+        daemon.routes["GET /api/v1/config"] = () => ({ body: answer });
+        daemon.routes["POST /api/v1/capture"] = () => capture.promise as Promise<never>;
+      },
+    });
+    for (const [name, next] of [
+      ["Single", "Cancel"],
+      ["Cancel", "Single"],
+    ] as const) {
+      const control = button(name, "main");
+      control.focus();
+      control.click();
+      await wait(1000);
+      expect(control.isConnected, name).toBe(false);
+      expect(document.activeElement, name).toBe(button(next, "main"));
+      if (name === "Single") {
+        page.daemon.routes["POST /api/v1/capture/cancel"] = () => {
+          capture.resolve(apiError("CaptureAborted", 409));
+          return { body: { cancelled: true } };
+        };
+      }
+    }
+  });
+
+  it("does not take the focus from elsewhere", async () => {
+    await open();
+    const theme = document.querySelector<HTMLButtonElement>("header button");
+    theme?.focus();
+    button("Run", "main").click();
+    await settle();
+    expect(document.activeElement).toBe(theme);
+  });
+});
+
 describe("inspector", () => {
   it("grows to half of an enlarged window, and keeps nothing per resize step", async () => {
     await open({ size: [1700, 900] });
@@ -481,6 +615,37 @@ describe("captures tab", () => {
     for (const line of rows) {
       expect(line).toContain("NOT SAVED");
     }
+  });
+
+  it("dates a capture that is not from today, also in the names of its buttons", async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 9, 0, 0));
+    const taken = (id: string, ...when: [number, number, number]) =>
+      listItem(id, {
+        num_samples: 4096,
+        captured_at_ns: new Date(...when, 14, 3, 22).getTime() * 1e6,
+      });
+    await open({
+      prepare: ({ daemon }) => {
+        daemon.routes["GET /api/v1/captures"] = () => ({
+          body: {
+            captures: [
+              taken("cap-today", 2026, 11, 30),
+              taken("cap-yesterday", 2026, 11, 29),
+              taken("cap-last-year", 2025, 0, 5),
+            ],
+          },
+        });
+      },
+    });
+    await press("Captures");
+    for (const when of ["14:03:22", "29 Dec 14:03:22", "5 Jan 2025 14:03:22"]) {
+      expect(hasButton(`Open the capture of ${when}`, "aside")).toBe(true);
+    }
+    const line = [...document.querySelectorAll(row)].find((item) =>
+      item.textContent?.includes("cap-yesterday"),
+    );
+    expect(line?.textContent).toContain("29 Dec 14:03:22 · 4,096 samples");
+    expect(line?.querySelector('[title="cap-yesterday"]')).not.toBeNull();
   });
 
   it("says that the list did not arrive, and offers another try", async () => {
@@ -779,7 +944,9 @@ describe("problems", () => {
         daemon.routes["GET /api/v1/config"] = () => ({ body: off });
       },
     });
-    await run();
+    await press("Run", "header");
+    sendFrame(0, { ...AS_SET, digitalMask: 0 });
+    await settle();
     await press("Digital");
     expect(text("main")).toContain("No digital row to show");
     expect(text("main")).toContain("No digital port is on; switch one on under HW Config.");

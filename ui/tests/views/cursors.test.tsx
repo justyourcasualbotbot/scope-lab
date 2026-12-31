@@ -159,8 +159,12 @@ describe("voltage cursors", () => {
     choice.value = "B";
     choice.dispatchEvent(new Event("change", { bubbles: true }));
     plot.props.onCursorMove?.("V1", 19);
-    // The live configuration has only A on.
+    // The live configuration has only A on. The capture stays until the first live picture.
     await press("Run", "header");
+    await wait(100);
+    expect(voltage()?.channel).toBe("B");
+    page.sockets.current.binary(previewFrame(1));
+    page.draw();
     await wait(100);
     expect(voltage()).toEqual({ channel: "A", v1Volts: 19, v2Volts: expect.any(Number) });
     expect(document.querySelector('[aria-label="View"] select')).toBeNull();

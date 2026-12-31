@@ -18,8 +18,9 @@ export interface TabsProps<T extends string> {
   readonly afterTabs?: JSX.Element;
 }
 
+// In a narrow panel the tabs move together, so that all of them stay in sight.
 const TAB =
-  "relative h-[max(36px,var(--scope-control-size))] flex-none cursor-pointer px-2 whitespace-nowrap text-text-secondary " +
+  "min-w-(--scope-control-size) @max-[380px]:px-1 @max-[380px]:after:inset-x-1 relative h-[max(36px,var(--scope-control-size))] flex-none cursor-pointer px-2 whitespace-nowrap text-text-secondary " +
   "hover:text-text-primary aria-selected:font-semibold aria-selected:text-accent " +
   "after:absolute after:inset-x-2 after:bottom-[3px] after:h-0.5 aria-selected:after:bg-accent " +
   "focus-visible:-outline-offset-2!";
@@ -55,12 +56,12 @@ export function Tabs<T extends string>(props: TabsProps<T>): JSX.Element {
   }
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col">
+    <div class="@container flex min-h-0 flex-1 flex-col">
       <div
         ref={list}
         role="tablist"
         aria-label={props.label}
-        class={`relative z-2 flex flex-none overflow-x-auto px-3 [scrollbar-width:none] ${props.listClass ?? ""}`}
+        class={`relative z-2 flex flex-none overflow-x-auto px-3 @max-[380px]:px-1 [scrollbar-width:none] ${props.listClass ?? ""}`}
         onKeyDown={onKeyDown}
       >
         <For each={props.items}>

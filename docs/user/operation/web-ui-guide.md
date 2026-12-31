@@ -20,7 +20,7 @@ A page that asks for an **access token** is protected. The token is the value of
 
 ## What Is on the Screen
 
-- **Top bar:** name of the daemon, `LOCAL` or `LAN`, `SIMULATED` when the signals are not real, the state (`Live`, `Stopped`, `Capture 14:03:22`, …), **Run** / **Stop**, **Single**, which signals to show (**MSO**, **Analog**, **Digital**), **Observe** / **Manual**, **Release USB**, the command list, and the light or dark theme.
+- **Top bar:** name of the daemon, `LOCAL` or `LAN`, `SIMULATED` when the signals are not real, the state (`Live`, `Stopped`, `Capture 14:03:22`, …), **Run** / **Stop**, **Single**, which signals to show (**MSO**, **Analog**, **Digital**), **Observe** / **Manual**, **Release USB**, the command list, and the light or dark theme. Small screens shorten `SIMULATED` to `SIM` and leave out `LOCAL` / `LAN`.
 - **Readings:** one label per analog channel with its probe setting and its peak-to-peak voltage, for example `A 10x: 2.00 Vpp`. `clipped` means that the signal leaves the range: choose a larger one.
 - **Plot:** analog channels on top, digital rows D0–D15 below, time along the bottom. It is dark in both themes. A digital row that is filled means the level changed within that step.
 - **View bar:** below the plot: **Full** / **Agent view**, cursors, time per grid line, zoom, and **Fit**.
@@ -75,7 +75,7 @@ Drag a cursor by its line or its flag (on touch screens by the flag). Or select 
 
 The page starts in **Observe**: you do not hold the oscilloscope, and others can use it. In **Observe** you can still press **Run**, **Single** and **Release USB**, but not change settings. There is one oscilloscope: settings that anyone applies change it for everyone.
 
-Press **Manual** to change settings. While you hold it, nobody else can change settings or take captures. Releasing and acquiring the USB device is refused for them too: their page greys out **Release USB** and **Acquire USB**, and `scope-cli hardware release` fails with `ManualLockActive`. The countdown beside **Manual** shows when control returns by itself if you do nothing (5 minutes unless configured otherwise). Closing the page gives it up after about 15 seconds.
+Press **Manual** to change settings. While you hold it, nobody else can change settings or take captures. Releasing and acquiring the USB device is refused for them too: their page greys out **Release USB** and **Acquire USB**, and `scope-cli hardware release` fails with `ManualLockActive`. The countdown beside **Manual** shows when control returns by itself if you do nothing (5 minutes unless configured otherwise). Closing or reloading the page gives it up at once. After about 15 seconds it ends if the connection is cut, or if Firefox was closed with unsaved changes.
 
 Under **HW Config**:
 
@@ -89,7 +89,7 @@ Changes are not sent while you edit. A bar at the bottom counts them: **Apply** 
 
 The sliders also work with the arrow keys; `Shift` or `PageUp` / `PageDown` take ten steps, `Home` and `End` jump to the ends. On a touch screen, drag a slider sideways or tap it; scrolling the form over it changes nothing.
 
-**Single** waits 5 seconds for its trigger, unless you set **Wait for Single**. While it waits, the button reads **Cancel**. The live view in `Normal` or `Single` mode shows **Waiting for trigger** and keeps the last picture until the trigger happens again.
+**Single** waits 5 seconds for its trigger, unless you set **Wait for Single**. While it waits, the button reads **Cancel**. The live view in `Normal` or `Single` mode shows **Waiting for trigger** and keeps the last picture until the trigger happens again. A picture that stays keeps the scale and channels it was taken with: new settings show with the first new picture.
 
 Channel, trigger and time settings are **not kept** when `scoped` restarts. It starts with built-in ones: channel A on, no digital port. The configuration files do not hold these settings. To keep a setup, save it before the restart and load it afterwards:
 
@@ -108,7 +108,7 @@ On a capture, **T** appears only in **Manual** and sets the level for the next c
 ## Measure
 
 1. Take a capture, then open **Measure**.
-2. Choose **Voltage**, **Timing**, or **Digital edges**, and the channel.
+2. Choose **Voltage**, **Digital edges**, or **Timing**, and the channel.
 3. Choose **Whole capture** or **T1 to T2** (the time between the time cursors).
 4. Press **Measure**.
 
@@ -116,13 +116,13 @@ The result shows which capture, window and inputs it belongs to, and is marked *
 
 ## Agent Log and Agent View
 
-**Agent Log** lists what an AI agent or a script did: captures, measurements, and parts of a capture that it looked at. **Open** shows the capture. **Show** also zooms to the part that was looked at and marks it.
+**Agent Log** lists what an AI agent or a script did: captures, measurements, and parts of a capture that it looked at. It starts empty when the page is opened, so what was done before is not listed. **Open** shows the capture. **Show** also zooms to the part that was looked at and marks it.
 
-**Agent view** draws a capture the way an agent gets it: 50 steps of minimum and maximum, instead of the full detail. Use it to see what an agent could and could not see. **Full** switches back.
+**Agent view** draws a capture the way an agent gets it: 50 steps of minimum and maximum, instead of the full detail. After **Show** on a part that an agent looked at, it draws exactly what the agent got: its window, its number of steps and only its channels, and nothing else. Use it to see what an agent could and could not see. **Full** switches back.
 
 ## Captures and Download
 
-**Captures** lists the saved captures, newest first, also those taken with `scope-cli`. The oldest are deleted when the storage limit is reached.
+**Captures** lists the saved captures, newest first, also those taken with `scope-cli`. A capture from an earlier day shows its date, and its year if that is not this year. The oldest are deleted when the storage limit is reached.
 
 **JSON** shows the details of the capture on screen and downloads it:
 

@@ -18,20 +18,34 @@ export function fixtureFrame(): ArrayBuffer {
   return new Uint8Array(bytes).buffer;
 }
 
+/** What a frame says about itself; without a range, the settings count in the live view. */
+export interface PreviewScale {
+  readonly probe?: number;
+  readonly voltsPerCount?: number;
+  readonly clipHigh?: number;
+  readonly digitalMask?: number;
+}
+
 /** A frame with `binCount` bins on the channels of `analogMask`, all zero. */
-export function previewFrame(analogMask = 1, binCount = 2): ArrayBuffer {
+export function previewFrame(analogMask = 1, binCount = 2, scale: PreviewScale = {}): ArrayBuffer {
   const channels = [0, 1, 2, 3].filter((index) => (analogMask & (1 << index)) !== 0);
-  const buffer = new ArrayBuffer(40 + channels.length * (16 + 4 * binCount));
+  const { probe = 1, voltsPerCount = 0, clipHigh = 0, digitalMask = 0 } = scale;
+  const buffer = new ArrayBuffer(
+    40 + channels.length * (16 + 4 * binCount) + (digitalMask === 0 ? 0 : 6 * binCount),
+  );
   const view = new DataView(buffer);
   view.setUint32(0, 0x46504353, true);
   view.setUint16(4, 1, true);
   view.setUint8(6, 1);
   view.setUint8(7, analogMask);
+  view.setUint16(8, digitalMask, true);
   view.setUint32(12, binCount, true);
   view.setBigInt64(32, 1000n, true);
   for (const [position, index] of channels.entries()) {
+    view.setFloat32(40 + 16 * position, voltsPerCount, true);
+    view.setInt16(40 + 16 * position + 10, clipHigh, true);
     view.setUint8(40 + 16 * position + 12, index);
-    view.setUint8(40 + 16 * position + 13, 1);
+    view.setUint8(40 + 16 * position + 13, probe);
   }
   return buffer;
 }
@@ -52,6 +66,7 @@ export interface Call {
   readonly headers: Record<string, string>;
   readonly body: Record<string, unknown> | null;
   readonly signal: AbortSignal;
+  readonly keepalive: boolean;
 }
 
 export interface Reply {
@@ -153,6 +168,7 @@ export function fakeDaemon() {
         headers: init.headers as Record<string, string>,
         body: typeof init.body === "string" ? JSON.parse(init.body) : null,
         signal: init.signal as AbortSignal,
+        keepalive: init.keepalive === true,
       };
       calls.push(call);
       const isPublic = call.path === "/api/v1/ui-config";
@@ -253,26 +269,39 @@ export function fakePage() {
   const activity = new Set<() => void>();
   const resize = new Set<() => void>();
   const wake = new Set<() => void>();
+  const leave = new Set<(sure: boolean) => void>();
+  const back = new Set<() => void>();
   const fire = (set: Set<() => void>) => () => {
     for (const callback of set) {
       callback();
     }
   };
-  const subscribe = (set: Set<() => void>) => (callback: () => void) => {
-    set.add(callback);
-    return () => set.delete(callback);
-  };
+  const subscribe =
+    <Args extends unknown[]>(set: Set<(...args: Args) => void>) =>
+    (callback: (...args: Args) => void) => {
+      set.add(callback);
+      return () => set.delete(callback);
+    };
   const env: PageEnv = {
     viewport: () => ({ ...size }),
     onResize: subscribe(resize),
     onActivity: subscribe(activity),
     onWake: subscribe(wake),
+    onLeave: subscribe(leave),
+    onReturn: subscribe(back),
   };
   return {
     env,
     act: fire(activity),
     /** The page became visible, or the network came back. */
     wake: fire(wake),
+    /** The page is closed or reloaded, or (not `sure`) the browser may still ask; `back`: it is shown again from the cache. */
+    leave(sure = true) {
+      for (const callback of leave) {
+        callback(sure);
+      }
+    },
+    back: fire(back),
     resize(width: number, height: number) {
       Object.assign(size, { width, height });
       for (const callback of resize) {

@@ -21,6 +21,8 @@ export interface RequestSpec {
   readonly body?: unknown;
   readonly signal?: AbortSignal | undefined;
   readonly correlationId?: string | undefined;
+  /** Sent even while the page goes away. */
+  readonly keepalive?: boolean | undefined;
 }
 
 export interface RequesterOptions {
@@ -46,6 +48,9 @@ export function createRequester(options: RequesterOptions) {
         headers["Authorization"] = `Bearer ${token}`;
       }
       const init: RequestInit = { method: spec.method, headers, signal, cache: "no-store" };
+      if (spec.keepalive) {
+        init.keepalive = true;
+      }
       if (spec.body !== undefined) {
         headers["Content-Type"] = "application/json";
         init.body = JSON.stringify(spec.body);

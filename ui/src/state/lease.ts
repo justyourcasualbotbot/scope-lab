@@ -41,6 +41,7 @@ export function createLease(options: {
   let fullMs = 0;
   let renewing = false;
   let disposed = false;
+  let asksFirst = false;
   // Changes whenever the lease is learned from elsewhere than a renew answer.
   let epoch = 0;
 
@@ -180,6 +181,23 @@ export function createLease(options: {
       return change("acquire", "control_acquire");
     },
     release: (): CommandResult<void> => change("release", "control_release"),
+    /**
+     * A reload or a closed window gives control back. Nobody waits for the answer: if the request
+     * gets lost, the daemon's timeout for a dropped socket still ends the lease.
+     */
+    releaseOnLeave(sure: boolean): void {
+      const current = entry();
+      if (!sure && asksFirst) {
+        return;
+      }
+      if (current !== null && isMine(current.lease)) {
+        void http.postLock({ action: "release", holder_id: holderId }, { keepalive: true });
+      }
+    },
+    /** While the browser asks before it leaves the page, the user may still stay. */
+    setAsksBeforeLeaving(asks: boolean): void {
+      asksFirst = asks;
+    },
     noteActivity(): void {
       activeAt = timers.now();
       void maybeRenew();

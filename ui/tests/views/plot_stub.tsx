@@ -13,6 +13,7 @@ export {
 /** The test DOM has no canvas. This records what the page gives to the plot. */
 export function OscilloscopePlot(props: OscilloscopePlotProps): JSX.Element {
   plot.mounts += 1;
+  let element: HTMLDivElement | undefined;
   plot.lanes = () => props.lanes;
   plot.setGridStep = (stepNs) => props.onGridStepChange?.(stepNs);
   plot.props = props;
@@ -34,7 +35,8 @@ export function OscilloscopePlot(props: OscilloscopePlotProps): JSX.Element {
       plot.detail = frame;
     },
     setTrigger,
+    focus: () => element?.focus(),
   } as PlotEngine);
   props.onColumnsChange?.(PLOT_COLUMNS);
-  return <div data-plot="" />;
+  return <div data-plot="" tabindex="0" ref={element} />;
 }

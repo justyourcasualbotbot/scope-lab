@@ -158,6 +158,18 @@
   --scope-focus-ring: var(--scope-plot-agent);
 }
 
+/* The canvases cover any outline of the scroller itself. */
+[data-plot-focus] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+[data-plot-scroller]:focus-visible ~ [data-plot-focus] {
+  outline: 2px solid var(--scope-focus-ring);
+  outline-offset: -2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -60,7 +60,7 @@ export function ToggleButton(props: ToggleButtonProps): JSX.Element {
 export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>): JSX.Element {
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset would need a visible legend.
-    <div role="group" aria-label={props.label} title={props.title} class="inline-flex flex-none">
+    <div role="group" aria-label={props.label} class="inline-flex flex-none">
       <For each={props.options.map((option) => option.value)}>
         {(value) => {
           const option = () => props.options.find((candidate) => candidate.value === value);
@@ -70,6 +70,7 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
               class={SEGMENT}
               aria-pressed={props.value === value}
               disabled={props.disabled}
+              title={props.title}
               aria-disabled={props.unavailable ? "true" : undefined}
               data-unavailable={props.unavailable ? "" : undefined}
               onClick={() => (props.unavailable ? props.unavailable() : props.onSelect(value))}

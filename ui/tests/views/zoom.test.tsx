@@ -356,6 +356,95 @@ describe("Show in the agent log", () => {
     expect(removeButton()).toBeNull();
   });
 
+  it("draws in the Agent view what the agent got: its window, steps and channels", async () => {
+    await openWithLog(1000, 7000);
+    await press("Agent view");
+    await wait(100);
+    const asked = (): (string | null)[] =>
+      ["t_start_ns", "t_end_ns", "bins", "channels"].map((name) =>
+        page.daemon.last(ENVELOPE).query.get(name),
+      );
+    expect(asked()).toEqual(["1000", "7000", "50", "A"]);
+    expect(plot.detail?.standsAlone).toBe(true);
+    expect(plot.detail?.binCount).toBe(50);
+
+    // Zooming and moving only move the view.
+    const count = detailCalls().length;
+    await press("Zoom in");
+    await press("Fit");
+    plot.props.onViewChange?.({ tStartNs: 100_000, tEndNs: 200_000 });
+    await wait(200);
+    expect(detailCalls()).toHaveLength(count);
+    expect(plot.detail?.standsAlone).toBe(true);
+
+    // Without the mark: 50 steps of what is on screen, all channels, the rest around it.
+    removeButton()?.click();
+    await settle();
+    expect(plot.detail).toBeNull();
+    await wait(100);
+    expect(asked()).toEqual(["100000", "200000", "50", null]);
+    expect(plot.detail?.standsAlone).toBeUndefined();
+  });
+
+  it("shows nothing of one inspection under the mark of another", async () => {
+    await openWithLog(1000, 7000);
+    await press("Agent view");
+    await wait(100);
+    expect(plot.detail?.standsAlone).toBe(true);
+    await inspect(60_000, 80_000);
+    await show();
+    expect(plot.detail).toBeNull();
+    await wait(100);
+    expect(plot.detail?.tStartNs).toBe(60_000);
+  });
+
+  it("shows the single sample that an agent got at the edge of a capture", async () => {
+    await openWithLog(WHOLE.tEndNs, WHOLE.tEndNs);
+    page.daemon.routes["GET /api/v1/captures/cap-long/envelope"] = (call) => {
+      const answer = envelopeRoute(call);
+      Object.assign(answer.body, { t_start_ns: WHOLE.tEndNs, bin_count: 1 });
+      answer.body.t_end_ns = WHOLE.tEndNs;
+      answer.body.analog = answer.body.analog.map((one) => ({ ...one, min_v: [-1], max_v: [1] }));
+      return answer;
+    };
+    await press("Agent view");
+    await wait(100);
+    const { query } = page.daemon.last(ENVELOPE);
+    expect(Number(query.get("t_end_ns"))).toBeGreaterThan(Number(query.get("t_start_ns")));
+    expect(plot.detail).toMatchObject({
+      tStartNs: WHOLE.tEndNs - 5,
+      tEndNs: WHOLE.tEndNs + 5,
+      standsAlone: true,
+    });
+  });
+
+  it("shows nothing of an inspection once Full is chosen", async () => {
+    await openWithLog(1000, 7000);
+    await press("Agent view");
+    await wait(100);
+    await press("Full");
+    expect(plot.detail?.standsAlone).toBeUndefined();
+  });
+
+  it("gives every sample its own place when the agent got one step per sample", async () => {
+    page = await openPage({ prepare: serveLongCapture });
+    page.sockets.current.event("agent.inspection_recorded", {
+      capture_id: "cap-long",
+      t_start_ns: 1000,
+      t_end_ns: 1090,
+      channels: ["A"],
+      bins: 10,
+      source_tool: "scope-cli slice",
+    });
+    await settle();
+    document.querySelector<HTMLElement>('[data-tab="log"]')?.click();
+    await settle();
+    await show();
+    await press("Agent view");
+    await wait(100);
+    expect([plot.detail?.tStartNs, plot.detail?.tEndNs]).toEqual([995, 1095]);
+  });
+
   it("removes the mark from the menu on a phone, whose view bar has no room for it", async () => {
     await openWithLog(1000, 7000);
     setSize(390, 800);

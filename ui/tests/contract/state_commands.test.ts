@@ -232,6 +232,51 @@ describe("Manual control", () => {
     expect(actions).toHaveLength(2);
   });
 
+  it("gives control back when the page goes away, and only its own", async () => {
+    const h = harness();
+    lockRoutes(h);
+    const sent = () =>
+      h.daemon.calls
+        .filter((call) => call.path === "/api/v1/lock" && call.method === "POST")
+        .filter((call) => call.body?.["action"] === "release");
+    await h.live();
+    h.page.leave();
+    h.sockets.current.event("lease.changed", {
+      lease: { mode: "manual", holder_id: "other", remaining_s: 100 },
+    });
+    h.page.leave();
+    await flush();
+    expect(sent()).toEqual([]);
+
+    h.sockets.current.event("lease.changed", { lease: { mode: "observe" } });
+    await h.app.control.acquire();
+    h.daemon.token = "secret";
+    await h.app.connection.submitToken("secret");
+    h.app.control.setAsksBeforeLeaving(true);
+    h.page.leave(false);
+    expect(sent()).toEqual([]);
+    h.app.control.setAsksBeforeLeaving(false);
+    h.page.leave(false);
+    expect(sent()).toMatchObject([
+      {
+        keepalive: true,
+        body: { holder_id: h.app.control.holderId },
+        headers: { Authorization: "Bearer secret" },
+      },
+    ]);
+  });
+
+  it("asks for the real state when the page comes back from the cache", async () => {
+    const h = harness();
+    lockRoutes(h);
+    h.daemon.routes["GET /api/v1/lock"] = () => ({ body: { mode: "observe" } });
+    await h.live();
+    await h.app.control.acquire();
+    h.page.back();
+    await flush();
+    expect(h.app.control.lease().owner).toBe("none");
+  });
+
   /** The next acquire waits until the test answers it. */
   async function slowAcquire() {
     const h = harness();

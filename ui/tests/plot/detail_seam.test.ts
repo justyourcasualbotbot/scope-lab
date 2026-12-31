@@ -211,6 +211,22 @@ describe("detail over the whole capture", () => {
     expect(covered.analog(800)).toEqual(alone(clipped).analog(800));
   });
 
+  it("draws nothing around a detail that stands alone", () => {
+    const only = draw(whole, { ...detail, standsAlone: true });
+    for (const tNs of [100, 290, 710, 900]) {
+      expect(only.analog(tNs), `analog ${tNs}`).toEqual([]);
+      expect(only.digital(tNs), `digital ${tNs}`).toEqual([]);
+    }
+    expect(only.analog(500)).toEqual(alone(detail).analog(500));
+    // Also when it is out of view altogether, and no badge of the whole capture stays.
+    const away = draw(frame(0, 1000, 1, true, true), {
+      ...frame(2000, 2400, -0.5, false),
+      standsAlone: true,
+    });
+    expect(away.analog(500)).toEqual([]);
+    expect(away.badge()).toBe(0);
+  });
+
   it("draws the detail alone when it covers everything", () => {
     const covered = draw(whole, frame(0, 1000, -0.5, false));
     expect(covered.analog(500)).toEqual(alone(detail).analog(500));

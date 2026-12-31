@@ -210,7 +210,16 @@ export function createAppState(deps: AppStateDeps = {}) {
     },
   });
 
-  const unsubscribe = [page.onActivity(lease.noteActivity), page.onWake(connection.retryNow)];
+  const unsubscribe = [
+    page.onActivity(lease.noteActivity),
+    page.onWake(connection.retryNow),
+    page.onLeave(lease.releaseOnLeave),
+    // What it shows is from before it was left.
+    page.onReturn(() => {
+      void lease.refresh();
+      connection.retryNow();
+    }),
+  ];
   applyUiSettings();
 
   const frames: FrameSource = {
@@ -255,6 +264,7 @@ export function createAppState(deps: AppStateDeps = {}) {
       acquire: lease.acquire,
       release: lease.release,
       noteActivity: lease.noteActivity,
+      setAsksBeforeLeaving: lease.setAsksBeforeLeaving,
     },
     live: {
       state: live.state,

@@ -64,6 +64,20 @@ test("Single waits, and Cancel ends the wait", async ({ page, daemon }) => {
   await expect(banners(page)).not.toContainText(/cancel|trigger|answer/i);
 });
 
+test("the focus of a button in the plot moves on to what replaces it", async ({ page, daemon }) => {
+  await page.goto(daemon.url);
+  const inPlot = (name: string) => plot(page).getByRole("button", { name, exact: true });
+  // The one that can be focused inside the region of the waveform.
+  const drawing = page.getByRole("region", { name: "Waveform" }).getByRole("group").first();
+  await inPlot("Single").press("Enter");
+  await expect(inPlot("Cancel")).toBeFocused();
+  await inPlot("Cancel").press("Enter");
+  await expect(inPlot("Single")).toBeFocused();
+  await inPlot("Run").press("Enter");
+  await expect(inPlot("Run")).toHaveCount(0);
+  await expect(drawing).toBeFocused();
+});
+
 test("Single says that there was no trigger after the wait time", async ({ page, daemon }) => {
   await page.goto(daemon.url);
   await page.getByRole("textbox", { name: "Wait for Single" }).fill("1.5");

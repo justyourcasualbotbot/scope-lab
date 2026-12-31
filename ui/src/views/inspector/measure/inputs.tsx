@@ -44,7 +44,8 @@ export function MeasureInputs(): JSX.Element {
           open={measure.moreOpen()}
           onToggle={(event) => measure.setMoreOpen(event.currentTarget.open)}
         >
-          <summary class="flex min-h-control w-fit cursor-pointer items-center gap-1 text-text-secondary">
+          {/* Not a flex box: that would drop the arrow. */}
+          <summary class="min-h-control w-fit cursor-pointer content-center text-text-secondary">
             More options
           </summary>
           <div class="flex flex-col gap-control-gap pt-1">

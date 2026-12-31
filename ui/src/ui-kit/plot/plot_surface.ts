@@ -26,6 +26,8 @@ export class PlotSurface {
   private readonly spacer: HTMLElement;
   /** A fade at the lower edge of the lanes: more follows. Some browsers hide scroll bars. */
   private readonly more: HTMLElement;
+  /** Lies on top of the plot; the style sheet outlines it while the plot has the focus. */
+  private readonly focusRing: HTMLElement;
   private readonly observer: ResizeObserver;
   private reportedWidth = 0;
   private reportedHeight = 0;
@@ -45,11 +47,13 @@ export class PlotSurface {
       overflowAnchor: "none",
       scrollbarWidth: "thin",
       scrollbarColor: "var(--scope-border-control) transparent",
+      // The canvases cover it, so `focusRing` below shows the same outline on top.
       outlineOffset: "-2px",
       userSelect: "none",
       contain: "layout paint",
       background: "var(--scope-plot-bg)",
     });
+    this.scroller.dataset["plotScroller"] = "";
 
     this.stack = document.createElement("div");
     Object.assign(this.stack.style, {
@@ -98,7 +102,10 @@ export class PlotSurface {
       // Darker than the plot, so that it shows over an empty stretch too.
       background: "linear-gradient(transparent, var(--scope-bg-canvas))",
     });
-    host.append(this.scroller, this.more);
+    this.focusRing = document.createElement("div");
+    this.focusRing.dataset["plotFocus"] = "";
+    this.focusRing.setAttribute("aria-hidden", "true");
+    host.append(this.scroller, this.more, this.focusRing);
 
     this.observer = new ResizeObserver((entries) => {
       const entry = entries.at(-1);
@@ -159,6 +166,7 @@ export class PlotSurface {
     this.observer.disconnect();
     this.scroller.remove();
     this.more.remove();
+    this.focusRing.remove();
   }
 }
 

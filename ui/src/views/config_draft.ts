@@ -45,6 +45,8 @@ import {
 export interface DraftOptions {
   readonly app: AppState;
   readonly owner: Accessor<"none" | "mine" | "other">;
+  /** What was said about an earlier Apply is out of date: a new change, Apply, or failure. */
+  readonly onStale: () => void;
   readonly onApplied: (warnings: readonly string[]) => void;
   /** An Apply that got no answer took effect after all. */
   readonly onArrived: () => void;
@@ -153,6 +155,7 @@ export function createConfigDraft(options: DraftOptions) {
   function forgetMessages(): void {
     setFailure(null);
     setLeaveRefused(false);
+    options.onStale();
   }
 
   function clear(): void {
@@ -304,6 +307,7 @@ export function createConfigDraft(options: DraftOptions) {
     if (unknown) unanswered = { config: next, edits };
     // The form is free again at once; the background check then looks for the field.
     batch(() => {
+      options.onStale();
       setFailure({ error, kind: isRefusal(error) ? "refused" : unknown ? "unknown" : "failed" });
       setApplying(false);
     });
@@ -318,7 +322,11 @@ export function createConfigDraft(options: DraftOptions) {
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", warn);
-    onCleanup(() => window.removeEventListener("beforeunload", warn));
+    app.control.setAsksBeforeLeaving(true);
+    onCleanup(() => {
+      window.removeEventListener("beforeunload", warn);
+      app.control.setAsksBeforeLeaving(false);
+    });
   });
 
   return {

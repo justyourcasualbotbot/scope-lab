@@ -167,7 +167,7 @@ export function createHttpClient(options: HttpClientOptions = {}) {
       }),
 
     getLock: (o?: CallOptions) => json<ApiWire.LeaseStatus>("GET", "/api/v1/lock", o),
-    postLock: (body: ApiWire.LockRequest, o?: CallOptions) =>
+    postLock: (body: ApiWire.LockRequest, o?: CallOptions & { readonly keepalive?: boolean }) =>
       json<ApiWire.LockResponse>("POST", "/api/v1/lock", { ...o, body }),
     forceReleaseLock: (body: ApiWire.ForceReleaseLockRequest = {}, o?: CallOptions) =>
       json<ApiWire.LockResponse>("POST", "/api/v1/lock/force-release", { ...o, body }),

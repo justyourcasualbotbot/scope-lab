@@ -843,3 +843,17 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Left as it is:** `MockDriver::clear_faults()` writes an atomic flag without the mutex. It cannot cause a fault, nothing calls it, and `hardware` is protected; change it with the next edit there.
 - **`uPlot` removed** after the lead had seen the traces and axes. The built page is unchanged by that.
 - **Checks:** 214 C++ tests; 460 UI unit tests; 172 browser tests, 2 skipped (touch in Firefox).
+
+---
+
+## Gate 4A — User Tests of Stage 3.2 and Tasks `3.2.10`–`3.2.13` (`2026-12-31`)
+
+- **Three separate agents** worked through the checklist on the same package: Neon `high` (4 findings), Opus `high` (12) and Opus `medium` (16, one of them a false alarm). Together 23 real ones: no blocker, 4 major, the rest minor or suggestions. No agent found them all.
+- **`3.2.10` Live pictures stay current on a slow connection.** They were up to 12 s old at 200 KB/s, because megabytes waited in the socket and in tunnels. Now the daemon sends a ping with a number after each picture and waits for the pong before it sends many more; clients need no change. Measured in both browsers at 200 KB/s: 0.6 s.
+- **`3.2.11` Inspector:** the drawer is 420 px wide, so the JSON tab is in sight; "Settings applied" no longer covers Discard and Apply; captures from earlier days show their date.
+- **`3.2.12` Plot:** a picture from before a USB release is marked as old; Agent view after Show draws exactly what the agent got; keyboard focus no longer gets lost.
+- **`3.2.13` Page:** scrolling over a slider in Firefox changes nothing; a picture keeps the scale it was taken with; the plot shows its focus; closing or reloading the page gives Manual back at once, but not when the user stays in the "Leave page?" dialog.
+- **Left as it is:** in Firefox, `Tab` after the last control goes back to the last text field that was used (Firefox does the same on a plain page); `Waiting for trigger` appears after about 2 s, so that slow live views do not flicker; the top bar has two rows at 900 px; the form has one column at 640 px; a round trip above 400 ms gets one picture per round trip.
+- **Independent reviews** (Neon): daemon 1 major and 4 minor points, page 6 major and 4 minor points. All fixed except one that was rejected (a cached page after Back) and some extra test cases.
+- **Checks:** 227 C++ tests in `debug`, `dev-asan` and `dev-tsan`, the new flow-control tests 20 times under both sanitizers; 489 UI unit tests; 188 browser tests in Chromium and Firefox, 2 skipped (touch in Firefox); JS bundle 102 of 250 KB.
+- **Not tested:** real phones, Safari, screen readers, a real SSH tunnel or reverse proxy, real hardware.

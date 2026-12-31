@@ -1,9 +1,10 @@
 import type { JSX } from "solid-js";
 
-/** Fits two lines of text and a touch-sized button. */
-export const ROW_HEIGHT = 56;
+/** Fits a line of text above a touch-sized button. */
+export const ROW_HEIGHT = 72;
 
 export function ListRow(props: {
+  /** Gets the whole width: a date and a time must stay readable beside marks and buttons. */
   readonly title: JSX.Element;
   readonly subtitle: JSX.Element;
   /** The one on screen now. */
@@ -12,14 +13,12 @@ export function ListRow(props: {
 }): JSX.Element {
   return (
     <div
-      class={`flex h-full items-center gap-2.5 border-b border-b-border-subtle border-l-3 pr-3 pl-[17px] ${props.current ? "border-l-accent bg-accent/12" : "border-l-transparent"}`}
+      class={`grid h-full grid-cols-[minmax(0,1fr)_auto] content-center items-center gap-x-2.5 border-b border-b-border-subtle border-l-3 pr-3 pl-[17px] ${props.current ? "border-l-accent bg-accent/12" : "border-l-transparent"}`}
       aria-current={props.current ? "true" : undefined}
     >
-      <div class="min-w-0 flex-1">
-        <p class="truncate">{props.title}</p>
-        <p class="truncate text-xs text-text-muted">{props.subtitle}</p>
-      </div>
-      {props.children}
+      <p class="col-span-2 truncate">{props.title}</p>
+      <div class="min-w-0 truncate text-xs text-text-muted">{props.subtitle}</div>
+      <div class="flex items-center gap-2.5">{props.children}</div>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import type { AppState } from "../state/index";
 import type { ClientError, PlotFrame, TimeWindow } from "../types/index";
 import { sameWindow } from "../ui-kit/plot/index";
 import { type CaptureDetails, type FrameShape, widenToSamples } from "./picture";
+import type { AgentMark } from "./plot_view_state";
 
 /** A quick series of zoom steps asks for one envelope. */
 const DETAIL_DELAY_MS = 100;
@@ -21,6 +22,31 @@ const SLOT = "detail";
 
 type DetailSink = (frame: PlotFrame | null) => void;
 
+/**
+ * The window to ask for, so that the daemon takes the same samples as for the agent. An event tells
+ * the times of the first and last sample in whole ns, and the daemon takes every sample that a
+ * window touches: a time rounded outwards would bring one more.
+ */
+export function sameSamples(
+  window: TimeWindow,
+  metadata: Pick<CaptureDetails["metadata"], "t_start_ns" | "t_end_ns" | "sample_interval_ns">,
+): { tStartNs: number; tEndNs: number } {
+  const { t_start_ns: origin, t_end_ns: end, sample_interval_ns: step } = metadata;
+  const first = Math.round((window.tStartNs - origin) / step);
+  const last = Math.round((window.tEndNs - origin) / step);
+  // An agent gets a single sample only at the edges of the capture; there the daemon cuts off.
+  if (first === last) {
+    return first <= 0
+      ? { tStartNs: origin - 1, tEndNs: origin }
+      : { tStartNs: end, tEndNs: end + 1 };
+  }
+  let from = Math.ceil(first * step);
+  if (Math.floor(from / step) < first) from += 1;
+  let to = Math.floor(last * step);
+  if (Math.ceil(to / step) > last) to -= 1;
+  return from < to ? { tStartNs: origin + from, tEndNs: origin + to } : window;
+}
+
 /** What the page wants to see. */
 interface DetailRequest {
   /** The capture on screen; null in the live view and while it loads. */
@@ -29,6 +55,8 @@ interface DetailRequest {
   readonly view: TimeWindow | null;
   /** Load what an AI agent would get for the view, instead of all the detail that fits. */
   readonly agent: boolean;
+  /** The marked inspection: with `agent`, load exactly what it got, wherever the view is. */
+  readonly inspection: AgentMark | null;
   /** Width of the time axis in device pixels; 0 before the plot is measured. */
   readonly columns: number;
   /** The picture of the whole capture. */
@@ -40,6 +68,7 @@ interface DetailRequest {
 interface Part {
   readonly captureId: string;
   readonly agent: boolean;
+  readonly inspection: AgentMark | null;
   readonly window: TimeWindow;
   readonly bins: number;
   /** One bin per sample: no request can show more. */
@@ -56,6 +85,7 @@ export function createDetail(app: AppState, request: () => DetailRequest) {
   let wanted: Part | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastAgent = false;
+  let lastInspection: AgentMark | null = null;
   const [error, setError] = createSignal<ClientError | null>(null);
 
   function cancel(): void {
@@ -73,13 +103,16 @@ export function createDetail(app: AppState, request: () => DetailRequest) {
     }
   }
 
-  async function load(part: Part, sampleNs: number): Promise<void> {
+  async function load(part: Part, metadata: CaptureDetails["metadata"]): Promise<void> {
+    const sampleNs = metadata.sample_interval_ns;
+    const window = part.inspection === null ? part.window : sameSamples(part.window, metadata);
     const result = await app.captures.loadEnvelope({
       captureId: part.captureId,
       slot: SLOT,
-      tStartNs: part.window.tStartNs,
-      tEndNs: part.window.tEndNs,
+      tStartNs: window.tStartNs,
+      tEndNs: window.tEndNs,
       bins: part.bins,
+      channels: part.inspection?.steps?.channels,
     });
     // Something else is wanted by now.
     if (wanted !== part) {
@@ -93,14 +126,21 @@ export function createDetail(app: AppState, request: () => DetailRequest) {
       return;
     }
     // Fewer bins than asked for: every sample has its own.
-    const everySample = result.value.frame.binCount < part.bins;
-    const frame = everySample ? widenToSamples(result.value.frame, sampleNs) : result.value.frame;
+    const { binCount, tStartNs, tEndNs } = result.value.frame;
+    // An inspection asks for the number it got, which may be one per sample.
+    const everySample =
+      binCount < part.bins ||
+      (part.inspection !== null && binCount > (tEndNs - tStartNs) / sampleNs + 0.5);
+    const widened = everySample ? widenToSamples(result.value.frame, sampleNs) : result.value.frame;
+    // Nothing of the whole capture may be seen around what an inspection got.
+    const frame = part.inspection === null ? widened : { ...widened, standsAlone: true };
     setError(null);
     // Bins of an agent are asked for again when the window changes, not when it was snapped.
     show({ ...part, everySample, window: part.agent ? part.window : frame, frame });
   }
 
-  function update({ capture, view, agent, columns, whole, online }: DetailRequest): void {
+  function update(next: DetailRequest): void {
+    const { capture, view, agent, inspection, columns, whole, online } = next;
     if (capture === null || columns <= 0 || whole === null || (view === null && !agent)) {
       cancel();
       show(null);
@@ -112,20 +152,23 @@ export function createDetail(app: AppState, request: () => DetailRequest) {
     const visible = view ?? { tStartNs: start, tEndNs: end };
     const span = visible.tEndNs - visible.tStartNs;
     // A request of the other mode, and its failure, are of no use any more, also while offline.
-    if (agent !== lastAgent) {
+    if (agent !== lastAgent || inspection !== lastInspection) {
       lastAgent = agent;
+      lastInspection = inspection;
       cancel();
       setError(null);
     }
-    // Bars of an agent say nothing about the detailed picture.
-    if (!agent && shown?.agent) {
+    // Bars of an agent say nothing about the detailed picture, and those of an inspection that is
+    // no longer marked would leave the rest of the plot empty.
+    if ((!agent && shown?.agent) || (shown?.inspection && shown.inspection !== inspection)) {
       show(null);
     }
 
     const enough = (part: Part): boolean => {
       if (part.captureId !== captureId || part.agent !== agent) return false;
-      // An agent sees exactly its window.
-      if (agent) return sameWindow(part.window, visible);
+      if (part.inspection !== inspection) return false;
+      // An agent sees exactly its window: the marked one, or else the one on screen.
+      if (agent) return inspection !== null || sameWindow(part.window, visible);
       return (
         part.window.tStartNs <= visible.tStartNs + sampleNs &&
         part.window.tEndNs >= visible.tEndNs - sampleNs &&
@@ -147,24 +190,24 @@ export function createDetail(app: AppState, request: () => DetailRequest) {
     }
 
     const margin = agent ? 0 : span * MARGIN;
-    const window = {
+    const window = inspection ?? {
       tStartNs: Math.max(start, visible.tStartNs - margin),
       tEndNs: Math.min(end, visible.tEndNs + margin),
     };
     const loaded = window.tEndNs - window.tStartNs;
-    const bins = agent
-      ? AGENT_BINS
-      : Math.min(MAX_BINS, Math.max(1, Math.ceil((columns * loaded) / span)));
+    const fitting = Math.min(MAX_BINS, Math.max(1, Math.ceil((columns * loaded) / span)));
+    const bins = inspection?.steps?.bins ?? (agent ? AGENT_BINS : fitting);
     const part = {
       captureId,
       agent,
-      window,
+      inspection,
+      window: { tStartNs: window.tStartNs, tEndNs: window.tEndNs },
       bins,
       everySample: !agent && bins > loaded / sampleNs,
     };
     cancel();
     wanted = part;
-    timer = setTimeout(() => void load(part, sampleNs), DETAIL_DELAY_MS);
+    timer = setTimeout(() => void load(part, capture.metadata), DETAIL_DELAY_MS);
   }
 
   // Only a change of the request counts, not what `update` reads and writes on the way.

@@ -1,5 +1,20 @@
-import { describe, expect, it } from "vitest";
-import { formatFrequency, formatLevel, formatMoment } from "../../src/views/format";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { formatFrequency, formatLevel, formatMoment, formatWhen } from "../../src/views/format";
+
+describe("a time in a list", () => {
+  afterEach(() => vi.useRealTimers());
+  const at = (...when: [number, number, number, number, number, number]): number =>
+    new Date(...when).getTime() * 1e6;
+
+  it("gets a date on the next day, without the page being loaded again", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 0));
+    const taken = at(2026, 11, 31, 14, 3, 22);
+    expect(formatWhen(taken)).toBe("14:03:22");
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 1, 0));
+    expect(formatWhen(taken)).toBe("31 Dec 2026 14:03:22");
+  });
+});
 
 describe("four digits", () => {
   it("are chosen after rounding, also at the edge of a unit", () => {

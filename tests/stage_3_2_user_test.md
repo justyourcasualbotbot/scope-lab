@@ -147,7 +147,7 @@ Open the page in a second window.
 
 - [ ] **Manual** in window 1: window 2 says who has control and counts down. `cli capture` fails with `ManualLockActive`.
 - [ ] While window 1 holds **Manual**, window 2 greys out **Release USB**, and `cli hardware release` fails with `ManualLockActive`. A second person cannot take the device away.
-- [ ] Close window 1: after about 15 seconds window 2 and `cli capture` work again.
+- [ ] Close window 1: within a couple of seconds window 2 and `cli capture` work again. (If the connection is cut instead, this takes about 15 seconds.)
 - [ ] Leave **Manual** alone in one window: after 5 minutes it ends by itself, and unsaved changes are kept with a message.
 
 ---
@@ -204,6 +204,8 @@ stop; sleep 1; ss -ltn | grep ":$PORT "; rm -rf "$T"
 
 - [ ] Gate 4A's report has no open blocker.
 - [ ] Sections 3, 5, and 6 are spot-checked on your own screen, in Chromium and Firefox.
+- [ ] Over your own SSH tunnel, the live view follows a changed setting within a moment.
+- [ ] In a normal Firefox window, `Tab` after the last control reaches the browser's own bar, and then the page again.
 - [ ] You opened and read both guides.
 - [ ] Library Lifecycle Review: pins match `deps.json` and `ui/package.json`, branch-ref register, each library still justified, `$WS_ROOT` clean.
 - [ ] Then: pull request `dev -> main` and tag `phase/3`. No release or version tag until you ask.

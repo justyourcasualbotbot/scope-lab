@@ -54,6 +54,11 @@ export function drawOverlay(
   if (state.cursors !== null && scene.view !== null) {
     drawTimeCursors(ctx, scene, state.cursors);
   }
+  // Last, on its own background, so that no cursor line crosses the digits.
+  const { trigger } = state;
+  if (trigger?.kind === "analog" && (state.showTriggerLevel || trigger.unsaved)) {
+    drawLevelText(ctx, scene, trigger);
+  }
 }
 
 function drawTrigger(
@@ -83,26 +88,40 @@ function drawTrigger(
   ctx.fill();
   // A digital pin has no level to show.
   if (trigger.kind === "analog" && (showLevel || trigger.unsaved)) {
-    drawLevel(ctx, scene, trigger, y, tip);
+    drawLevelLine(ctx, scene, y, tip);
   }
   ctx.fillStyle = tokens.cursorText;
   ctx.fillText("T", (shoulder + right) >> 1, y + 1);
 }
 
-/** A dashed line across the lane at the level, and its voltage left of the marker. */
-function drawLevel(
+/** A dashed line across the lane at the level. */
+function drawLevelLine(
   ctx: CanvasRenderingContext2D,
   scene: PlotScene,
-  trigger: TriggerMarker & { readonly kind: "analog" },
   y: number,
   tip: number,
 ): void {
-  const { layout, tokens } = scene;
+  const { layout } = scene;
   const line = lineWidth(scene);
   const step = toDevice(scene, 6);
   for (let x = toDevice(scene, layout.plotLeft); x < tip; x += step) {
     ctx.fillRect(x, y, Math.min(step >> 1, tip - x), line);
   }
+}
+
+/** The voltage of the level, left of the marker. */
+function drawLevelText(
+  ctx: CanvasRenderingContext2D,
+  scene: PlotScene,
+  trigger: TriggerMarker & { readonly kind: "analog" },
+): void {
+  const position = triggerPosition(scene, trigger);
+  if (position === null) {
+    return;
+  }
+  const { layout, tokens } = scene;
+  const y = toDevice(scene, position);
+  const tip = toDevice(scene, layout.plotRight);
   const lane = findLane(scene.lanes, layout, trigger.channel)?.lane;
   if (lane === undefined) {
     return;
@@ -118,9 +137,8 @@ function drawLevel(
     above >= top ? above : y + toDevice(scene, 3),
   );
   const left = tip - width - toDevice(scene, 2);
-  const marker = ctx.fillStyle;
   ctx.fillStyle = tokens.background;
   ctx.fillRect(left, boxTop, width, height);
-  ctx.fillStyle = marker;
+  ctx.fillStyle = tokens.channels[trigger.channel];
   ctx.fillText(text, left + (width >> 1), boxTop + (height >> 1) + 1);
 }
