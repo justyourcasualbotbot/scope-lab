@@ -18,7 +18,6 @@
   position: relative;
   display: grid;
   grid-template:
-    "banners banners banners" auto
     "top top top" auto
     "main seam inspector" minmax(0, 1fr)
     "main seam bar" auto
@@ -28,10 +27,6 @@
     env(safe-area-inset-left);
   overflow: hidden;
   background: var(--scope-bg-canvas);
-}
-
-.scope-banners {
-  grid-area: banners;
 }
 
 .scope-top {
@@ -76,7 +71,6 @@
 /* Without the side inspector its column has no width: the bar goes under the plot. */
 .scope-workspace[data-inspector-hidden] {
   grid-template-areas:
-    "banners banners banners"
     "top top top"
     "main seam inspector"
     "bar seam inspector";
@@ -93,6 +87,27 @@
   bottom: 100%;
   max-width: calc(100% - 32px);
   margin-bottom: 16px;
+}
+
+/*
+ * Zone F, banners: part of the main column, so that only the plot gives way to them. Short of room
+ * for the plot's least height, they give way too and scroll inside themselves.
+ */
+.scope-banners {
+  flex: 0 1 auto;
+  margin: 0 14px;
+}
+
+.scope-banners:has(> *) {
+  min-height: calc(var(--scope-control-size) + 8px);
+  margin-top: 12px;
+}
+
+/* The pill of the readings hangs below their edge; folded away, its touch area reaches further. */
+.scope-main
+  > :where([aria-label="Readings"]:has([aria-expanded="false"]))
+  + .scope-banners:has(> *) {
+  margin-top: calc(var(--scope-control-size) - 9px);
 }
 
 .scope-plot-box {
@@ -112,7 +127,6 @@
  */
 .scope-workspace:is([data-class="3b"], [data-class="4"]) {
   grid-template:
-    "banners" auto
     "top" auto
     "main" minmax(0, 1fr)
     "seam" auto
@@ -129,10 +143,9 @@
   min-height: 122px;
 }
 
-/* Drawer: the inspector lies over the plot, below the banners and the top bar. */
+/* Drawer: the inspector lies over the plot, below the top bar. */
 .scope-workspace:is([data-class="3a"], [data-class="5"]) {
   grid-template:
-    "banners" auto
     "top" auto
     "main" minmax(0, 1fr)
     "bar" auto
@@ -172,6 +185,28 @@
 
 .scope-workspace[data-class="4"] .scope-plot-box {
   margin: 6px 8px 0;
+}
+
+/* On a phone the banners come right after the top bar, and on one held sideways without a gap. */
+.scope-workspace[data-class="4"] .scope-banners {
+  margin-inline: 8px;
+}
+
+.scope-workspace[data-class="4"] .scope-banners:has(> *) {
+  margin-top: 6px;
+}
+
+.scope-workspace[data-class="5"] .scope-banners {
+  margin-inline: 0;
+}
+
+.scope-workspace[data-class="5"] .scope-banners:has(> *) {
+  margin-top: 0;
+}
+
+/* An open drawer does not cover the banners: they end where it begins. */
+.scope-workspace[data-class][data-drawer-open] .scope-banners {
+  margin-right: min(420px, 100%);
 }
 
 /*

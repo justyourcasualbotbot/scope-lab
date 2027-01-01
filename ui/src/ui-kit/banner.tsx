@@ -24,25 +24,26 @@ const EDGE: Record<BannerTone, string> = {
 
 export function Banner(props: BannerProps): JSX.Element {
   return (
+    // Dismiss stays at the top right, in sight when a long banner has to scroll.
     <div
-      class={`flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-l-4 border-b-border-subtle bg-bg-surface py-1.5 pr-2 pl-3 ${EDGE[props.tone]}`}
+      class={`flex items-start gap-x-3 border-b border-l-4 border-b-border-subtle bg-bg-surface py-1.5 pr-2 pl-3 ${EDGE[props.tone]}`}
     >
-      <div class="min-w-0 flex-[1_1_220px] text-text-secondary">
-        <p>
-          <strong class="font-semibold text-text-primary">{props.title}</strong> {props.children}
-        </p>
-        <Show when={props.details}>{(details) => <DetailsDisclosure text={details()} />}</Show>
+      <div class="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1.5">
+        <div class="min-h-(--scope-control-size) min-w-0 flex-[1_1_220px] content-center text-text-secondary">
+          <p>
+            <strong class="font-semibold text-text-primary">{props.title}</strong> {props.children}
+          </p>
+          <Show when={props.details}>{(details) => <DetailsDisclosure text={details()} />}</Show>
+        </div>
+        <div class="flex flex-none items-center gap-control-gap empty:hidden">{props.actions}</div>
       </div>
-      <div class="flex flex-none items-center gap-control-gap">
-        {props.actions}
-        <Show when={props.onDismiss}>
-          {(dismiss) => (
-            <IconButton variant="ghost" label="Dismiss" onClick={() => dismiss()()}>
-              <CloseIcon />
-            </IconButton>
-          )}
-        </Show>
-      </div>
+      <Show when={props.onDismiss}>
+        {(dismiss) => (
+          <IconButton variant="ghost" label="Dismiss" onClick={() => dismiss()()}>
+            <CloseIcon />
+          </IconButton>
+        )}
+      </Show>
     </div>
   );
 }

@@ -225,7 +225,7 @@ for (const route of ["/", "/captures/:id"]) {
     await page.setViewportSize({ width: 1600, height: 900 });
     if (route === "/") await appPage(daemon).openLive(page);
     else await appPage(daemon).openCapture(page);
-    // A banner takes height from everything below it, so every size is checked with one.
+    // A banner takes height from the plot, so every size is checked with one.
     await showOneBanner(page, daemon);
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const problems: string[] = [];

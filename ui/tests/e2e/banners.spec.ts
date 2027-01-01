@@ -1,0 +1,198 @@
+import type { Page } from "@playwright/test";
+import { appPage, topButton } from "./support/app_plot_page";
+import { expect, test } from "./support/app_test";
+import { showOneBanner, showSettingsBanner } from "./support/banners";
+
+/** Banners stand above the plot, and only the plot gives way to them (blueprint section 2). */
+
+test("a banner that appears while Single is pressed does not take the press", async ({
+  page,
+  daemon,
+}) => {
+  await appPage(daemon).openLive(page);
+  await expect(page.getByText("Restart needed.")).toHaveCount(0);
+  await topButton(page, "Single").hover();
+  await page.mouse.down();
+  await showOneBanner(page, daemon);
+  await page.mouse.up();
+  await page.waitForURL(/\/captures\//);
+});
+
+/** Where everything is that a banner must not move. */
+const places = (page: Page): Promise<Record<string, string>> =>
+  page.evaluate(() => {
+    const found: Record<string, string> = {};
+    const zones = [
+      "header",
+      '[aria-label="Readings"]',
+      '[aria-label="View"]',
+      ".scope-seam",
+      '[aria-label="Inspector"]',
+      '[aria-label="Unsaved changes"]',
+    ];
+    for (const zone of zones) {
+      const element = document.querySelector(zone);
+      if (element === null) continue;
+      const parts = [element, ...element.querySelectorAll("button, input, select")];
+      parts.forEach((part, index) => {
+        const { x, y, width, height } = part.getBoundingClientRect();
+        found[`${zone} ${index}`] = [x, y, width, height].map(Math.round).join(" ");
+      });
+    }
+    return found;
+  });
+
+/** What is wrong with the banners themselves, in words. */
+const bannerFaults = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const found: string[] = [];
+    const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+    const banners = box(".scope-banners") as DOMRect;
+    const plot = box('[aria-label="Waveform"]') as DOMRect;
+    const readings = box('[aria-label="Readings"]');
+    const phone = document.querySelector(".scope-workspace")?.getAttribute("data-class") === "4";
+    const above = phone || readings === undefined ? box("header") : readings;
+    if (banners.top < (above as DOMRect).bottom - 0.5) found.push("not below what is above");
+    if (banners.bottom > plot.top + 0.5) found.push("not above the plot");
+    if (banners.height < 40) found.push(`only ${banners.height} px high`);
+    const drawer = box('[aria-label="Inspector"]');
+    if (document.querySelector("[data-drawer-open]") && banners.right > (drawer?.left ?? 0) + 0.5) {
+      found.push("under the drawer");
+    }
+    // Also in a banner that has to scroll, its button is in sight without scrolling.
+    const button = document.querySelector('.scope-banners [aria-label="Dismiss"]') as HTMLElement;
+    const { x, y, width, height } = button.getBoundingClientRect();
+    for (const atY of [y + 2, y + height - 2]) {
+      if (!button.contains(document.elementFromPoint(x + width / 2, atY))) {
+        found.push("button of the banner cut off");
+        break;
+      }
+    }
+    // The pill of the readings takes no press that is meant for a banner, and gets its own.
+    const pill = document.querySelector('[aria-label$=" readings"]');
+    if (pill !== null) {
+      const { left, right } = pill.getBoundingClientRect();
+      for (let x = left - 8; x < right + 8; x += 8) {
+        for (let y = banners.top + 1; y < banners.top + 24; y += 2) {
+          if (document.elementFromPoint(x, y) === pill) found.push(`pill over banner at ${x} ${y}`);
+        }
+      }
+      const { top, height } = pill.getBoundingClientRect();
+      const hit = document.elementFromPoint((left + right) / 2, top + height / 2);
+      if (!pill.contains(hit)) found.push("pill covered");
+    }
+    return found;
+  });
+
+const SIZES = [
+  ["1", 1600, 900],
+  ["2", 1280, 720],
+  ["3a", 900, 640],
+  ["3b", 640, 900],
+  ["3b", 1080, 1920],
+  ["4", 360, 800],
+  ["4", 320, 640],
+  ["5", 800, 480],
+  ["5", 640, 360],
+] as const;
+
+/**
+ * Too small for the plot's least height and a banner: the zone above the inspector scrolls, and
+ * with it the readings and the view bar.
+ */
+const SCROLLS = "320 x 640";
+
+test("banners move nothing but the plot, in every display class", async ({ page, daemon }) => {
+  test.slow();
+  await appPage(daemon).openLive(page);
+  await page.getByRole("button", { name: "Switch to Manual" }).click();
+  // So that the row with Discard and Apply is there as well.
+  await page.getByRole("combobox", { name: "Channel A range" }).selectOption("5000");
+  const bar = page.getByRole("region", { name: "Unsaved changes" });
+  await expect(bar).toBeVisible();
+
+  const drawerButton = page.getByRole("button", { name: "Inspector", exact: true });
+  const states: { name: string; prepare: () => Promise<void> }[] = [];
+  for (const [displayClass, width, height] of SIZES) {
+    const resize = async (): Promise<void> => {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator(".scope-workspace")).toHaveAttribute("data-class", displayClass);
+    };
+    const drawer = displayClass === "3a" || displayClass === "5";
+    const open = async (wanted: boolean): Promise<void> => {
+      if (drawer && (await drawerButton.getAttribute("aria-expanded")) !== String(wanted)) {
+        await (wanted
+          ? drawerButton
+          : page.getByRole("button", { name: "Close inspector" })
+        ).click();
+      }
+    };
+    const name = `${width} x ${height}`;
+    states.push({ name, prepare: () => resize().then(() => open(false)) });
+    if (drawer) states.push({ name: `${name}, drawer`, prepare: () => open(true) });
+    const toggle = page.getByRole("button", { name: /^(Hide|Show) readings$/ });
+    if (displayClass === "2" || displayClass === "3b") {
+      states.push({ name: `${name}, readings hidden`, prepare: () => toggle.click() });
+      states.push({ name: `${name}, readings shown`, prepare: () => toggle.click() });
+    }
+  }
+
+  /** Two display frames, then until nothing moves any more: the stacked inspector follows late. */
+  const settled = async (): Promise<Record<string, string>> => {
+    let before = "";
+    await expect
+      .poll(
+        async () => {
+          const last = before;
+          before = JSON.stringify(await places(page));
+          return before === last;
+        },
+        { intervals: [80] },
+      )
+      .toBe(true);
+    return JSON.parse(before);
+  };
+
+  const without: Record<string, string>[] = [];
+  for (const state of states) {
+    await state.prepare();
+    without.push(await settled());
+  }
+  const problems: string[] = [];
+  /** Goes through the states again and compares them with the ones without a banner. */
+  const compare = async (count: string): Promise<void> => {
+    for (const [index, state] of states.entries()) {
+      await state.prepare();
+      const now = await settled();
+      const scrolls = state.name === SCROLLS;
+      const moved = Object.entries(without[index] ?? {}).filter(
+        ([part, at]) => now[part] !== at && !(scrolls && /"(Readings|View)"/.test(part)),
+      );
+      if (scrolls) {
+        const view = page.getByRole("region", { name: "View" });
+        await view.scrollIntoViewIfNeeded();
+        await expect(view).toBeInViewport({ ratio: 1 });
+        await page.locator("main").evaluate((main) => main.scrollTo(0, 0));
+      }
+      const found = [
+        ...moved.slice(0, 3).map(([part, at]) => `${part} moved from ${at} to ${now[part]}`),
+        ...(await bannerFaults(page)),
+      ];
+      problems.push(...found.map((fault) => `${state.name}, ${count}: ${fault}`));
+    }
+  };
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await showOneBanner(page, daemon);
+  await compare("one banner");
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const restore = await showSettingsBanner(page, daemon, ["colour", "zoom_steps"]);
+  try {
+    await compare("two banners");
+  } finally {
+    await restore();
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await bar.getByRole("button", { name: "Discard" }).click();
+    await page.locator("header").getByRole("button", { name: "Observe" }).click();
+  }
+  expect(problems).toEqual([]);
+});

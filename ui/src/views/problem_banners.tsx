@@ -161,7 +161,7 @@ function settingsProblems(app: AppState, dismissed: () => string): Problem[] {
   ];
 }
 
-/** Zone F, banners. Only the first ones are open, so that they never push the plot away. */
+/** Zone F, banners, above the plot. Only the first ones are open, so that enough of it stays. */
 export function ProblemBanners(): JSX.Element {
   const ws = useWorkspace();
   const [showAll, setShowAll] = createSignal(false);

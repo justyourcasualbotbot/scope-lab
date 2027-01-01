@@ -183,7 +183,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     stop,
     async start() {
       // The port that was chosen first. Written while it runs, this would show "Restart needed" on
-      // the page at a random moment, and a banner moves the button that a test is just pressing.
+      // the page at a random moment.
       await edit("transport", { http_port: Number(new URL(url).port) });
       await launch();
     },

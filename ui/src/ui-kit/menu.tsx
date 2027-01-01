@@ -23,7 +23,7 @@ export interface MenuProps {
 export function Menu(props: MenuProps): JSX.Element {
   const id = createUniqueId();
   const [open, setOpen] = createSignal(false);
-  /** Where the list starts: banners can push the button down, and the list must end on screen. */
+  /** Where the list starts: the list must end on screen, wherever the button is. */
   const [top, setTop] = createSignal(0);
   let root: HTMLDivElement | undefined;
   let list: HTMLDivElement | undefined;

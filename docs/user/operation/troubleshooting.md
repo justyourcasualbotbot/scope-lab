@@ -74,7 +74,7 @@ The **log of `scoped`** is what it prints in the terminal where it runs. For a s
 | Zoom, Agent view and Measure are greyed out | They need a capture | Press **Single** or **Stop** |
 | `This is the last live picture, not a capture` | **Stop** could not take a capture; the sentence says why | Fix that cause, then **Stop** or **Single** again |
 | `Coarse picture: details did not load.` | The detail request failed, for example on a bad connection | Zoom again |
-| **Single** is greyed out | Not connected, USB released, or someone else is in control | See the banner at the top |
+| **Single** is greyed out | Not connected, USB released, or someone else is in control | See the banner above the plot |
 
 ## Captures
 

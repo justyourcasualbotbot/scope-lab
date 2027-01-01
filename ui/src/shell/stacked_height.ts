@@ -47,12 +47,14 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
       let around = 0;
       // Parts come and go with the display class; observing one twice does nothing.
       for (const part of root.querySelectorAll<HTMLElement>(
-        ".scope-banners, .scope-top, .scope-seam, .scope-unsaved",
+        ".scope-top, .scope-seam, .scope-unsaved",
       )) {
         observer.observe(part);
         free -= part.offsetHeight;
       }
       for (const part of main.children as HTMLCollectionOf<HTMLElement>) {
+        // The inspector's height must not depend on banners: only the plot gives way to them.
+        if (part.classList.contains("scope-banners")) continue;
         observer.observe(part);
         const style = getComputedStyle(part);
         const margins = parseFloat(style.marginTop) + parseFloat(style.marginBottom);

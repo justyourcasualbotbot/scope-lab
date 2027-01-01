@@ -106,9 +106,9 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
         class="scope-workspace"
         data-class={ws.displayClass()}
         data-inspector-hidden={!drawer() && !visible() ? "" : undefined}
+        data-drawer-open={drawer() && visible() ? "" : undefined}
         style={{ "--inspector-size": visible() ? `${size()}px` : "0px" }}
       >
-        <ProblemBanners />
         <Show when={!ws.plotFull()}>
           <TopBar />
         </Show>
@@ -116,6 +116,7 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
           <Show when={ws.displayClass() !== "5" && !ws.plotFull()}>
             <Readings />
           </Show>
+          <ProblemBanners />
           <PlotView />
           <Show when={ws.displayClass() !== "5"}>
             <ViewBar />
