@@ -12,6 +12,7 @@
 
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/connection_limits.h"
+#include "details/systems/transport/refused_request_log.h"
 
 namespace ws::details::transport {
 
@@ -21,6 +22,8 @@ struct UdsServerConfig {
   std::uint64_t max_request_body_bytes = 1048576;
   std::size_t max_connections = kMaxUdsConnections;
   std::chrono::milliseconds header_timeout = kRequestHeaderTimeout;
+  std::shared_ptr<RefusedRequestLog> refused_requests =
+      std::make_shared<RefusedRequestLog>();
 };
 
 // Local Unix Domain Socket (AF_UNIX) HTTP/1.1 server with 0660 POSIX

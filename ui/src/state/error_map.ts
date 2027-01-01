@@ -62,6 +62,36 @@ const map = createErrorDisplayMap<Code, Text>({
     IoError: text("File problem", "scoped could not read or write a file.", "Check the disk."),
     MissingRequired: text("Setting missing", "A required setting is missing.", RESTART),
     EnumViolation: text("Unknown choice", "A setting is not one of the choices.", RESTART),
+    SettingsProfileNotFound: text(
+      "Profile not found",
+      "There is no profile with this name. Someone may have deleted it.",
+      "Choose another profile.",
+    ),
+    SettingsProfileExists: text(
+      "Name already taken",
+      "There is already a profile with this name.",
+      "Choose another name.",
+    ),
+    SettingsProfileBuiltIn: text(
+      "Default cannot be changed",
+      "The profile Default is built in.",
+      "Save your settings under a new name.",
+    ),
+    SettingsProfileNameInvalid: text(
+      "Name not allowed",
+      "A profile name has 1 to 64 characters and no control characters.",
+      "Choose another name.",
+    ),
+    SettingsProfileLimitReached: text(
+      "Too many profiles",
+      "There are already 100 profiles.",
+      "Delete one you no longer need.",
+    ),
+    SettingsProfileNotSaved: text(
+      "Profile not saved",
+      "scoped could not write the profiles to disk. New settings may be active all the same.",
+      "Check the disk space and the folder permissions.",
+    ),
     DeviceNotFound: text(
       "No oscilloscope",
       "No oscilloscope was found on USB.",

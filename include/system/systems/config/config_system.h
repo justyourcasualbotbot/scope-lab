@@ -48,6 +48,7 @@ struct ConfigSystemSettings {
   bool watch_enabled = true;
   std::int64_t watch_poll_ms = 500;
   std::string ui_config_path{"config/ui.json"};
+  std::string settings_profiles_path{"var/settings_profiles.json"};
 
   [[nodiscard]] bool operator==(const ConfigSystemSettings&) const = default;
 };
@@ -92,6 +93,11 @@ class ConfigSystem final : public ws::systems::ISystem {
   // app/CI manifest (returns "{}" when absent).
   [[nodiscard]] std::string extract_tier1_overrides(
       std::string_view system_name) const;
+
+  // Applies the settings profile that was active last. Call once, when the
+  // hardware runs and before clients can connect. Never fails: a profile that
+  // the oscilloscope refuses leads to Default and a degraded health().
+  void restore_active_settings_profile();
 
   // Thread-safe active state queries.
   [[nodiscard]] ConfigSystemSettings settings() const;

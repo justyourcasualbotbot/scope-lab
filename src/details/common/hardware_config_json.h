@@ -1,7 +1,7 @@
 #ifndef SCOPE_LAB_DETAILS_COMMON_HARDWARE_CONFIG_JSON_H_
 #define SCOPE_LAB_DETAILS_COMMON_HARDWARE_CONFIG_JSON_H_
 
-// The one JSON parser for hardware AcquisitionConfig, shared by the REST layer
+// AcquisitionConfig as JSON, shared by the REST layer and the settings profiles
 // (complete configs) and AcquisitionSystem (partial per-capture overrides).
 
 #include <systems/hardware/hardware_types.h>
@@ -393,6 +393,54 @@ parse_acquisition_config(
                   return cj::parse_trigger(val, mode, out.trigger);
                 });
   return reader.finish(std::move(out));
+}
+
+// The form that parse_acquisition_config() reads in Complete mode.
+[[nodiscard]] inline nlohmann::json acquisition_config_to_json(
+    const ws::systems::hardware::AcquisitionConfig& config) {
+  namespace hw = ws::systems::hardware;
+  nlohmann::json channels = nlohmann::json::array();
+  for (const auto& ch : config.channels) {
+    channels.push_back(nlohmann::json{
+        {"channel", std::string(hw::to_string(ch.channel))},
+        {"enabled", ch.enabled},
+        {"coupling", std::string(hw::to_string(ch.coupling))},
+        {"range_mv", ch.range_mv},
+        {"offset_v", ch.offset_v},
+        {"probe_attenuation", hw::to_factor(ch.probe_attenuation)},
+        {"bandwidth_limit_mhz", ch.bandwidth_limit_mhz},
+    });
+  }
+
+  nlohmann::json digital_ports = nlohmann::json::array();
+  for (const auto& dp : config.digital_ports) {
+    digital_ports.push_back(nlohmann::json{
+        {"port", std::string(hw::to_string(dp.port))},
+        {"enabled", dp.enabled},
+        {"threshold_v", dp.threshold_v},
+    });
+  }
+
+  nlohmann::json trigger = nlohmann::json{
+      {"mode", std::string(hw::to_string(config.trigger.mode))},
+      {"source", std::string(hw::to_string(config.trigger.source))},
+      {"direction", std::string(hw::to_string(config.trigger.direction))},
+      {"threshold_v", config.trigger.threshold_v},
+      {"auto_trigger_ms", config.trigger.auto_trigger_ms},
+  };
+  if (config.trigger.digital_pin.has_value()) {
+    trigger["digital_pin"] = *config.trigger.digital_pin;
+  }
+
+  return nlohmann::json{
+      {"resolution_bits", hw::to_bits(config.resolution_bits)},
+      {"sample_rate_hz", config.sample_rate_hz},
+      {"num_samples", config.num_samples},
+      {"pre_trigger_ratio", config.pre_trigger_ratio},
+      {"channels", std::move(channels)},
+      {"digital_ports", std::move(digital_ports)},
+      {"trigger", std::move(trigger)},
+  };
 }
 
 }  // namespace ws::details::common

@@ -157,6 +157,10 @@ enum class RouteKind : std::uint8_t {
   HardwareAcquire,
   UiConfig,
   AuthWsTicket,
+  SettingsProfiles,
+  SettingsProfileUse,
+  SettingsProfileSave,
+  SettingsProfileDelete,
 };
 
 struct MatchedRoute {
@@ -221,6 +225,18 @@ struct MatchedRoute {
   }
   if (path == "/api/v1/auth/ws-ticket") {
     return {.kind = RouteKind::AuthWsTicket, .capture_id_raw = {}};
+  }
+  if (path == "/api/v1/settings-profiles") {
+    return {.kind = RouteKind::SettingsProfiles, .capture_id_raw = {}};
+  }
+  if (path == "/api/v1/settings-profiles/use") {
+    return {.kind = RouteKind::SettingsProfileUse, .capture_id_raw = {}};
+  }
+  if (path == "/api/v1/settings-profiles/save") {
+    return {.kind = RouteKind::SettingsProfileSave, .capture_id_raw = {}};
+  }
+  if (path == "/api/v1/settings-profiles/delete") {
+    return {.kind = RouteKind::SettingsProfileDelete, .capture_id_raw = {}};
   }
   return {};
 }
@@ -392,6 +408,22 @@ HttpResponse ApiDispatcher::dispatch_capture_or_core_route(
     case RouteKind::AuthWsTicket:
       return require_method(
           "POST", [&] { return handle_post_ws_ticket(body, corr_id); });
+    case RouteKind::SettingsProfiles:
+      return require_method("GET", [&] {
+        return handle_get_settings_profiles(corr_id, bus_corr);
+      });
+    case RouteKind::SettingsProfileUse:
+      return require_method("POST", [&] {
+        return handle_post_settings_profile_use(body, corr_id, bus_corr);
+      });
+    case RouteKind::SettingsProfileSave:
+      return require_method("POST", [&] {
+        return handle_post_settings_profile_save(body, corr_id, bus_corr);
+      });
+    case RouteKind::SettingsProfileDelete:
+      return require_method("POST", [&] {
+        return handle_post_settings_profile_delete(body, corr_id, bus_corr);
+      });
     case RouteKind::NotFound:
       return transport_error_response(tx::TransportErrorCode::NotFound,
                                       "Unknown API route: " + std::string(path),
@@ -539,11 +571,8 @@ HttpResponse ApiDispatcher::handle_put_config(std::string_view query,
           make_cmd_options(bus_corr), config_.metadata_timeout);
   if (!bus_res.has_value()) {
     if (bus_res.error().code == ws::BusErrorCode::Timeout) {
-      return transport_error_response(
-          tx::TransportErrorCode::RequestTimeout,
-          "Hardware is busy with a capture, so the configuration change was "
-          "dropped; retry after checking GET /api/v1/config",
-          corr_id);
+      return error_response(internal::busy_hardware_error("GET /api/v1/config"),
+                            corr_id);
     }
     return error_response(map_bus_error(bus_res.error(), "hardware"), corr_id);
   }

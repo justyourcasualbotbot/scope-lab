@@ -35,7 +35,7 @@ Oscilloscope daemon: HTTP and WebSocket API, browser UI and Unix socket.
 
 Environment:
   SCOPED_API_TOKEN  bearer token, required in lan mode
-  SCOPED_DATA_DIR   directory for saved captures
+  SCOPED_DATA_DIR   directory for saved captures and settings profiles
 
 Exit codes: 0 clean shutdown, 1 a system failed to start or stop,
 2 bad arguments or app config file.
@@ -48,6 +48,16 @@ Exit codes: 0 clean shutdown, 1 a system failed to start or stop,
     return std::nullopt;
   }
   return std::string(value);
+}
+
+[[nodiscard]] std::optional<std::filesystem::path> data_dir() {
+  const auto dir = non_empty_env("SCOPED_DATA_DIR");
+  if (!dir.has_value()) {
+    return std::nullopt;
+  }
+  std::error_code ec;
+  const auto absolute = std::filesystem::absolute(*dir, ec);
+  return ec ? std::filesystem::path(*dir) : absolute;
 }
 
 }  // namespace
@@ -178,11 +188,14 @@ std::string apply_startup_overrides(std::string_view system,
     set("mock_profile", config.profile);
   } else if (system == "transport") {
     set("node_id", config.node_id);
-  } else if (system == "acquisition") {
-    if (const auto dir = non_empty_env("SCOPED_DATA_DIR"); dir.has_value()) {
-      std::error_code ec;
-      const auto absolute = std::filesystem::absolute(*dir, ec);
-      set("data_dir", ec ? *dir : absolute.string());
+  } else if (const auto dir = data_dir(); dir.has_value()) {
+    if (system == "acquisition") {
+      set("data_dir", dir->string());
+    } else if (system == "config") {
+      // In a folder of its own: the API serves every <name>.json next to the
+      // captures as a capture.
+      set("settings_profiles_path",
+          (*dir / "settings/settings_profiles.json").string());
     }
   }
   return out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);

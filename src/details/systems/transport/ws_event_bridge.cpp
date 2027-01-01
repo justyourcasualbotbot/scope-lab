@@ -447,4 +447,11 @@ nlohmann::json build_ws_config_rejected_event(
                        timestamp_ns, std::move(payload));
 }
 
+nlohmann::json build_ws_settings_profiles_changed_event(
+    const ws::systems::config::SettingsProfilesChanged& ev,
+    std::string_view correlation_id, std::int64_t timestamp_ns) {
+  return make_envelope("settings_profiles.changed", "config", correlation_id,
+                       timestamp_ns, nlohmann::json{{"active", ev.active}});
+}
+
 }  // namespace ws::details::transport

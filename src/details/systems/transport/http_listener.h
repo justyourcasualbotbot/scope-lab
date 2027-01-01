@@ -3,6 +3,7 @@
 
 // The io threads and accept loop of one listener, and their orderly stop.
 
+#include <algorithm>
 #include <atomic>
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/executor_work_guard.hpp>
@@ -10,6 +11,7 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/strand.hpp>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <functional>
@@ -107,6 +109,7 @@ class HttpListener : public ListenerState {
     threads_.clear();
     acceptor_.reset();
     refusals.report_all();
+    refused_requests->report_all();
     return true;
   }
 
@@ -150,13 +153,15 @@ class HttpListener : public ListenerState {
 
   // Writes out held-back refusals even when no further one comes.
   void report_refusals_later() {
-    report_timer_.expires_after(refusals.interval());
+    report_timer_.expires_after(std::min<std::chrono::milliseconds>(
+        refusals.interval(), RefusedRequestLog::kWindow));
     report_timer_.async_wait(boost::asio::bind_executor(
         strand_, [this](boost::system::error_code ec) {
           if (ec || stopping.load(std::memory_order_acquire)) {
             return;
           }
           refusals.report_held(RefusalLog::Clock::now());
+          refused_requests->report_left_out();
           report_refusals_later();
         }));
   }

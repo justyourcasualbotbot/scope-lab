@@ -29,6 +29,7 @@
         "config.changed",
         "config.requires_restart",
         "config.rejected",
+        "settings_profiles.changed",
         "pong",
         "error"
       ]
@@ -454,6 +455,29 @@
         "payload": { "$ref": "#/definitions/WsConfigRejectedPayload" }
       }
     },
+    "WsSettingsProfilesChangedPayload": {
+      "title": "WsSettingsProfilesChangedPayload",
+      "description": "Read GET /api/v1/settings-profiles again.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active"],
+      "properties": {
+        "active": { "type": "string", "minLength": 1 }
+      }
+    },
+    "WsSettingsProfilesChangedEvent": {
+      "title": "WsSettingsProfilesChangedEvent",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "source", "timestamp_ns", "correlation_id", "payload"],
+      "properties": {
+        "type": { "type": "string", "enum": ["settings_profiles.changed"] },
+        "source": { "type": "string", "minLength": 1 },
+        "timestamp_ns": { "type": "integer", "minimum": 0 },
+        "correlation_id": { "type": "string", "minLength": 1 },
+        "payload": { "$ref": "#/definitions/WsSettingsProfilesChangedPayload" }
+      }
+    },
     "WsErrorPayload": {
       "title": "WsErrorPayload",
       "type": "object",
@@ -521,6 +545,7 @@
         { "$ref": "#/definitions/WsConfigChangedEvent" },
         { "$ref": "#/definitions/WsConfigRequiresRestartEvent" },
         { "$ref": "#/definitions/WsConfigRejectedEvent" },
+        { "$ref": "#/definitions/WsSettingsProfilesChangedEvent" },
         { "$ref": "#/definitions/WsPongEvent" },
         { "$ref": "#/definitions/WsErrorEvent" }
       ]

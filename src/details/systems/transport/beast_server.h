@@ -14,6 +14,7 @@
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/auth_middleware.h"
 #include "details/systems/transport/connection_limits.h"
+#include "details/systems/transport/refused_request_log.h"
 
 namespace ws::details::transport {
 
@@ -33,6 +34,8 @@ struct BeastServerConfig {
   std::uint64_t max_request_body_bytes = 1048576;
   ClockNowFn clock_now;
   ConnectionLimits limits;
+  std::shared_ptr<RefusedRequestLog> refused_requests =
+      std::make_shared<RefusedRequestLog>();
 };
 
 struct BeastServerCallbacks {

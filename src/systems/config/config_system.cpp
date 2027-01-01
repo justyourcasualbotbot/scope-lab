@@ -20,6 +20,7 @@
 
 #include "details/common/config_helpers.h"
 #include "details/systems/config/file_watcher.h"
+#include "details/systems/config/settings_profile_service.h"
 
 namespace ws::systems::config {
 namespace {
@@ -163,6 +164,14 @@ struct ChangedTargets {
       .type = ws::ValueType::String,
       .default_value = "config/ui.json",
       .user_whitelisted = false,
+      .requires_restart = true,
+      .validator = &validate_non_empty_string,
+  });
+  schema.add_field(ws::FieldSpec{
+      .key = "settings_profiles_path",
+      .type = ws::ValueType::String,
+      .default_value = "var/settings_profiles.json",
+      .user_whitelisted = true,
       .requires_restart = true,
       .validator = &validate_non_empty_string,
   });
@@ -602,6 +611,9 @@ void diff_json_trees_recursive(std::string_view system_name,
   if (const auto v = cfg.get_string("ui_config_path"); v.has_value()) {
     settings.ui_config_path = *v;
   }
+  if (const auto v = cfg.get_string("settings_profiles_path"); v.has_value()) {
+    settings.settings_profiles_path = *v;
+  }
   return settings;
 }
 
@@ -729,6 +741,7 @@ struct WatchedSystemState {
 struct ConfigSystem::Impl {
   explicit Impl(ws::Bus& bus_ref)
       : bus(bus_ref),
+        profiles(bus_ref),
         self_schema(make_self_schema()),
         ui_schema(make_ui_schema()) {
     auto default_self = ws::load_from_json(self_schema);
@@ -927,6 +940,14 @@ struct ConfigSystem::Impl {
       return false;
     }
 
+    startup_overrides = nlohmann::json::object();
+    const auto from_file = find_user_section(user_doc, kSystemName);
+    for (const auto& [key, value] : user_obj_res->items()) {
+      if (!from_file.has_value() || !from_file->contains(key) ||
+          from_file->at(key) != value) {
+        startup_overrides[key] = value;
+      }
+    }
     self_config_path = config_path.lexically_normal();
     self_config = std::move(*loaded_self);
     settings = next_settings;
@@ -953,7 +974,7 @@ struct ConfigSystem::Impl {
     return true;
   }
 
-  void reload_self_locked(const std::optional<nlohmann::json>& user_section,
+  void reload_self_locked(std::optional<nlohmann::json> user_section,
                           std::vector<PendingEvent>& out_events,
                           WatcherUpdate& out_watcher_update) {
     if (self_config_path.empty()) {
@@ -983,6 +1004,10 @@ struct ConfigSystem::Impl {
       return;
     }
 
+    if (!startup_overrides.empty()) {
+      user_section.emplace(ws::deep_merge(
+          user_section.value_or(nlohmann::json::object()), startup_overrides));
+    }
     auto reload_res = ws::reload_from_json(
         self_config, self_schema,
         std::optional<nlohmann::json>{std::in_place, *values_res},
@@ -1439,8 +1464,12 @@ struct ConfigSystem::Impl {
     get_ui_req_handle.unsubscribe();
 
     if (endpoint) {
+      const auto profiles_stopped = profiles.stop();
       auto drain_res = endpoint->stop_and_drain();
       endpoint.reset();
+      if (!profiles_stopped.has_value() && drain_res.has_value()) {
+        drain_res = std::unexpected(profiles_stopped.error());
+      }
       if (!drain_res.has_value()) {
         std::scoped_lock lock(state_mutex);
         started = false;
@@ -1468,6 +1497,7 @@ struct ConfigSystem::Impl {
   }
 
   ws::Bus& bus;
+  detail::SettingsProfileService profiles;
   ws::ConfigSchema self_schema;
   ws::ConfigSchema ui_schema;
   detail::FileWatcher watcher;
@@ -1491,6 +1521,8 @@ struct ConfigSystem::Impl {
   std::filesystem::path self_config_path;
   ws::Config self_config;
   ConfigSystemSettings settings;
+  // Values from the command line or the environment, which no file holds.
+  nlohmann::json startup_overrides = nlohmann::json::object();
 
   std::filesystem::path resolved_ui_path;
   ws::Config ui_config;
@@ -1543,6 +1575,8 @@ auto ConfigSystem::initialize(std::filesystem::path const& config_path,
                                 "ConfigSystem::initialize");
   }
 
+  impl_->profiles.load(ws::details::common::resolve_from_project_root(
+      config_path, settings().settings_profiles_path));
   for (const auto& path : paths_to_watch) {
     impl_->watcher.watch(path);
   }
@@ -1621,8 +1655,10 @@ auto ConfigSystem::start() -> std::expected<void, ws::systems::SystemError> {
                                 "ConfigSystem::start");
   }
 
-  auto worker_res = endpoint->start_worker();
+  auto worker_res = impl_->profiles.start(endpoint).and_then(
+      [&endpoint]() { return endpoint->start_worker(); });
   if (!worker_res.has_value()) {
+    (void)impl_->profiles.stop().has_value();
     reload_reg->unsubscribe();
     get_ui_reg->unsubscribe();
     discard_stop_drain(endpoint);
@@ -1692,8 +1728,17 @@ auto ConfigSystem::version() const -> std::string_view {
 }
 
 auto ConfigSystem::health() const -> ws::systems::HealthStatus {
+  auto problem = impl_->profiles.problem();
   std::scoped_lock lock(impl_->state_mutex);
+  if (impl_->health.is_healthy() && problem.has_value()) {
+    return {.state = ws::systems::Health::Degraded,
+            .detail = std::move(problem)};
+  }
   return impl_->health;
+}
+
+void ConfigSystem::restore_active_settings_profile() {
+  impl_->profiles.restore_active();
 }
 
 ConfigResult<AppConfigManifest> ConfigSystem::load_app_config(

@@ -10,6 +10,7 @@
     "app_error_code": { "$ref": "#/definitions/AppErrorCode" },
     "system_error_code": { "$ref": "#/definitions/SystemErrorCode" },
     "config_error_code": { "$ref": "#/definitions/ConfigErrorCode" },
+    "settings_profile_error_code": { "$ref": "#/definitions/SettingsProfileErrorCode" },
     "hardware_error_code": { "$ref": "#/definitions/HardwareErrorCode" },
     "acquisition_error_code": { "$ref": "#/definitions/AcquisitionErrorCode" },
     "analysis_error_code": { "$ref": "#/definitions/AnalysisErrorCode" },
@@ -96,6 +97,18 @@
         "IoError",
         "MissingRequired",
         "EnumViolation"
+      ]
+    },
+    "SettingsProfileErrorCode": {
+      "title": "SettingsProfileErrorCode",
+      "type": "string",
+      "enum": [
+        "SettingsProfileNotFound",
+        "SettingsProfileExists",
+        "SettingsProfileBuiltIn",
+        "SettingsProfileNameInvalid",
+        "SettingsProfileLimitReached",
+        "SettingsProfileNotSaved"
       ]
     },
     "HardwareErrorCode": {
@@ -187,6 +200,12 @@
         "IoError",
         "MissingRequired",
         "EnumViolation",
+        "SettingsProfileNotFound",
+        "SettingsProfileExists",
+        "SettingsProfileBuiltIn",
+        "SettingsProfileNameInvalid",
+        "SettingsProfileLimitReached",
+        "SettingsProfileNotSaved",
         "DeviceNotFound",
         "DeviceBusy",
         "HardwareReleased",

@@ -125,6 +125,10 @@ encode_preview_frame_shared(
     const ws::systems::config::ConfigRejected& ev,
     std::string_view correlation_id, std::int64_t timestamp_ns);
 
+[[nodiscard]] nlohmann::json build_ws_settings_profiles_changed_event(
+    const ws::systems::config::SettingsProfilesChanged& ev,
+    std::string_view correlation_id, std::int64_t timestamp_ns);
+
 }  // namespace ws::details::transport
 
 #endif  // SCOPE_LAB_DETAILS_SYSTEMS_TRANSPORT_WS_EVENT_BRIDGE_H_

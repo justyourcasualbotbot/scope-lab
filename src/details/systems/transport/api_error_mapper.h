@@ -3,6 +3,7 @@
 
 #include <systems/acquisition/acquisition_types.h>
 #include <systems/analysis/analysis_types.h>
+#include <systems/config/config_types.h>
 #include <systems/hardware/hardware_types.h>
 #include <systems/transport/transport_types.h>
 #include <ws/bus/bus_error.h>
@@ -62,6 +63,9 @@ struct MappedApiError {
 
 [[nodiscard]] MappedApiError map_transport_error(
     const ws::systems::transport::TransportError& err);
+
+[[nodiscard]] MappedApiError map_settings_profile_error(
+    const ws::systems::config::SettingsProfileError& err);
 
 [[nodiscard]] MappedApiError map_bus_error(const ws::BusError& err,
                                            std::string_view fallback_source);

@@ -27,6 +27,7 @@
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/auth_middleware.h"
 #include "details/systems/transport/beast_server.h"
+#include "details/systems/transport/refused_request_log.h"
 #include "details/systems/transport/transport_config_schema.h"
 #include "details/systems/transport/uds_server.h"
 #include "details/systems/transport/ws_event_bridge.h"
@@ -49,6 +50,7 @@ using ws::details::transport::format_bus_correlation_id;
 using ws::details::transport::HotConfigRejection;
 using ws::details::transport::kPortmapExitNotInstalled;
 using ws::details::transport::make_transport_config_schema;
+using ws::details::transport::RefusedRequestLog;
 using ws::details::transport::resolve_transport_api_token;
 using ws::details::transport::run_portmap_execv;
 using ws::details::transport::UdsServer;
@@ -449,7 +451,9 @@ struct TransportSystem::Impl {
         !r.has_value()) {
       return r;
     }
-    return {};
+    return subscribe_ws_bridge<cfg::SettingsProfilesChanged>(
+        ctrl_ep, handles, "profiles",
+        &tx::build_ws_settings_profiles_changed_event);
   }
 
   [[nodiscard]] std::expected<bool, std::string> claim_portmap_if_enabled(
@@ -840,6 +844,7 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
     };
   }
 
+  const auto refused_requests = std::make_shared<RefusedRequestLog>();
   std::uint16_t bound_port = 0U;
   if (impl_->options.enable_tcp) {
     BeastServerConfig srv_cfg{
@@ -857,6 +862,7 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
         .max_request_body_bytes = active_settings.max_request_body_bytes,
         .clock_now = impl_->options.clock_now,
         .limits = {},
+        .refused_requests = refused_requests,
     };
     BeastServerCallbacks srv_cbs{
         .on_ws_client_connected =
@@ -889,6 +895,7 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
         .max_request_body_bytes = active_settings.max_request_body_bytes,
         .max_connections = ws::details::transport::kMaxUdsConnections,
         .header_timeout = ws::details::transport::kRequestHeaderTimeout,
+        .refused_requests = refused_requests,
     };
     uds = std::make_shared<UdsServer>(*impl_->dispatcher, std::move(uds_cfg));
     if (auto res = uds->start(); !res.has_value()) {

@@ -460,6 +460,37 @@ MappedApiError map_transport_error(const TransportError& err) {
   };
 }
 
+MappedApiError map_settings_profile_error(
+    const ws::systems::config::SettingsProfileError& err) {
+  using Code = ws::systems::config::SettingsProfileErrorCode;
+  std::uint16_t status = 500;
+  ApiErrorSeverity severity = ApiErrorSeverity::Recoverable;
+  switch (err.code) {
+    case Code::SettingsProfileNotFound:
+      status = 404;
+      break;
+    case Code::SettingsProfileExists:
+    case Code::SettingsProfileBuiltIn:
+    case Code::SettingsProfileLimitReached:
+      status = 409;
+      break;
+    case Code::SettingsProfileNameInvalid:
+      status = 400;
+      break;
+    case Code::SettingsProfileNotSaved:
+      severity = ApiErrorSeverity::Degraded;
+      break;
+  }
+  const std::string_view code_str = ws::systems::config::to_string(err.code);
+  return MappedApiError{
+      .http_status = status,
+      .code = std::string(code_str),
+      .message = non_empty_msg(err.message, code_str),
+      .source = non_empty_or(err.source, "config"),
+      .severity = severity,
+  };
+}
+
 MappedApiError map_bus_error(const ws::BusError& err,
                              std::string_view fallback_source) {
   const std::string src = non_empty_or(

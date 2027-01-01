@@ -27,6 +27,11 @@
     "lock_response": { "$ref": "#/definitions/LockResponse" },
     "hardware_lifecycle_request": { "$ref": "#/definitions/HardwareLifecycleRequest" },
     "hardware_lifecycle_response": { "$ref": "#/definitions/HardwareLifecycleResponse" },
+    "settings_profile_list_response": { "$ref": "#/definitions/SettingsProfileListResponse" },
+    "use_settings_profile_request": { "$ref": "#/definitions/UseSettingsProfileRequest" },
+    "save_settings_profile_request": { "$ref": "#/definitions/SaveSettingsProfileRequest" },
+    "delete_settings_profile_request": { "$ref": "#/definitions/DeleteSettingsProfileRequest" },
+    "settings_profile_change_response": { "$ref": "#/definitions/SettingsProfileChangeResponse" },
     "ws_ticket_response": { "$ref": "#/definitions/WsTicketResponse" },
     "ui_config_response": { "$ref": "#/definitions/UiConfigResponse" }
   },
@@ -644,6 +649,91 @@
         "hardware_state": { "$ref": "./common.schema.json#/definitions/HardwareState" },
         "released": { "type": "boolean" },
         "message": { "type": "string" }
+      }
+    },
+    "SettingsProfile": {
+      "title": "SettingsProfile",
+      "description": "Named oscilloscope settings that scoped keeps on disk. Not a device profile (profile_id).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "built_in", "config"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "built_in": {
+          "description": "true only for Default, which cannot be changed or deleted.",
+          "type": "boolean"
+        },
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" }
+      }
+    },
+    "SettingsProfileListResponse": {
+      "title": "SettingsProfileListResponse",
+      "description": "Response payload for GET /api/v1/settings-profiles. Default comes first, the others follow by name. The active settings can differ from the active profile after PUT /api/v1/config.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active", "profiles"],
+      "properties": {
+        "active": { "type": "string", "minLength": 1 },
+        "profiles": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/SettingsProfile" }
+        }
+      }
+    },
+    "UseSettingsProfileRequest": {
+      "title": "UseSettingsProfileRequest",
+      "description": "Request payload for POST /api/v1/settings-profiles/use. holder_id is needed while someone holds the manual lock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    },
+    "SaveSettingsProfileRequest": {
+      "title": "SaveSettingsProfileRequest",
+      "description": "Request payload for POST /api/v1/settings-profiles/save. Applies config, stores it under name and makes that profile active. create: true refuses an existing name, create: false a missing one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "config", "create"],
+      "properties": {
+        "name": {
+          "description": "1 to 64 characters without blanks around them and without control characters. Names that differ only in the case of ASCII letters are the same.",
+          "type": "string",
+          "minLength": 1
+        },
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
+        "create": { "type": "boolean" },
+        "expected_config_revision": { "type": "integer", "minimum": 0 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    },
+    "DeleteSettingsProfileRequest": {
+      "title": "DeleteSettingsProfileRequest",
+      "description": "Request payload for POST /api/v1/settings-profiles/delete. Deleting the active profile applies Default first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "holder_id": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    },
+    "SettingsProfileChangeResponse": {
+      "title": "SettingsProfileChangeResponse",
+      "description": "Response payload for the three POST routes of settings-profiles: the list after the change, and the active settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active", "profiles", "config", "config_revision"],
+      "properties": {
+        "active": { "type": "string", "minLength": 1 },
+        "profiles": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/SettingsProfile" }
+        },
+        "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
+        "config_revision": { "type": "integer", "minimum": 0 }
       }
     },
     "WsTicketResponse": {

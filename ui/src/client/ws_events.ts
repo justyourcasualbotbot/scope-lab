@@ -32,6 +32,7 @@ const REQUIRED = {
   "config.changed": [text("target")],
   "config.requires_restart": [list("fields")],
   "config.rejected": [text("target")],
+  "settings_profiles.changed": [text("active")],
   pong: [],
   error: [object("error")],
 } satisfies Record<WsEventsWire.WsEventType, readonly Guard[]>;

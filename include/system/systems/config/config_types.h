@@ -1,11 +1,17 @@
 #ifndef SCOPE_LAB_SYSTEM_SYSTEMS_CONFIG_CONFIG_TYPES_H_
 #define SCOPE_LAB_SYSTEM_SYSTEMS_CONFIG_CONFIG_TYPES_H_
 
+#include <systems/hardware/hardware_types.h>
+#include <ws/bus/bus_error.h>
 #include <ws/error/error.h>
 
+#include <chrono>
 #include <cstdint>
+#include <expected>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace ws::systems::config {
@@ -131,6 +137,116 @@ struct UiConfigUpdated {
   std::vector<ConfigFieldDiff> diffs;
 
   [[nodiscard]] bool operator==(const UiConfigUpdated&) const = default;
+};
+
+// ---------------------------------------------------------------------------
+// Settings profiles: named oscilloscope settings that outlive a restart. Not
+// to be confused with the device profiles of the hardware system.
+// ---------------------------------------------------------------------------
+
+// 1:1 with schemas/common.schema.json.
+enum class SettingsProfileErrorCode : std::uint8_t {
+  SettingsProfileNotFound,
+  SettingsProfileExists,
+  SettingsProfileBuiltIn,
+  SettingsProfileNameInvalid,
+  SettingsProfileLimitReached,
+  SettingsProfileNotSaved,
+};
+
+[[nodiscard]] constexpr std::string_view to_string(
+    SettingsProfileErrorCode code) noexcept {
+  switch (code) {
+    case SettingsProfileErrorCode::SettingsProfileNotFound:
+      return "SettingsProfileNotFound";
+    case SettingsProfileErrorCode::SettingsProfileExists:
+      return "SettingsProfileExists";
+    case SettingsProfileErrorCode::SettingsProfileBuiltIn:
+      return "SettingsProfileBuiltIn";
+    case SettingsProfileErrorCode::SettingsProfileNameInvalid:
+      return "SettingsProfileNameInvalid";
+    case SettingsProfileErrorCode::SettingsProfileLimitReached:
+      return "SettingsProfileLimitReached";
+    case SettingsProfileErrorCode::SettingsProfileNotSaved:
+      return "SettingsProfileNotSaved";
+  }
+  return "UnknownSettingsProfileErrorCode";
+}
+
+using SettingsProfileError = ws::Error<SettingsProfileErrorCode>;
+
+template <typename T>
+using SettingsProfileStoreResult = std::expected<T, SettingsProfileError>;
+
+struct SettingsProfile {
+  std::string name;
+  bool built_in = false;  // Only Default.
+  ws::systems::hardware::AcquisitionConfig config;
+
+  [[nodiscard]] bool operator==(const SettingsProfile&) const = default;
+};
+
+struct SettingsProfileList {
+  std::string active;
+  std::vector<SettingsProfile> profiles;  // Default first, then by name.
+
+  [[nodiscard]] bool operator==(const SettingsProfileList&) const = default;
+};
+
+// The profiles after a change, with the settings that are now active.
+struct SettingsProfileChange {
+  SettingsProfileList list;
+  ws::systems::hardware::AcquisitionConfig config;
+  std::uint64_t config_revision = 0;
+};
+
+// Errors of the oscilloscope pass through as they are. A BusError means that
+// the hardware system did not answer.
+using SettingsProfileFailure =
+    std::variant<SettingsProfileError, ws::systems::hardware::HardwareError,
+                 ws::BusError>;
+using SettingsProfileResult =
+    std::expected<SettingsProfileChange, SettingsProfileFailure>;
+
+struct ListSettingsProfiles {
+  using Response = SettingsProfileList;
+};
+
+// The three changes run one after the other. Each needs the holder_id while
+// someone holds the manual lock. A change that has not reached the oscilloscope
+// at not_after is dropped.
+struct UseSettingsProfile {
+  using Response = SettingsProfileResult;
+
+  std::string name;
+  std::optional<std::string> holder_id;
+  std::chrono::steady_clock::time_point not_after;
+};
+
+struct SaveSettingsProfile {
+  using Response = SettingsProfileResult;
+
+  std::string name;
+  ws::systems::hardware::AcquisitionConfig config;
+  bool create = false;  // true: only a new name, false: only an existing one.
+  std::optional<std::string> holder_id;
+  std::optional<std::uint64_t> expected_config_revision;
+  std::chrono::steady_clock::time_point not_after;
+};
+
+struct DeleteSettingsProfile {
+  using Response = SettingsProfileResult;
+
+  std::string name;
+  std::optional<std::string> holder_id;
+  std::chrono::steady_clock::time_point not_after;
+};
+
+// Event after every change of the profiles or of the active one.
+struct SettingsProfilesChanged {
+  std::string active;
+
+  [[nodiscard]] bool operator==(const SettingsProfilesChanged&) const = default;
 };
 
 }  // namespace ws::systems::config

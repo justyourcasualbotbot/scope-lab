@@ -75,7 +75,7 @@ Logs: `journalctl --user -u scoped`, or `journalctl -u scoped`.
 
 ## Settings
 
-Put your settings in `config/user.config.json` below the installation: `~/.local/share/scope-lab/` or `/usr/local/share/scope-lab/`. Upgrades keep this file. These are settings of the program; the channel, trigger and time settings of the oscilloscope are not among them and are [lost on restart](../operation/web-ui-guide.md#settings).
+Put your settings in `config/user.config.json` below the installation: `~/.local/share/scope-lab/` or `/usr/local/share/scope-lab/`. Upgrades keep this file. These are settings of the program; the channel, trigger and time settings of the oscilloscope are not among them. Save those as a [settings profile](../operation/cli-guide.md#settings-save-settings-under-a-name).
 
 ```json
 {
@@ -91,11 +91,11 @@ The simulated oscilloscope returns the same picture every time. With `"hardware"
 
 | Environment variable | Used by | Meaning |
 |---|---|---|
-| `SCOPED_DATA_DIR` | `scoped` | where captures are saved |
+| `SCOPED_DATA_DIR` | `scoped` | where captures and settings profiles are saved |
 | `SCOPED_API_TOKEN` | `scoped` | the token that clients must send, see [Remote access](remote-access.md) |
 | `SCOPED_UNIX`, `SCOPED_URL`, `SCOPED_TOKEN` | `scope-cli` | which daemon to use, see [below](#connect-to-more-than-one-daemon) |
 
-Captures are saved in `var/captures/` below the installation. The system service uses `/var/lib/scoped`.
+Captures are saved in `var/captures/` below the installation, settings profiles in `var/settings_profiles.json`. The system service keeps both in `/var/lib/scoped`. If `scoped` cannot read the profiles, it starts with `Default`, says so in its log and in `scope-cli status`, and keeps the old file as `settings_profiles.json.broken-1`.
 
 ## Connect to More Than One Daemon
 
@@ -128,7 +128,7 @@ scope-cli status --profile lab
 
 ## Upgrade
 
-Stop `scoped` and run `install.sh` from the new archive with the same option. Your `user.config.json` and captures stay. The browser UI is replaced, and so are the other configuration files; the previous ones are kept in `config.previous/`.
+Stop `scoped` and run `install.sh` from the new archive with the same option. Your `user.config.json`, settings profiles and captures stay. The browser UI is replaced, and so are the other configuration files; the previous ones are kept in `config.previous/`.
 
 If `scoped` runs as a service, copy `scoped.service` again as shown under [Run It as a Service](#run-it-as-a-service), then run `systemctl --user daemon-reload` and `systemctl --user start scoped` (with `sudo` and without `--user` for the system service).
 
@@ -141,7 +141,7 @@ systemctl --user disable --now scoped      # only if you use the service
 rm -f ~/.config/systemd/user/scoped.service
 systemctl --user daemon-reload
 rm -f ~/.local/bin/scoped ~/.local/bin/scope-cli ~/.local/bin/scope
-rm -r ~/.local/share/scope-lab             # also deletes captures and settings
+rm -r ~/.local/share/scope-lab             # also deletes captures, settings and profiles
 rm -rf ~/.config/scoped                    # profiles, token and certificate
 ```
 
@@ -153,6 +153,6 @@ sudo rm -f /etc/systemd/system/scoped.service
 sudo systemctl daemon-reload
 sudo rm -f /usr/local/bin/scoped /usr/local/bin/scope-cli /usr/local/bin/scope
 sudo rm -r /usr/local/share/scope-lab
-sudo rm -rf /var/lib/scoped /etc/scoped    # captures, token and certificate
+sudo rm -rf /var/lib/scoped /etc/scoped    # captures, profiles, token and certificate
 sudo userdel scoped
 ```

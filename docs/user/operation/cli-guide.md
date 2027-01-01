@@ -55,7 +55,7 @@ scope-cli config \
   --set trigger.source=B --set trigger.threshold_v=1.2
 ```
 
-A restart of `scoped` brings back the built-in settings. To save a complete configuration and restore it:
+After a restart `scoped` applies the active [settings profile](#settings-save-settings-under-a-name) again; changes that you did not save there are lost. To keep a complete configuration in a file of your own:
 
 ```bash
 scope-cli config > my-setup.json
@@ -63,6 +63,22 @@ scope-cli config --file my-setup.json
 ```
 
 Every change increases `config_revision`. With `--expect-rev N` a command fails instead of overwriting a change that someone made after revision `N`.
+
+### `settings`: save settings under a name
+
+```bash
+scope-cli settings list                 # all profiles, and which one is active
+scope-cli settings save "Motor test" --new   # store the active settings as a new profile
+scope-cli settings save "Motor test"    # store them in this existing profile
+scope-cli settings use "Motor test"     # apply a profile
+scope-cli settings delete "Motor test"
+```
+
+`scoped` keeps these profiles on disk, shares them with the browser and everyone else, and applies the active one again after a restart. `Default` is built in and cannot be changed: channel A on, DC, 1x, ±10 V. Deleting the active profile goes back to `Default`.
+
+`matches_active_settings` in the reply is `false` when someone changed the oscilloscope after the profile was applied or saved. `--profile` is something else: it chooses [which daemon](#choosing-the-daemon) to talk to.
+
+An AI agent or a script should use `capture --set` or `config --set` for its own work. It should change saved settings only when the user asks for it.
 
 ### `capture`
 
@@ -147,7 +163,7 @@ scope-cli lock status
 scope-cli lock release-admin --reason "left locked overnight"
 ```
 
-While someone holds the manual lock, your captures and changes fail with `ManualLockActive`. `release-admin` takes the lock away; ask the holder first. A script that took the lock through the API passes its `--holder-id` to `capture`, `config`, `cancel` and `hardware`.
+While someone holds the manual lock, your captures and changes fail with `ManualLockActive`. `release-admin` takes the lock away; ask the holder first. A script that took the lock through the API passes its `--holder-id` to `capture`, `config`, `settings`, `cancel` and `hardware`.
 
 ### `hardware`: use the oscilloscope with other software
 

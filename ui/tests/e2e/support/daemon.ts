@@ -125,8 +125,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   /** 4 analog channels and 16 digital pins. `scoped` forgets this when it restarts. */
   async function enableAllChannels(): Promise<void> {
     const { config } = (await api("GET", "/api/v1/config")) as {
-      config: { channels: { enabled: boolean }[]; digital_ports: { enabled: boolean }[] };
+      config: {
+        channels: { enabled: boolean; range_mv: number }[];
+        digital_ports: { enabled: boolean }[];
+      };
     };
+    for (const channel of config.channels) channel.range_mv = 2000;
     for (const input of [...config.channels, ...config.digital_ports]) {
       input.enabled = true;
     }

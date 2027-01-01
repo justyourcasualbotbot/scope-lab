@@ -86,6 +86,10 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 | `POST /api/v1/lock/force-release` | UDS or Bearer token | Yes | `ForceReleaseLockRequest` | `LockResponse` | `ForceReleaseLease` | `lease.changed` |
 | `POST /api/v1/hardware/release` | Per mode | Yes | `HardwareLifecycleRequest` | `HardwareLifecycleResponse` | `ReleaseHardware` | `hardware.released`, `hardware.status_changed` |
 | `POST /api/v1/hardware/acquire` | Per mode | Yes | `HardwareLifecycleRequest` | `HardwareLifecycleResponse` | `AcquireHardware` | `hardware.acquired`, `hardware.status_changed` |
+| `GET /api/v1/settings-profiles` | Per mode | Yes | — | `SettingsProfileListResponse` | `ListSettingsProfiles` | — |
+| `POST /api/v1/settings-profiles/use` | Per mode | Yes | `UseSettingsProfileRequest` | `SettingsProfileChangeResponse` | `UseSettingsProfile` | `hardware.config_applied`, `settings_profiles.changed` |
+| `POST /api/v1/settings-profiles/save` | Per mode | With `create: false` | `SaveSettingsProfileRequest` | `SettingsProfileChangeResponse` | `SaveSettingsProfile` | `hardware.config_applied`, `settings_profiles.changed` |
+| `POST /api/v1/settings-profiles/delete` | Per mode | No | `DeleteSettingsProfileRequest` | `SettingsProfileChangeResponse` | `DeleteSettingsProfile` | `settings_profiles.changed`, and `hardware.config_applied` for the active profile |
 | `GET /api/v1/ui-config` | Public (boot) | Yes | — | `UiConfigResponse` | `GetUiConfig` | — |
 | `POST /api/v1/auth/ws-ticket` | Bearer token (when auth enabled) | No | `{}` | `WsTicketResponse` | `AuthMiddleware::issue_ws_ticket` | — |
 
@@ -95,6 +99,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 - `POST /api/v1/capture/cancel`: stops the queued or running capture that was submitted with `request_id` (a capture submitted without one cannot be cancelled). `200` means the cancel was accepted; the capture request itself then returns `499 CaptureAborted`, or its normal result if it finished first. Returns `404 CaptureNotFound` when no such capture is queued or running, and `403 LeaseNotOwned` when the capture was submitted with a different `holder_id`.
 - Daemon shutdown: clients waiting on a capture receive `499 CaptureAborted` before the connection closes.
 - `PUT /api/v1/config` waits up to `5 s` behind a running capture, then returns `504 RequestTimeout` and drops the change. Re-read `GET /api/v1/config` before retrying.
+- `POST /api/v1/settings-profiles/*` waits for the oscilloscope like `PUT /api/v1/config`, one change after the other, and then for the disk: client timeout `15 s`. After `504 RequestTimeout` read `GET /api/v1/settings-profiles` before retrying.
 - `GET /api/v1/captures/{id}/envelope` returns min/max envelopes only. Add `transitions=true` for `digital_rle`, the list of digital level changes. It holds at most 16,384 entries; `digital_rle_truncated: true` means it covers only the start of the window, so request a shorter window for the rest.
 - `POST /api/v1/analyze` and `GET /api/v1/captures/{id}/envelope`: client timeout `15 s` (cancellable via `AbortController` on browser zoom/pan).
 
@@ -135,7 +140,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 ### 3.3 Optimistic Concurrency (`expected_config_revision`)
 - Every successful `PUT /api/v1/config` (non-dry-run) monotonically increments `config_revision`.
 - `PUT /api/v1/config` and `POST /api/v1/capture` accept optional `expected_config_revision`.
-- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` to change the oscilloscope for all captures, until `scoped` restarts.
+- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` to change the oscilloscope for all captures, until `scoped` restarts; a [settings profile](#36-settings-profiles) lasts longer.
 - If supplied and unequal to the active `config_revision`, hardware is not touched and the daemon returns `409 Conflict` (`HardwareErrorCode::ConfigRevisionMismatch`).
 
 ### 3.4 `Observe` / `Manual` Lease Arbitration
@@ -143,6 +148,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 - Acquiring `manual` via `POST /api/v1/lock` (`action: "acquire"`) grants exclusive write control to `holder_id` (optionally tied to `ws_client_id`).
 - While `manual` is active, foreign mutating `PUT /api/v1/config` or `POST /api/v1/capture` requests fail fast with `409 Conflict` (`HardwareErrorCode::ManualLockActive`).
 - `POST /api/v1/hardware/release` and `/hardware/acquire` are refused the same way. `HardwareLifecycleRequest` takes an optional `holder_id`, with the same rules as in the config request. There is no exception for the Unix socket; an admin ends the lock first (`scope-cli lock release-admin`).
+- The three `POST /api/v1/settings-profiles/*` routes as well, also for a profile that is not active.
 - Automatic expiry reverts `manual` → `observe` after `manual_lock_idle_timeout_s` (`300 s`, CI `5 s`) of inactivity, or `ws_disconnect_grace_s` (`15 s`, CI `2 s`) after the lock-holding WS client disconnects.
 - `lease.changed` is also sent when the holder renews the lease (`reason: "renewed"`), directly or through a change or capture. A renewal is announced only if it moves the end by at least `1 s`, so there is at most one per second.
 - `LeaseStatus.acquired_at_ns` and `expires_at_ns` are Unix time in nanoseconds; use `remaining_s` when the client clock may differ from the daemon's.
@@ -153,6 +159,19 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 - A capture keeps its `source` in the JSON sidecar. `CaptureListResponse` items, `CaptureMetadataResponse`, `CaptureRawSidecar` and `capture.ready` return it; it is absent when unknown. A `request_id` retry keeps the first request's `source`.
 - `temporary: true` (in list items, metadata and `capture.ready`) means that the capture is only in memory and will not be saved: `persist: false`, persistence switched off, a failed write, or files deleted by the storage limit. It is `false` while a capture is still being written. Temporary captures are listed like the others.
 - `save_failed: true` (in list items and metadata, only sent when true) means that the capture should have been saved, but writing it failed or the storage limit deleted its files. It separates these from captures that were never to be saved. `capture.ready` never carries it, because it is sent before the write ends; a failed write follows as `capture.failed` with a `capture_id`.
+
+### 3.6 Settings Profiles
+A settings profile is a named `AcquisitionConfig` that `scoped` keeps on disk for all clients. It has nothing to do with the device profile (`profile_id`) or the connection profiles of `scope-cli`.
+
+- **`Default`** is built in and comes first in the list: channel A on, DC, 1x, ±10 V, trigger mode `auto`. It cannot be changed or deleted.
+- **`use`** applies a profile and makes it the active one.
+- **`save`** applies `config`, stores what the oscilloscope accepted, and makes that profile active. `create: true` refuses an existing name, `create: false` a missing one.
+- **`delete`** of the active profile applies `Default` first. If that fails, the profile stays.
+- All three answer with the new list and the active `config` and `config_revision`. Errors of the oscilloscope come back unchanged, with `field_path`.
+- **`PUT /api/v1/config` changes no profile and not the active name.** Compare the `config` of the active profile with `GET /api/v1/config` to see whether they still match.
+- **Names:** 1 to 64 characters, without control characters; blanks around them are cut off. Names that differ only in the case of ASCII letters are the same. At most 100 profiles besides `Default`.
+- **Start:** `scoped` applies the profile that was active last before it accepts requests. If the oscilloscope refuses it, `Default` is active and `GET /api/v1/status` reports `config` as `degraded` with the reason, until the next change of a profile. The stored profiles stay.
+- **File:** `settings_profiles_path` in `config/systems/config.json` (default `var/settings_profiles.json`), or `settings/settings_profiles.json` below `SCOPED_DATA_DIR`; mode `0600`. A damaged file, or one from a newer `scoped`, is renamed to `settings_profiles.json.broken-1` (then `-2`, ...) and reported in the same way; the profiles in it that can be read are kept.
 
 ---
 
@@ -212,6 +231,7 @@ Every server-to-client text frame conforms to `WsServerEvent`:
 | `config.changed` | `ConfigChanged` / `UiConfigUpdated` | `WsConfigChangedPayload` |
 | `config.requires_restart` | `ConfigRequiresRestart` | `WsConfigRequiresRestartPayload` |
 | `config.rejected` | `ConfigRejected` | `WsConfigRejectedPayload` |
+| `settings_profiles.changed` | `SettingsProfilesChanged`: read `GET /api/v1/settings-profiles` again | `WsSettingsProfilesChangedPayload` |
 | `pong` | Client `ping` (`TransportSystem`, to that client only) | `WsPongPayload` |
 | `error` | Stream-scoped `ApiError` | `WsErrorPayload` |
 
@@ -284,6 +304,8 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 
 - **`field_path` (optional):** the field of an `AcquisitionConfig` that was refused, as a path below `config`: `channels[1].range_mv`, `trigger.threshold_v`, `num_samples`. The index is the position in the request. It comes with `ConfigInvalid`, with `BadRequest` for a malformed config, and with refused captures. It is left out when no single field is to blame, for example when too many channels are on for the resolution, when nothing is enabled, or when the trigger source is switched off. Only the first problem is reported.
 
+- **Log:** `scoped` writes one line on stderr for each answer with status `400` or higher, with the method, path, status, code and `correlation_id`: `[transport] refused PUT /api/v1/config: 409 ManualLockActive (corr-12)`. Query strings, bodies and tokens are never written. At most 20 lines in 10 s; a further line then counts the others. A `401` is left out when the request had no `Authorization` header, because every page asks that way before the user enters the token.
+
 ### 5.1 App, System & Config Errors
 | Code | HTTP | Severity | Meaning | Typical Recovery |
 |---|---|---|---|---|
@@ -295,6 +317,16 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `AlreadyRunning` / `NotRunning` | — | Fatal | Invalid app lifecycle transition | Caller lifecycle check |
 | `InitFailed` / `StartFailed` / `StopFailed` / `InvalidState` | — | Fatal | Universal `ISystem` lifecycle failure | Inspect `source` and daemon log |
 | `FileNotFound` / `ParseError` / `InvalidSchema` / `UnknownKey` / `NotWhitelisted` / `TypeMismatch` / `ValidationFailed` / `IoError` / `MissingRequired` / `EnumViolation` | — | Recoverable / Fatal | `ws-config-cpp23` validation or Tier-2 whitelist failure, at startup (fatal) or on hot reload (`config.rejected` event) | Fix offending field named in `message`/`source` |
+
+#### `SettingsProfileErrorCode` (`source: "config"`)
+| Code | HTTP | Severity | Meaning | Typical Recovery |
+|---|---|---|---|---|
+| `SettingsProfileNotFound` | `404` | Recoverable | No profile has this name | Query `GET /api/v1/settings-profiles`; to create one, send `create: true` |
+| `SettingsProfileExists` | `409` | Recoverable | `create: true` with a name that is taken | Choose another name, or send `create: false` to change that profile |
+| `SettingsProfileBuiltIn` | `409` | Recoverable | `Default` cannot be changed or deleted | Save under another name |
+| `SettingsProfileNameInvalid` | `400` | Recoverable | Empty or too long name, control characters, or invalid UTF-8 | Choose another name |
+| `SettingsProfileLimitReached` | `409` | Recoverable | There are already 100 profiles | Delete one |
+| `SettingsProfileNotSaved` | `500` | Degraded | The disk refused the change. The stored profiles are as before, but the settings may already be active on the oscilloscope: `message` says which | Check disk space and permissions, then repeat |
 
 ### 5.2 `HardwareErrorCode` (`source: "hardware"`, lock errors `"hardware.lease_lock"`)
 | Code | HTTP | Severity | Meaning | Typical Recovery |

@@ -6,6 +6,7 @@ How an AI agent uses `scoped` with few tokens and without disturbing other users
 
 1. `scope-cli status`: continue only if `control_mode` is `observe` and `hardware_state` is `idle` or `previewing`.
 2. `scope-cli capture --set ... --samples N`: per-capture settings leave the shared configuration alone.
+   Saved settings profiles (`scope-cli settings`) belong to the people at the bench: change them only when the user asks for it.
 3. Read `analog_stats` in the reply first. `clipped: true` means the values are wrong: raise `range_mv` and repeat.
 4. `scope-cli analyze`: a measurement costs far fewer tokens than samples.
 5. `scope-cli slice` with a narrow window and few bins, only where a measurement raises a question.
@@ -28,6 +29,7 @@ How an AI agent uses `scoped` with few tokens and without disturbing other users
 |---|---|
 | `ConnectionLost` or `RequestTimeout` on `capture` | repeat with the `request_id` from the error; it returns the same capture for 5 minutes (`deduplicated: true`) |
 | `ConnectionFailed` or `TlsFailed` | nothing was sent: fix the connection, then repeat the command unchanged |
+| `ConnectionLost` or `RequestTimeout` on `settings` | run `scope-cli settings list` first: the change may have been made |
 | `ConnectionLost` or `RequestTimeout` on `config --set` | run `scope-cli config` first: the change may have been applied |
 | `QueueFull` | wait a second, then repeat |
 | `ConfigRevisionMismatch` | someone changed the configuration: read it again before changing it |

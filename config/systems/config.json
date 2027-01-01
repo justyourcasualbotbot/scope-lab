@@ -4,7 +4,8 @@
   "values": {
     "watch_enabled": true,
     "watch_poll_ms": 500,
-    "ui_config_path": "config/ui.json"
+    "ui_config_path": "config/ui.json",
+    "settings_profiles_path": "var/settings_profiles.json"
   },
   "fields": {
     "watch_enabled": {
@@ -29,6 +30,13 @@
       "user_override": false,
       "requires_restart": true,
       "description": "Project-relative path to the UI Tier-1 runtime configuration file served at /api/v1/ui-config."
+    },
+    "settings_profiles_path": {
+      "type": "string",
+      "default": "var/settings_profiles.json",
+      "user_override": true,
+      "requires_restart": true,
+      "description": "File that keeps the saved settings profiles of the oscilloscope. scoped writes it; do not edit it while scoped runs."
     }
   }
 }

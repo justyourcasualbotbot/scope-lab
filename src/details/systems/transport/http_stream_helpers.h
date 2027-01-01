@@ -149,30 +149,20 @@ make_beast_api_error_response(const MappedApiError& err,
   return res;
 }
 
-[[nodiscard]] inline boost::beast::http::response<
-    boost::beast::http::string_body>
-make_beast_transport_error_response(
-    ws::systems::transport::TransportErrorCode code, std::string message,
-    std::string_view correlation_id, unsigned http_version, bool keep_alive) {
-  return make_beast_api_error_response(
-      map_transport_error(
-          ws::make_error(code, std::move(message), std::string("transport"))),
-      correlation_id, http_version, keep_alive);
+[[nodiscard]] inline MappedApiError transport_error(
+    ws::systems::transport::TransportErrorCode code, std::string message) {
+  return map_transport_error(
+      ws::make_error(code, std::move(message), std::string("transport")));
 }
 
-[[nodiscard]] inline boost::beast::http::response<
-    boost::beast::http::string_body>
-make_beast_queue_full_response(std::string_view correlation_id,
-                               unsigned http_version, bool keep_alive) {
-  const MappedApiError err{
+[[nodiscard]] inline MappedApiError dispatch_queue_full_error() {
+  return {
       .http_status = 503U,
       .code = "QueueFull",
       .message = "Transport dispatch worker queue is full; retry shortly",
       .source = "transport",
       .severity = ws::systems::transport::ApiErrorSeverity::Recoverable,
   };
-  return make_beast_api_error_response(err, correlation_id, http_version,
-                                       keep_alive);
 }
 
 [[nodiscard]] inline boost::beast::http::response<

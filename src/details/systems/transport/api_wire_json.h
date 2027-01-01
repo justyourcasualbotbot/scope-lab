@@ -103,6 +103,19 @@ parse_optional_reason_request(std::string_view body);
 [[nodiscard]] ws::systems::transport::TransportResult<ParsedLifecycleRequest>
 parse_lifecycle_request(std::string_view body);
 
+// These leave not_after to the caller.
+[[nodiscard]] ws::systems::transport::TransportResult<
+    ws::systems::config::UseSettingsProfile>
+parse_use_settings_profile_request(std::string_view body);
+
+[[nodiscard]] ws::systems::transport::TransportResult<
+    ws::systems::config::SaveSettingsProfile>
+parse_save_settings_profile_request(std::string_view body);
+
+[[nodiscard]] ws::systems::transport::TransportResult<
+    ws::systems::config::DeleteSettingsProfile>
+parse_delete_settings_profile_request(std::string_view body);
+
 [[nodiscard]] ws::systems::transport::TransportResult<void>
 validate_empty_object_request(std::string_view body);
 
@@ -171,6 +184,12 @@ validate_empty_object_request(std::string_view body);
 
 [[nodiscard]] nlohmann::json build_ui_config_response_json(
     const ws::systems::config::UiConfigSnapshot& snapshot);
+
+[[nodiscard]] nlohmann::json build_settings_profile_list_response_json(
+    const ws::systems::config::SettingsProfileList& list);
+
+[[nodiscard]] nlohmann::json build_settings_profile_change_response_json(
+    const ws::systems::config::SettingsProfileChange& change);
 
 [[nodiscard]] nlohmann::json build_ws_ticket_response_json(
     const WsTicket& ticket);

@@ -905,3 +905,14 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Banners** stand between the readings and the plot, and only the plot gives way. A press on Single counts also when a banner appears during it.
 - **Known limit:** at 320 px width and 640 px height or less, the view bar can still move by 24 to 50 px. The same can happen when the inspector below the plot is dragged all the way up.
 - **Checks:** 489 UI unit tests; 192 browser tests in Chromium and Firefox, 2 skipped (touch in Firefox).
+
+---
+
+## Task `4.0.4` — Settings Profiles in the Daemon and `scope-cli` (`2027-01-02`)
+
+- **Settings profiles** (lead's design): `Default` is built in and cannot be changed; users save, change and delete their own. `scoped` starts with the one that was active last. New routes under `/api/v1/settings-profiles`, the event `settings_profiles.changed`, and `scope-cli settings list|use|save|delete`.
+- **`Default` uses ±10 V** instead of ±2 V, so 3.3 V and 5 V signals are not cut off. This is the only change in protected code (`hardware_types.h`).
+- **File:** `var/settings_profiles.json`, mode `0600`, or `settings/settings_profiles.json` below `SCOPED_DATA_DIR`. A broken file is put aside, and what can be read is kept. A profile that the oscilloscope refuses leads to `Default` and a message.
+- **Log:** refused requests get one line each, without bodies, tokens or queries.
+- **Checks:** 263 tests in `debug`, `dev-asan` and `dev-tsan`; 489 UI unit tests; 192 browser tests, 2 skipped.
+- **Not tested:** a real oscilloscope, a power cut during a write, a full disk.

@@ -205,6 +205,7 @@ struct BeastServer::Impl {
                                           std::memory_order_release);
     listener.header_timeout = config.limits.header_timeout;
     listener.refusals = RefusalLog(config.limits.report_interval);
+    listener.refused_requests = config.refused_requests;
   }
 
   [[nodiscard]] RequestChannel channel() const noexcept {
@@ -408,31 +409,29 @@ struct BeastServer::Impl {
 
     void handle_ws_upgrade(Request req, std::string_view raw_query,
                            const ReplyContext& reply) {
-      const std::string& corr_id = reply.correlation_id;
-      const unsigned http_version = reply.http_version;
       if (!websocket::is_upgrade(req)) {
-        this->async_write_and_close(make_beast_transport_error_response(
-            TransportErrorCode::BadRequest,
-            "Expected WebSocket Upgrade headers on /ws/stream", corr_id,
-            http_version, false));
+        this->refuse_and_close(
+            transport_error(TransportErrorCode::BadRequest,
+                            "Expected WebSocket Upgrade headers on /ws/stream"),
+            reply);
         return;
       }
 
       auto params = internal::parse_query_params(raw_query);
       if (!params.has_value()) {
-        this->async_write_and_close(make_beast_api_error_response(
-            map_transport_error(params.error()), corr_id, http_version, false));
+        this->refuse_and_close(map_transport_error(params.error()), reply);
         return;
       }
 
       std::string ticket;
       for (const auto& [key, val] : *params) {
         if (key == "token") {
-          this->async_write_and_close(make_beast_transport_error_response(
-              TransportErrorCode::InvalidWsTicket,
-              "Query parameter 'token' is forbidden on /ws/stream; use "
-              "single-use ?ticket= from POST /api/v1/auth/ws-ticket",
-              corr_id, http_version, false));
+          this->refuse_and_close(
+              transport_error(
+                  TransportErrorCode::InvalidWsTicket,
+                  "Query parameter 'token' is forbidden on /ws/stream; use "
+                  "single-use ?ticket= from POST /api/v1/auth/ws-ticket"),
+              reply);
           return;
         }
         if (key == "ticket") {
@@ -454,9 +453,7 @@ struct BeastServer::Impl {
       };
       if (auto auth_res = owner_.auth.authorize_ws_upgrade(meta, ticket);
           !auth_res.has_value()) {
-        this->async_write_and_close(
-            make_beast_api_error_response(map_transport_error(auth_res.error()),
-                                          corr_id, http_version, false));
+        this->refuse_and_close(map_transport_error(auth_res.error()), reply);
         return;
       }
 

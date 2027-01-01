@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <set>
@@ -84,6 +85,36 @@ namespace tx = ws::systems::transport;
 [[nodiscard]] tx::TransportResult<std::string> parse_holder_id(
     const nlohmann::json& val) {
   return parse_bounded_string(val, "holder_id", 1024U);
+}
+
+// Reads the fields that requests to change a settings profile share.
+// ConfigSystem checks the name itself.
+template <typename Request>
+[[nodiscard]] tx::TransportResult<nlohmann::json> parse_profile_request(
+    std::string_view body, std::initializer_list<std::string_view> more_fields,
+    Request& out) {
+  auto obj = parse_json_object_body(body, false);
+  if (!obj.has_value()) {
+    return obj;
+  }
+  for (const auto& [key, _] : obj->items()) {
+    if (key != "name" && key != "holder_id" &&
+        std::ranges::find(more_fields, key) == more_fields.end()) {
+      return std::unexpected(bad_request("Unknown field '" + key + "'"));
+    }
+  }
+  if (!obj->contains("name") || !obj->at("name").is_string()) {
+    return std::unexpected(bad_request("The request needs a string 'name'"));
+  }
+  out.name = obj->at("name").template get<std::string>();
+  if (obj->contains("holder_id")) {
+    auto holder = parse_holder_id(obj->at("holder_id"));
+    if (!holder.has_value()) {
+      return std::unexpected(std::move(holder.error()));
+    }
+    out.holder_id = *std::move(holder);
+  }
+  return obj;
 }
 
 [[nodiscard]] tx::TransportResult<void> apply_capture_request_field(
@@ -414,6 +445,53 @@ tx::TransportResult<ParsedLifecycleRequest> parse_lifecycle_request(
     } else {
       return std::unexpected(
           bad_request("Unknown field '" + k + "' in HardwareLifecycleRequest"));
+    }
+  }
+  return out;
+}
+
+tx::TransportResult<cfg::UseSettingsProfile> parse_use_settings_profile_request(
+    std::string_view body) {
+  cfg::UseSettingsProfile out;
+  return parse_profile_request(body, {}, out).transform([&out](const auto&) {
+    return std::move(out);
+  });
+}
+
+tx::TransportResult<cfg::DeleteSettingsProfile>
+parse_delete_settings_profile_request(std::string_view body) {
+  cfg::DeleteSettingsProfile out;
+  return parse_profile_request(body, {}, out).transform([&out](const auto&) {
+    return std::move(out);
+  });
+}
+
+tx::TransportResult<cfg::SaveSettingsProfile>
+parse_save_settings_profile_request(std::string_view body) {
+  cfg::SaveSettingsProfile out;
+  const auto obj = parse_profile_request(
+      body, {"config", "create", "expected_config_revision"}, out);
+  if (!obj.has_value()) {
+    return std::unexpected(obj.error());
+  }
+  if (!obj->contains("create") || !obj->at("create").is_boolean()) {
+    return std::unexpected(bad_request("The request needs a boolean 'create'"));
+  }
+  out.create = obj->at("create").get<bool>();
+  if (!obj->contains("config")) {
+    return std::unexpected(bad_request("The request needs a 'config'"));
+  }
+  auto config = parse_acquisition_config_json(obj->at("config"));
+  if (!config.has_value()) {
+    return std::unexpected(std::move(config.error()));
+  }
+  out.config = *std::move(config);
+  if (obj->contains("expected_config_revision")) {
+    out.expected_config_revision =
+        read_u64(obj->at("expected_config_revision"));
+    if (!out.expected_config_revision.has_value()) {
+      return std::unexpected(bad_request(
+          "expected_config_revision must be a non-negative integer"));
     }
   }
   return out;

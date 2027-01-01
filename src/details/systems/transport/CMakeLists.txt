@@ -3,12 +3,14 @@
 
 add_library(scope_lab_transport_core STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/auth_middleware.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/refused_request_log.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/binary_ws_codec.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/api_error_mapper.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/api_wire_parse.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/api_wire_json.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/api_dispatcher.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/api_dispatcher_captures.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/api_dispatcher_settings.cpp"
 )
 add_library(scope_lab::transport_core ALIAS scope_lab_transport_core)
 
@@ -32,6 +34,7 @@ if(BUILD_TESTING)
   add_executable(scope_lab_dispatcher_auth_codec_test
     "${CMAKE_SOURCE_DIR}/tests/unit/transport/dispatcher_auth_codec_test.cpp"
     "${CMAKE_SOURCE_DIR}/tests/unit/transport/error_field_path_test.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/unit/transport/refused_request_log_test.cpp"
   )
   target_include_directories(scope_lab_dispatcher_auth_codec_test
     PRIVATE

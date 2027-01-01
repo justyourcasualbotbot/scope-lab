@@ -43,6 +43,7 @@ struct QueryParam {
       .body = ws::details::common::dump_json_utf8_safe(
           serialize_api_error(err, corr_id)),
       .raw_stream = std::nullopt,
+      .error_code = err.code,
   };
 }
 
@@ -53,6 +54,17 @@ struct QueryParam {
       map_transport_error(
           ws::make_error(code, std::move(message), std::string("transport"))),
       corr_id);
+}
+
+// A change of the settings waited behind a capture until it was too late.
+[[nodiscard]] inline MappedApiError busy_hardware_error(
+    std::string_view check_route) {
+  return map_transport_error(ws::make_error(
+      ws::systems::transport::TransportErrorCode::RequestTimeout,
+      "Hardware is busy with a capture, so the configuration change was "
+      "dropped; retry after checking " +
+          std::string(check_route),
+      std::string("transport")));
 }
 
 [[nodiscard]] inline HttpResponse acquisition_error_response(

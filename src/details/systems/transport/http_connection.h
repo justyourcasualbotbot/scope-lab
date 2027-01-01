@@ -41,6 +41,10 @@ struct ReplyContext {
   bool keep_alive = false;
   bool head_only = false;
   std::string correlation_id;
+  // For the log.
+  std::string method;
+  std::string target;
+  bool has_token = false;
 };
 
 // The request as ApiDispatcher takes it. It never sees HEAD.
@@ -161,9 +165,14 @@ class HttpConnection
             }));
   }
 
-  void async_write_and_close(
-      boost::beast::http::response<boost::beast::http::string_body> res) {
-    write_last(std::move(res), /*unread_input=*/false);
+  // Refuses a request and ends the connection. `unread_input` says that the
+  // request was not read to its end.
+  void refuse_and_close(const MappedApiError& error, const ReplyContext& reply,
+                        bool unread_input = false) {
+    log_refusal(error.http_status, error.code, reply);
+    write_last(make_beast_api_error_response(error, reply.correlation_id,
+                                             reply.http_version, false),
+               unread_input);
   }
 
   // Builds the response on a dispatch worker and sends it. When the response
@@ -195,8 +204,7 @@ class HttpConnection
         close_socket();
         return;
       }
-      async_write_and_close(make_beast_queue_full_response(
-          reply.correlation_id, reply.http_version, false));
+      refuse_and_close(dispatch_queue_full_error(), reply);
     }
   }
 
@@ -210,6 +218,7 @@ class HttpConnection
       close_socket();
       return;
     }
+    log_refusal(response.status, response.error_code, reply);
     const bool keep_alive = reply.keep_alive && !stopping;
     awaiting_dispatch_ = stopping;  // Shields the last response.
     auto self = this->shared_from_this();
@@ -263,7 +272,7 @@ class HttpConnection
 
   // A body that announces too much fails here, before any of it is read.
   void on_header(boost::beast::error_code ec, Parser& parser) {
-    if (read_failed(ec)) {
+    if (read_failed(ec, parser)) {
       return;
     }
     boost::beast::get_lowest_layer(stream_).expires_after(kReadTimeout);
@@ -306,14 +315,15 @@ class HttpConnection
         boost::asio::bind_executor(
             strand_, [self = std::move(self), &parser](
                          boost::beast::error_code ec, std::size_t) {
-              if (!self->read_failed(ec)) {
+              if (!self->read_failed(ec, parser)) {
                 self->on_request(parser);
               }
             }));
   }
 
   // True when the request cannot be served; it is then answered or closed.
-  [[nodiscard]] bool read_failed(boost::beast::error_code ec) {
+  [[nodiscard]] bool read_failed(boost::beast::error_code ec,
+                                 const Parser& parser) {
     namespace http = boost::beast::http;
     namespace error = boost::asio::error;
     const bool peer_gone = ec == http::error::end_of_stream ||
@@ -323,9 +333,9 @@ class HttpConnection
     if (is_closing() || peer_gone) {
       close_socket();
     } else if (ec == http::error::body_limit) {
-      refuse("Request body exceeds max_request_body_bytes");
+      refuse_unread(parser, "Request body exceeds max_request_body_bytes");
     } else if (ec) {
-      refuse(std::string(malformed_message()) + ec.message());
+      refuse_unread(parser, std::string(malformed_message()) + ec.message());
     } else {
       return false;
     }
@@ -334,22 +344,52 @@ class HttpConnection
 
   void on_request(Parser& parser) {
     Request req = parser.release();
-    ReplyContext reply{
+    ReplyContext reply = reply_context(req);
+    handle_request(std::move(req), std::move(reply));
+  }
+
+  [[nodiscard]] static ReplyContext reply_context(const Request& req) {
+    const auto method = req.method_string();
+    const auto target = req.target();
+    return {
         .http_version = req.version(),
         .keep_alive = req.keep_alive(),
         .head_only = req.method() == boost::beast::http::verb::head,
         .correlation_id = resolve_correlation_id(
             beast_header_or_empty(req, "X-Correlation-Id")),
+        .method = std::string(method.data(), method.size()),
+        .target = std::string(target.data(), target.size()),
+        .has_token = req.contains(boost::beast::http::field::authorization),
     };
-    handle_request(std::move(req), std::move(reply));
   }
 
-  // Answers a request that was not read to its end.
-  void refuse(std::string message) {
-    write_last(make_beast_transport_error_response(
-                   ws::systems::transport::TransportErrorCode::BadRequest,
-                   std::move(message), {}, 11U, false),
-               /*unread_input=*/true);
+  // The parser still holds whatever it understood before it gave up.
+  void refuse_unread(const Parser& parser, std::string message) {
+    ReplyContext reply = reply_context(parser.get());
+    reply.http_version = 11U;
+    refuse_and_close(
+        transport_error(ws::systems::transport::TransportErrorCode::BadRequest,
+                        std::move(message)),
+        reply, /*unread_input=*/true);
+  }
+
+  // A page that was just opened asks without a token until the user enters one.
+  // That is normal use, not worth a line.
+  void log_refusal(std::uint16_t status, std::string_view code,
+                   const ReplyContext& reply) {
+    constexpr std::uint16_t kUnauthorized = 401U;
+    const bool asks_for_token = status == kUnauthorized && !reply.has_token &&
+                                !reply.target.starts_with("/ws/");
+    if (status < 400U || asks_for_token) {
+      return;
+    }
+    listener_.refused_requests->refused({
+        .correlation_id = reply.correlation_id,
+        .method = reply.method,
+        .target = reply.target,
+        .status = status,
+        .error_code = code,
+    });
   }
 
   void write_last(

@@ -125,6 +125,7 @@ struct UdsServer::Impl {
     listener.max_request_body_bytes.store(config.max_request_body_bytes,
                                           std::memory_order_release);
     listener.header_timeout = config.header_timeout;
+    listener.refused_requests = config.refused_requests;
   }
 
   class Connection final : public HttpConnection<UdsStream> {

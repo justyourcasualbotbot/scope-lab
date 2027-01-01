@@ -39,6 +39,7 @@ constexpr std::uint32_t kLongMs = 30'000;
                                            std::uint32_t auto_ms = 0) {
   AcquisitionConfig config = default_acquisition_config();
   config.trigger.mode = mode;
+  config.channels[0].range_mv = 2000;
   config.trigger.threshold_v = 1.9;  // The signal stays below.
   config.trigger.auto_trigger_ms = auto_ms;
   return config;

@@ -2003,10 +2003,11 @@ TEST_CASE("The mock_motion setting reaches the mock driver",
 
 namespace {
 
-// Nothing reaches 1.9 V in the default config, and Normal mode never gives up
-// by itself.
+// Nothing reaches 1.9 V in a range of 2 V, and Normal mode never gives up by
+// itself.
 [[nodiscard]] AcquisitionConfig never_triggers() {
   AcquisitionConfig config = default_acquisition_config();
+  config.channels[0].range_mv = 2000;
   config.trigger.mode = ws::systems::hardware::TriggerMode::Normal;
   config.trigger.threshold_v = 1.9;
   return config;

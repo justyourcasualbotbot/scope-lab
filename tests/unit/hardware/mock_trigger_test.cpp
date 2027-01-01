@@ -52,11 +52,13 @@ struct Shot {
   }
 };
 
-// Everything enabled: 10 MS/s, 4096 samples, trigger at sample 1024.
+// Everything enabled: +-2 V, 10 MS/s, 4096 samples, trigger at sample 1024.
+// The size of the simulated signal follows the range.
 [[nodiscard]] AcquisitionConfig all_on() {
   AcquisitionConfig config = default_acquisition_config();
   for (auto& channel : config.channels) {
     channel.enabled = true;
+    channel.range_mv = 2000;
   }
   for (auto& port : config.digital_ports) {
     port.enabled = true;

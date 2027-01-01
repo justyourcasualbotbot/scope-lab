@@ -43,6 +43,9 @@ struct HttpResponse {
       std::nullopt;
   // Only static UI files may be cached; see static_asset_handler.
   std::string cache_control{"no-store"};
+  // ApiError.code of a refusal, for the log.
+  // NOLINTNEXTLINE(readability-redundant-member-init): lets callers omit it.
+  std::string error_code = {};
 };
 
 struct ApiDispatcherConfig {
@@ -62,7 +65,7 @@ struct ApiDispatcherConfig {
   std::function<std::size_t()> active_ws_clients_provider;
 };
 
-// Transport-agnostic HTTP/UDS REST API v1 dispatcher mapping all 18
+// Transport-agnostic HTTP/UDS REST API v1 dispatcher mapping all
 // /api/v1/* endpoints onto ws::Bus commands with AuthMiddleware enforcement,
 // strict JSON schema validation, structured upstream error preservation, and
 // zero socket dependencies.
@@ -142,6 +145,21 @@ class ApiDispatcher {
       ws::CorrelationId bus_corr);
   [[nodiscard]] HttpResponse handle_get_ui_config(std::string_view corr_id,
                                                   ws::CorrelationId bus_corr);
+  [[nodiscard]] HttpResponse handle_get_settings_profiles(
+      std::string_view corr_id, ws::CorrelationId bus_corr);
+  [[nodiscard]] HttpResponse handle_post_settings_profile_use(
+      std::string_view body, std::string_view corr_id,
+      ws::CorrelationId bus_corr);
+  [[nodiscard]] HttpResponse handle_post_settings_profile_save(
+      std::string_view body, std::string_view corr_id,
+      ws::CorrelationId bus_corr);
+  [[nodiscard]] HttpResponse handle_post_settings_profile_delete(
+      std::string_view body, std::string_view corr_id,
+      ws::CorrelationId bus_corr);
+  template <typename Request>
+  [[nodiscard]] HttpResponse change_settings_profiles(
+      ws::systems::transport::TransportResult<Request> request,
+      std::string_view corr_id, ws::CorrelationId bus_corr);
   [[nodiscard]] HttpResponse handle_post_ws_ticket(std::string_view body,
                                                    std::string_view corr_id);
   [[nodiscard]] HttpResponse dispatch_capture_or_core_route(

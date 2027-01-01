@@ -47,6 +47,17 @@ export type ConfigErrorCode =
   | "EnumViolation";
 /**
  * This interface was referenced by `CommonWireCatalog`'s JSON-Schema
+ * via the `definition` "SettingsProfileErrorCode".
+ */
+export type SettingsProfileErrorCode =
+  | "SettingsProfileNotFound"
+  | "SettingsProfileExists"
+  | "SettingsProfileBuiltIn"
+  | "SettingsProfileNameInvalid"
+  | "SettingsProfileLimitReached"
+  | "SettingsProfileNotSaved";
+/**
+ * This interface was referenced by `CommonWireCatalog`'s JSON-Schema
  * via the `definition` "HardwareErrorCode".
  */
 export type HardwareErrorCode =
@@ -132,6 +143,12 @@ export type ApiErrorCode =
   | "IoError"
   | "MissingRequired"
   | "EnumViolation"
+  | "SettingsProfileNotFound"
+  | "SettingsProfileExists"
+  | "SettingsProfileBuiltIn"
+  | "SettingsProfileNameInvalid"
+  | "SettingsProfileLimitReached"
+  | "SettingsProfileNotSaved"
   | "DeviceNotFound"
   | "DeviceBusy"
   | "HardwareReleased"
@@ -259,6 +276,7 @@ export interface CommonWireCatalog {
   app_error_code?: AppErrorCode;
   system_error_code?: SystemErrorCode;
   config_error_code?: ConfigErrorCode;
+  settings_profile_error_code?: SettingsProfileErrorCode;
   hardware_error_code?: HardwareErrorCode;
   acquisition_error_code?: AcquisitionErrorCode;
   analysis_error_code?: AnalysisErrorCode;

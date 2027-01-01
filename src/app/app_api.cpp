@@ -103,6 +103,7 @@ class App::Impl {
         !r.has_value()) {
       return r;
     }
+    cfg.restore_active_settings_profile();
     systems::acquisition::AcquisitionSystemOptions acquisition_options;
     acquisition_options.tier1_overrides_json = tier1("acquisition");
     if (auto r =

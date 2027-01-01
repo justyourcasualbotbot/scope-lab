@@ -5,6 +5,7 @@ add_library(scope_lab_cli STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/cli_client.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/cli_commands.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/cli_profile.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/cli_settings.cpp"
 )
 add_library(scope_lab::cli ALIAS scope_lab_cli)
 target_include_directories(scope_lab_cli
@@ -83,6 +84,35 @@ if(BUILD_TESTING)
   add_dependencies(scope_lab_daemon_cli_e2e_test scoped scope-cli)
   scope_lab_apply_warnings(scope_lab_daemon_cli_e2e_test)
   catch_discover_tests(scope_lab_daemon_cli_e2e_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      TIMEOUT 60
+      LABELS "integration"
+  )
+
+  add_executable(scope_lab_settings_profiles_e2e_test
+    "${CMAKE_SOURCE_DIR}/tests/integration/settings_profiles_e2e_test.cpp"
+  )
+  target_compile_definitions(scope_lab_settings_profiles_e2e_test
+    PRIVATE
+      SCOPED_BINARY="$<TARGET_FILE:scoped>"
+      SCOPE_CLI_BINARY="$<TARGET_FILE:scope-cli>"
+  )
+  target_link_libraries(scope_lab_settings_profiles_e2e_test
+    PRIVATE
+      nlohmann_json::nlohmann_json
+      Boost::headers
+      Threads::Threads
+      Catch2::Catch2WithMain
+  )
+  target_include_directories(scope_lab_settings_profiles_e2e_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/tests"
+  )
+  add_dependencies(scope_lab_settings_profiles_e2e_test scoped scope-cli)
+  scope_lab_apply_warnings(scope_lab_settings_profiles_e2e_test)
+  catch_discover_tests(scope_lab_settings_profiles_e2e_test
     DISCOVERY_MODE PRE_TEST
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     PROPERTIES

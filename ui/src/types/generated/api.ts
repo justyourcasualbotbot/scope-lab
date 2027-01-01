@@ -79,6 +79,11 @@ export interface ApiWireCatalog {
   lock_response?: LockResponse;
   hardware_lifecycle_request?: HardwareLifecycleRequest;
   hardware_lifecycle_response?: HardwareLifecycleResponse;
+  settings_profile_list_response?: SettingsProfileListResponse;
+  use_settings_profile_request?: UseSettingsProfileRequest;
+  save_settings_profile_request?: SaveSettingsProfileRequest;
+  delete_settings_profile_request?: DeleteSettingsProfileRequest;
+  settings_profile_change_response?: SettingsProfileChangeResponse;
   ws_ticket_response?: WsTicketResponse;
   ui_config_response?: UiConfigResponse;
 }
@@ -572,6 +577,78 @@ export interface HardwareLifecycleResponse {
   hardware_state: HardwareState;
   released: boolean;
   message: string;
+}
+/**
+ * Response payload for GET /api/v1/settings-profiles. Default comes first, the others follow by name. The active settings can differ from the active profile after PUT /api/v1/config.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "SettingsProfileListResponse".
+ */
+export interface SettingsProfileListResponse {
+  active: string;
+  profiles: SettingsProfile[];
+}
+/**
+ * Named oscilloscope settings that scoped keeps on disk. Not a device profile (profile_id).
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "SettingsProfile".
+ */
+export interface SettingsProfile {
+  name: string;
+  /**
+   * true only for Default, which cannot be changed or deleted.
+   */
+  built_in: boolean;
+  config: AcquisitionConfig;
+}
+/**
+ * Request payload for POST /api/v1/settings-profiles/use. holder_id is needed while someone holds the manual lock.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "UseSettingsProfileRequest".
+ */
+export interface UseSettingsProfileRequest {
+  name: string;
+  holder_id?: string;
+}
+/**
+ * Request payload for POST /api/v1/settings-profiles/save. Applies config, stores it under name and makes that profile active. create: true refuses an existing name, create: false a missing one.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "SaveSettingsProfileRequest".
+ */
+export interface SaveSettingsProfileRequest {
+  /**
+   * 1 to 64 characters without blanks around them and without control characters. Names that differ only in the case of ASCII letters are the same.
+   */
+  name: string;
+  config: AcquisitionConfig;
+  create: boolean;
+  expected_config_revision?: number;
+  holder_id?: string;
+}
+/**
+ * Request payload for POST /api/v1/settings-profiles/delete. Deleting the active profile applies Default first.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "DeleteSettingsProfileRequest".
+ */
+export interface DeleteSettingsProfileRequest {
+  name: string;
+  holder_id?: string;
+}
+/**
+ * Response payload for the three POST routes of settings-profiles: the list after the change, and the active settings.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "SettingsProfileChangeResponse".
+ */
+export interface SettingsProfileChangeResponse {
+  active: string;
+  profiles: SettingsProfile[];
+  config: AcquisitionConfig;
+  config_revision: number;
 }
 /**
  * Response payload for POST /api/v1/auth/ws-ticket (single-use 30 s WebSocket upgrade ticket).

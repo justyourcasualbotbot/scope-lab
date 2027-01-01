@@ -6,6 +6,7 @@ compile_commands.json
 third_party/
 tmp/
 var/captures/
+var/settings_profiles.json*
 
 # Web UI artifacts and test outputs
 ui/dist/

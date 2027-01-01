@@ -13,7 +13,6 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
-#include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <ostream>
@@ -26,9 +25,11 @@
 #include <utility>
 #include <vector>
 
+#include "cli/cli_call.h"
 #include "cli/cli_client.h"
 #include "cli/cli_error.h"
 #include "cli/cli_profile.h"
+#include "cli/cli_settings.h"
 #include "details/common/json_helpers.h"
 
 namespace ws::cli {
@@ -55,6 +56,13 @@ Commands:
       --check                 only validate
       --expect-rev N          fail unless this is the active revision
       --holder-id ID          act as the holder of the manual lock
+  settings list             saved settings profiles, and whether the active one
+                            still matches the oscilloscope
+  settings use NAME         apply a profile
+  settings save NAME        store the active settings in an existing profile
+      --new                   create the profile instead
+  settings delete NAME      remove a profile
+      --holder-id ID
   capture                   take one capture
       --set PATH=VALUE        change a setting for this capture only
       --config JSON           complete configuration for this capture only
@@ -81,6 +89,10 @@ Commands:
       --reason TEXT
   hardware release|acquire  hand the oscilloscope to or from other software
       --reason TEXT, --holder-id ID
+
+Saved settings are shared by everyone who uses the oscilloscope. Agents and
+scripts use capture --set or config --set for their own work, and change saved
+settings only when the user asks for it.
 
 Times are nanoseconds relative to the trigger.
 
@@ -114,37 +126,6 @@ struct OptionSpec {
           {.name = "--profile"},
           {.name = "--pretty", .kind = OptionKind::Switch}};
 }
-
-class Options {
- public:
-  void add(std::string_view name, std::string value) {
-    values_[std::string(name)].push_back(std::move(value));
-  }
-  [[nodiscard]] bool has(const std::string& name) const {
-    return values_.contains(name);
-  }
-  [[nodiscard]] std::optional<std::string> get(const std::string& name) const {
-    const auto it = values_.find(name);
-    return it == values_.end() ? std::nullopt
-                               : std::optional(it->second.front());
-  }
-  [[nodiscard]] std::vector<std::string> all(const std::string& name) const {
-    const auto it = values_.find(name);
-    return it == values_.end() ? std::vector<std::string>{} : it->second;
-  }
-
- private:
-  std::map<std::string, std::vector<std::string>> values_;
-};
-
-struct Call {
-  const ApiClient& client;
-  const Options& options;
-  const std::vector<std::string>& args;  // Positional, after the command.
-  std::string correlation_id;
-};
-
-using Result = CliResult<std::string>;  // JSON text for stdout.
 
 struct Command {
   std::string_view name;
@@ -205,13 +186,6 @@ template <typename T>
     body[key] = **value;
   }
   return {};
-}
-
-void put_text(json& body, const char* key, const Options& options,
-              const std::string& name) {
-  if (const auto value = options.get(name); value.has_value()) {
-    body[key] = *value;
-  }
 }
 
 // Accepts a bare configuration or the output of "scope-cli config".
@@ -601,6 +575,11 @@ Result run_hardware(const Call& call) {
                    {.name = "--holder-id"}},
        .args = {},
        .run = run_config},
+      {.name = "settings",
+       .options = {{.name = "--new", .kind = OptionKind::Switch},
+                   {.name = "--holder-id"}},
+       .args = {"list|use|save|delete", "[NAME]"},
+       .run = run_settings},
       {.name = "capture",
        .options = {{.name = "--set", .kind = OptionKind::Repeated},
                    {.name = "--config"},

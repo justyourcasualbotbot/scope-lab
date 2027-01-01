@@ -14,6 +14,7 @@
 
 #include "details/systems/transport/connection_limits.h"
 #include "details/systems/transport/dispatch_worker_pool.h"
+#include "details/systems/transport/refused_request_log.h"
 
 namespace ws::details::transport {
 
@@ -89,6 +90,9 @@ struct ListenerState {
   std::atomic<std::uint64_t> max_request_body_bytes{1048576U};
   std::atomic<std::uint64_t> total_requests{0U};
   std::chrono::milliseconds header_timeout{kRequestHeaderTimeout};
+  // One log for all listeners of a daemon, so that its limit holds for all.
+  std::shared_ptr<RefusedRequestLog> refused_requests =
+      std::make_shared<RefusedRequestLog>();
 };
 
 }  // namespace ws::details::transport

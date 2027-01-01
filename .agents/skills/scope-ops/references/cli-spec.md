@@ -7,6 +7,9 @@
 | `status` | |
 | `capabilities` | |
 | `config` | `--set PATH=VALUE` (repeatable) or `--file FILE` (`-` is stdin); with either: `--check`, `--expect-rev N`, `--holder-id ID` |
+| `settings list` | |
+| `settings use NAME` \| `settings delete NAME` | `--holder-id ID` |
+| `settings save NAME` | stores the active settings in an existing profile; `--new` creates it; `--holder-id ID` |
 | `capture` | `--set PATH=VALUE` (repeatable) or `--config JSON`; `--samples N`, `--timeout-ms N`, `--request-id ID`, `--expect-rev N`, `--holder-id ID`, `--no-persist` |
 | `cancel REQUEST_ID` | `--holder-id ID` |
 | `captures [CAPTURE_ID]` | |
@@ -47,6 +50,8 @@ Every command: `--unix PATH`, `--url URL`, `--profile NAME`, `--token TOKEN`, `-
 | `ManualLockActive` | a person controls the bench: wait |
 | `ConfigInvalid`, `BadRequest` | fix the value named in `message` |
 | `ConfigRevisionMismatch` | read `config` again |
+| `SettingsProfileNotFound`, `SettingsProfileExists` | see `settings list`; `--new` creates a profile |
+| `SettingsProfileNotSaved` | the disk of the daemon refused it: tell the user; the settings may be active all the same |
 | `CaptureTimeout` | no trigger: check level, source and probe |
 | `QueueFull` | wait a second and repeat |
 | `HardwareReleased` | other software uses the oscilloscope: ask the user |

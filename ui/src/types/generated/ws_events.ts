@@ -19,6 +19,7 @@ export type WsEventType =
   | "config.changed"
   | "config.requires_restart"
   | "config.rejected"
+  | "settings_profiles.changed"
   | "pong"
   | "error";
 /**
@@ -42,6 +43,7 @@ export type WsServerEvent =
   | WsConfigChangedEvent
   | WsConfigRequiresRestartEvent
   | WsConfigRejectedEvent
+  | WsSettingsProfilesChangedEvent
   | WsPongEvent
   | WsErrorEvent;
 export type TransportMode = "local" | "lan" | "relay_client";
@@ -92,6 +94,12 @@ export type ApiErrorCode =
   | "IoError"
   | "MissingRequired"
   | "EnumViolation"
+  | "SettingsProfileNotFound"
+  | "SettingsProfileExists"
+  | "SettingsProfileBuiltIn"
+  | "SettingsProfileNameInvalid"
+  | "SettingsProfileLimitReached"
+  | "SettingsProfileNotSaved"
   | "DeviceNotFound"
   | "DeviceBusy"
   | "HardwareReleased"
@@ -566,6 +574,26 @@ export interface WsConfigRejectedPayload {
   target: ConfigTarget;
   field_path: string;
   reason: string;
+}
+/**
+ * This interface was referenced by `WsWireCatalog`'s JSON-Schema
+ * via the `definition` "WsSettingsProfilesChangedEvent".
+ */
+export interface WsSettingsProfilesChangedEvent {
+  type: "settings_profiles.changed";
+  source: string;
+  timestamp_ns: number;
+  correlation_id: string;
+  payload: WsSettingsProfilesChangedPayload;
+}
+/**
+ * Read GET /api/v1/settings-profiles again.
+ *
+ * This interface was referenced by `WsWireCatalog`'s JSON-Schema
+ * via the `definition` "WsSettingsProfilesChangedPayload".
+ */
+export interface WsSettingsProfilesChangedPayload {
+  active: string;
 }
 /**
  * Answer to a client ping, sent only to that client.

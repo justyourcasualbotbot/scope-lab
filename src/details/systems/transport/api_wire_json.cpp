@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/hardware_config_json.h"
 #include "details/common/string_helpers.h"
 
 namespace ws::details::transport {
@@ -119,48 +120,7 @@ void merge_app_status_overlay(std::string_view app_status_json,
 
 nlohmann::json serialize_acquisition_config(
     const hw::AcquisitionConfig& config) {
-  nlohmann::json channels = nlohmann::json::array();
-  for (const auto& ch : config.channels) {
-    channels.push_back(nlohmann::json{
-        {"channel", std::string(hw::to_string(ch.channel))},
-        {"enabled", ch.enabled},
-        {"coupling", std::string(hw::to_string(ch.coupling))},
-        {"range_mv", ch.range_mv},
-        {"offset_v", ch.offset_v},
-        {"probe_attenuation", hw::to_factor(ch.probe_attenuation)},
-        {"bandwidth_limit_mhz", ch.bandwidth_limit_mhz},
-    });
-  }
-
-  nlohmann::json digital_ports = nlohmann::json::array();
-  for (const auto& dp : config.digital_ports) {
-    digital_ports.push_back(nlohmann::json{
-        {"port", std::string(hw::to_string(dp.port))},
-        {"enabled", dp.enabled},
-        {"threshold_v", dp.threshold_v},
-    });
-  }
-
-  nlohmann::json trigger = nlohmann::json{
-      {"mode", std::string(hw::to_string(config.trigger.mode))},
-      {"source", std::string(hw::to_string(config.trigger.source))},
-      {"direction", std::string(hw::to_string(config.trigger.direction))},
-      {"threshold_v", config.trigger.threshold_v},
-      {"auto_trigger_ms", config.trigger.auto_trigger_ms},
-  };
-  if (config.trigger.digital_pin.has_value()) {
-    trigger["digital_pin"] = *config.trigger.digital_pin;
-  }
-
-  return nlohmann::json{
-      {"resolution_bits", hw::to_bits(config.resolution_bits)},
-      {"sample_rate_hz", config.sample_rate_hz},
-      {"num_samples", config.num_samples},
-      {"pre_trigger_ratio", config.pre_trigger_ratio},
-      {"channels", std::move(channels)},
-      {"digital_ports", std::move(digital_ports)},
-      {"trigger", std::move(trigger)},
-  };
+  return ws::details::common::acquisition_config_to_json(config);
 }
 
 nlohmann::json serialize_lease_status(const hw::LeaseStatus& lease) {
@@ -593,6 +553,26 @@ nlohmann::json build_ui_config_response_json(
       {"user_preference_whitelist", snapshot.user_preference_whitelist},
       {"unknown_keys", snapshot.unknown_keys},
   };
+}
+
+nlohmann::json build_settings_profile_list_response_json(
+    const cfg::SettingsProfileList& list) {
+  auto profiles = nlohmann::json::array();
+  for (const auto& profile : list.profiles) {
+    profiles.push_back(
+        {{"name", profile.name},
+         {"built_in", profile.built_in},
+         {"config", serialize_acquisition_config(profile.config)}});
+  }
+  return {{"active", list.active}, {"profiles", std::move(profiles)}};
+}
+
+nlohmann::json build_settings_profile_change_response_json(
+    const cfg::SettingsProfileChange& change) {
+  auto out = build_settings_profile_list_response_json(change.list);
+  out["config"] = serialize_acquisition_config(change.config);
+  out["config_revision"] = change.config_revision;
+  return out;
 }
 
 nlohmann::json build_ws_ticket_response_json(const WsTicket& ticket) {
