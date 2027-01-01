@@ -876,3 +876,11 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Found while repeating the suite:** the clean-up after a test failed when the closed page had given Manual back a moment earlier. It accepts that now.
 - **Backlog item 34:** a user can lose a click in the same way when a banner appears during the press. This is rare, and avoiding it changes the layout, so the lead decides.
 - **CI** keeps the report of failed browser tests for a week.
+
+---
+
+## Phase `3` — Closed (`2027-01-02`)
+
+- **Closed:** Phase 3 is merged to `main` with PR #5 and tagged `phase/3`. All 8 checks on GitHub passed before the merge, including the long ones. No release and no version tag, as decided for now.
+- **Still open:** backlog items 28–34 in `docs/project_plan.md`. Item 33 is due before `PicoDriver`.
+- **Next:** Phase 4, the driver for the real oscilloscope.
