@@ -15,6 +15,8 @@ cd scope-lab-v0.1.0-linux-x86_64
 ./install.sh --user
 ```
 
+The package includes the browser page, which `scoped` serves itself: see the [Web UI Guide](../operation/web-ui-guide.md).
+
 | Command | Installs | Where |
 |---|---|---|
 | `./install.sh --user` | everything, for you | `~/.local` |
@@ -42,6 +44,8 @@ In a second terminal:
 ```bash
 scope-cli status --pretty
 ```
+
+The browser UI is at <http://127.0.0.1:20700>.
 
 Stop `scoped` with Ctrl+C. If port 20700 is taken, `scoped` says so and stops; choose another one as shown under [Settings](#settings).
 
@@ -71,7 +75,7 @@ Logs: `journalctl --user -u scoped`, or `journalctl -u scoped`.
 
 ## Settings
 
-Put your settings in `config/user.config.json` below the installation: `~/.local/share/scope-lab/` or `/usr/local/share/scope-lab/`. Upgrades keep this file.
+Put your settings in `config/user.config.json` below the installation: `~/.local/share/scope-lab/` or `/usr/local/share/scope-lab/`. Upgrades keep this file. These are settings of the program; the channel, trigger and time settings of the oscilloscope are not among them and are [lost on restart](../operation/web-ui-guide.md#settings).
 
 ```json
 {
@@ -82,6 +86,8 @@ Put your settings in `config/user.config.json` below the installation: `~/.local
 ```
 
 Each file in `config/systems/` describes the settings of one part. Settings marked `"user_override": true` can go in `user.config.json`. Those marked `"requires_restart": true` need a restart; the others apply at once.
+
+The simulated oscilloscope returns the same picture every time. With `"hardware": {"mock_motion": true}` it adds a little noise and slow changes to the analog channels, so that a live view moves. The digital channels stand still, like clock signals on a triggered oscilloscope.
 
 | Environment variable | Used by | Meaning |
 |---|---|---|
@@ -122,7 +128,7 @@ scope-cli status --profile lab
 
 ## Upgrade
 
-Stop `scoped` and run `install.sh` from the new archive with the same option. Your `user.config.json` and captures stay. The other configuration files are replaced; the previous ones are kept in `config.previous/`.
+Stop `scoped` and run `install.sh` from the new archive with the same option. Your `user.config.json` and captures stay. The browser UI is replaced, and so are the other configuration files; the previous ones are kept in `config.previous/`.
 
 If `scoped` runs as a service, copy `scoped.service` again as shown under [Run It as a Service](#run-it-as-a-service), then run `systemctl --user daemon-reload` and `systemctl --user start scoped` (with `sudo` and without `--user` for the system service).
 

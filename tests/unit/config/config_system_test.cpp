@@ -396,6 +396,7 @@ TEST_CASE(
       "version": "0.1.0",
       "log_level": "debug",
       "data_dir": "tmp/test_captures",
+      "removed_in_3_1": "log_level and data_dir, which old files still hold",
       "user_config": "config/user.config.json"
     },
     "systems": {
@@ -417,7 +418,6 @@ TEST_CASE(
   const auto manifest = sys.load_app_config(ci_cfg_path);
   REQUIRE(manifest.has_value());
   REQUIRE(manifest->app_name == "scoped");
-  REQUIRE(manifest->log_level == "debug");
   REQUIRE(manifest->systems.contains("config"));
   REQUIRE(manifest->systems.contains("hardware"));
 
@@ -737,6 +737,49 @@ TEST_CASE("ConfigSystem serves GetUiConfig and live hot-reloads config/ui.json",
   REQUIRE(degraded_snap->unknown_keys ==
           std::vector<std::string>{"future_unknown_flag"});
   REQUIRE(degraded_snap->theme == "dark");
+
+  REQUIRE(sys.stop().has_value());
+}
+
+TEST_CASE("ConfigSystem says when a refused config/ui.json is accepted again",
+          "[config]") {
+  TempDir tmp;
+  const auto cfg_path =
+      tmp.write_file("config/systems/config.json", kDefaultConfigSystemJson);
+  (void)tmp.write_file("config/ui.json", kDefaultUiJson);
+
+  ws::Bus bus;
+  TestBusObserver observer(bus);
+  ConfigSystem sys(bus);
+  REQUIRE(sys.initialize(cfg_path, "{}").has_value());
+  REQUIRE(sys.start().has_value());
+
+  const auto reload = [&](std::string_view content) {
+    (void)tmp.write_file("config/ui.json", content);
+    REQUIRE(bus.send_command(
+                   ReloadConfig{.target_system = "ui", .reason = "unit_test"})
+                .has_value());
+  };
+
+  reload(R"({"schema_version": "0.1.0", "theme": "pink"})");
+  REQUIRE(observer.rejected.wait_for_count(1, std::chrono::milliseconds{1000}));
+  CHECK(observer.rejected.snapshot().back().field_path == "ui.theme");
+
+  // The file is as before: nothing changed, but clients must learn that it
+  // is in order again.
+  reload(kDefaultUiJson);
+  REQUIRE(
+      observer.ui_updated.wait_for_count(1, std::chrono::milliseconds{1000}));
+  const auto accepted = observer.ui_updated.snapshot().back();
+  CHECK(accepted.diffs.empty());
+  CHECK(accepted.snapshot.revision == 1U);
+
+  // Only once: an unchanged file is otherwise no news.
+  reload(kDefaultUiJson);
+  reload("{ not json");
+  REQUIRE(observer.rejected.wait_for_count(2, std::chrono::milliseconds{1000}));
+  CHECK(observer.ui_updated.snapshot().size() == 1U);
+  CHECK(observer.changed.snapshot().empty());
 
   REQUIRE(sys.stop().has_value());
 }

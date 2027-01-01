@@ -35,6 +35,7 @@ struct ParsedCaptureRequest {
   std::optional<std::string> holder_id = std::nullopt;
   std::optional<std::string> request_id = std::nullopt;
   std::optional<bool> persist = std::nullopt;
+  std::optional<ws::RequestSource> source = std::nullopt;
 };
 
 enum class LockAction : std::uint8_t {
@@ -47,6 +48,12 @@ struct ParsedLockRequest {
   LockAction action = LockAction::Acquire;
   std::string holder_id;
   std::optional<std::string> ws_client_id = std::nullopt;
+};
+
+// POST /api/v1/hardware/release and /hardware/acquire.
+struct ParsedLifecycleRequest {
+  std::string reason;
+  std::optional<std::string> holder_id = std::nullopt;
 };
 
 // Aggregated inputs for GET /api/v1/status serialization.
@@ -92,6 +99,9 @@ parse_cancel_capture_request(std::string_view body);
 
 [[nodiscard]] ws::systems::transport::TransportResult<std::string>
 parse_optional_reason_request(std::string_view body);
+
+[[nodiscard]] ws::systems::transport::TransportResult<ParsedLifecycleRequest>
+parse_lifecycle_request(std::string_view body);
 
 [[nodiscard]] ws::systems::transport::TransportResult<void>
 validate_empty_object_request(std::string_view body);

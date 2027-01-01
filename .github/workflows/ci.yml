@@ -9,7 +9,7 @@ name: CI
 #   production build + <= 250 KB gzipped bundle budget, Vitest L1-L2).
 # - Deep Gate (PR to main, phase/* tags, nightly schedule, manual workflow_dispatch):
 #   Adds Clang 21 cross-compile + test pass, bench-release benchmarks, C++ integration
-#   suite (when present), Playwright L3 E2E (when specs exist), and isolated PORTMAP_HOME
+#   suite (when present), Playwright L3 E2E, and isolated PORTMAP_HOME
 #   verification.
 # - Host-native pico-release / physical PicoScope 5444D MSO HIL NEVER runs on
 #   GitHub-hosted CI.
@@ -290,6 +290,15 @@ jobs:
         with:
           cache_key: deep-integration
 
+      # The release package includes the browser UI.
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.pnpm_config_store_dir }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
       - name: Run C++ integration tests (when present)
         run: |
           if [ -d tests/integration ] && [ "$(find tests/integration -type f -name '*.cpp' | wc -l)" -gt 0 ]; then
@@ -324,13 +333,16 @@ jobs:
       (github.event_name == 'pull_request' && github.base_ref == 'main') ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/phase/'))
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     container:
       image: ghcr.io/ws-workspaces/cpp23-web:sha-30292ff
       options: --init --shm-size=1g --security-opt seccomp=unconfined
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+    env:
+      # Firefox refuses to start when another user owns the home directory.
+      HOME: /root
     steps:
       - name: Checkout scope-lab
         uses: actions/checkout@v4
@@ -353,12 +365,17 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
 
-      - name: Build debug daemon and UI bundle for E2E (when specs exist)
+      - name: Build debug daemon and UI bundle, run E2E tests
         run: |
-          if [ -d ui/tests/e2e ] && [ "$(find ui/tests/e2e -type f \( -name '*.spec.ts' -o -name '*.spec.tsx' \) | wc -l)" -gt 0 ]; then
-            ./scripts/build.sh debug
-            ./scripts/build_ui.sh
-            ./scripts/test_ui.sh e2e
-          else
-            echo "[ci] No Playwright specs under ui/tests/e2e/ yet (added in Stage 3.2); skipping."
-          fi
+          ./scripts/build.sh debug
+          ./scripts/build_ui.sh
+          ./scripts/test_ui.sh e2e
+
+      - name: Keep the screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: ui/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7

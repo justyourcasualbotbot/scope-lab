@@ -1,6 +1,7 @@
 #ifndef SCOPE_LAB_SYSTEM_SYSTEMS_ACQUISITION_ACQUISITION_TYPES_H_
 #define SCOPE_LAB_SYSTEM_SYSTEMS_ACQUISITION_ACQUISITION_TYPES_H_
 
+#include <request_source.h>
 #include <ws/error/error.h>
 
 #include <algorithm>
@@ -323,6 +324,12 @@ struct CaptureSummary {
   std::vector<DigitalPortSummary> digital_summary;
   bool persisted = false;
   bool in_ram = true;
+  // Only in memory, and nothing will write it to disk. False while a write is
+  // queued or running.
+  bool temporary = false;
+  // It should be on disk, but writing it failed or its files are gone.
+  bool save_failed = false;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const CaptureSummary&) const = default;
 };
@@ -337,6 +344,9 @@ struct CaptureListItem {
   std::vector<std::uint8_t> digital_ports;
   bool persisted = false;
   bool in_ram = false;
+  bool temporary = false;
+  bool save_failed = false;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const CaptureListItem&) const = default;
 };
@@ -850,11 +860,14 @@ struct CaptureReady {
   [[nodiscard]] bool operator==(const CaptureReady&) const = default;
 };
 
+// Without capture_id the capture never happened. With it, the capture succeeded
+// (CaptureReady came first) but could not be saved: error is PersistenceFailed.
 struct CaptureFailed {
   std::optional<std::string> request_id = std::nullopt;
   AcquisitionError error;
   std::optional<std::string> upstream_domain = std::nullopt;
   std::optional<std::string> upstream_code = std::nullopt;
+  std::optional<CaptureId> capture_id = std::nullopt;
 
   [[nodiscard]] bool is_upstream_error() const noexcept {
     return upstream_code.has_value() && !upstream_code->empty();
@@ -918,6 +931,7 @@ struct RequestCapture {
   std::optional<std::string> holder_id = std::nullopt;
   std::optional<std::string> request_id = std::nullopt;
   std::optional<bool> persist = std::nullopt;
+  std::optional<ws::RequestSource> source = std::nullopt;
 
   [[nodiscard]] bool operator==(const RequestCapture&) const = default;
 };

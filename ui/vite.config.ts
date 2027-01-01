@@ -27,7 +27,8 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
-    sourcemap: true,
+    // The release leaves the maps out, so the code must not point at them.
+    sourcemap: "hidden",
     target: "es2022",
     rollupOptions: {
       output: {

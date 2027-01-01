@@ -3,6 +3,7 @@
 add_library(ws-sys-analysis STATIC
   "${CMAKE_SOURCE_DIR}/src/details/systems/analysis/plugin_context.cpp"
   "${CMAKE_SOURCE_DIR}/src/details/systems/analysis/plugin_registry.cpp"
+  "${CMAKE_SOURCE_DIR}/src/details/systems/analysis/used_channels.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/analysis_system.cpp"
 )
 add_library(ws::sys::analysis ALIAS ws-sys-analysis)

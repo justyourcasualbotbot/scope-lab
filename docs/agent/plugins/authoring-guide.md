@@ -19,6 +19,7 @@ All plugin contracts live in `include/system/systems/analysis/plugin_interfaces.
 ### Hard Invariants
 - **Zero mutable member state:** Plugins are shared across concurrent calls via `std::shared_ptr<const IAnalysisPlugin>`. Store all per-invocation state on the stack or inside `ctx`.
 - **Never use static-init registration:** No `static Registrar` globals. All built-in plugins register explicitly in `register_builtin_plugins()`.
+- **Shared parameter names:** Name the inputs `channel`, `reference_channel` and `pins`, and give `channel` its `default` in `params_schema_json`. `analysis.completed` reports the used `channels` from these names.
 - **Strict parameter validation:** Parse `params_json` with `nlohmann::json::parse(..., nullptr, false)` (non-throwing). Reject non-object JSON, unknown keys (`additionalProperties: false`), invalid types, `NaN`/`Inf`, and out-of-range values with `AnalysisErrorCode::InvalidPluginParams`.
 - **Canonical Draft-07 `params_schema_json`:** `descriptor().params_schema_json` MUST be a valid compact Draft-07 JSON Schema object string (`{"type":"object","additionalProperties":false,"properties":{...}}`) matching the parser verbatim.
 - **No `NaN`/`Inf` in JSON output:** Emit `null` + a human-readable string in `warnings` when a metric is undefined on the input slice. Return `AnalysisErrorCode::PluginExecutionFailed` on an empty (`0`-sample) slice.

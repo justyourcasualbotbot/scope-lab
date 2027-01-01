@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -15,26 +16,10 @@
 #include <string_view>
 
 #include "details/systems/hardware/ioscilloscope.h"
+#include "details/systems/hardware/mock_motion.h"
+#include "details/systems/hardware/mock_trigger.h"
 
 namespace ws::systems::hardware::detail {
-
-enum class MockSignalKind : std::uint8_t {
-  Sine,
-  Square,
-  Pwm,
-  ClippedRail,
-};
-
-struct MockChannelSignal {
-  MockSignalKind kind = MockSignalKind::Sine;
-  double frequency_hz = 10'000.0;
-  double amplitude_ratio = 0.6;  // Fraction of full-scale ADC range.
-  double duty_cycle = 0.5;       // Used by Square / Pwm in (0.0, 1.0).
-  double dc_offset_ratio = 0.0;  // Fraction of full-scale ADC range.
-  double phase_rad = 0.0;
-
-  [[nodiscard]] bool operator==(const MockChannelSignal&) const = default;
-};
 
 struct MockDriverConfig {
   std::string variant{"5444DMSO"};
@@ -42,6 +27,9 @@ struct MockDriverConfig {
   std::uint64_t seed = 0x5444'D001ULL;
   // 0 uses the system clock; tests may set a fixed base (ns) for determinism.
   std::uint64_t base_timestamp_ns = 0ULL;
+  // Changes a little from one acquisition to the next (see mock_motion.h).
+  // Off, every acquisition is identical.
+  bool motion = false;
   std::array<MockChannelSignal, kAnalogChannelCount> channel_signals{
       MockChannelSignal{
           .kind = MockSignalKind::Sine,
@@ -147,7 +135,7 @@ class MockDriver final : public IOscilloscope {
     std::int64_t t_start_ns = -102'400;
     std::int64_t t_end_ns = 307'100;
     FlexResBits resolution_bits = FlexResBits::Bits12;
-    bool trigger_fired = true;
+    TriggerConfig trigger{};
     std::int16_t adc_count_min = -32512;
     std::int16_t adc_count_max = 32512;
     std::array<bool, kAnalogChannelCount> analog_enabled{};
@@ -162,11 +150,30 @@ class MockDriver final : public IOscilloscope {
   [[nodiscard]] HardwareResult<void> validate_capture_buffers(
       const CaptureBufferTarget& target) const;
   [[nodiscard]] std::uint8_t fill_analog_buffers(
-      const CaptureBufferTarget& target) const noexcept;
-  void fill_digital_buffers(const CaptureBufferTarget& target) const noexcept;
-  [[nodiscard]] HardwareResult<void> wait_for_capture_window(
-      std::uint32_t timeout_ms, std::stop_token stop_token,
+      const CaptureBufferTarget& target, const MockMotion& motion,
+      std::uint64_t sequence, double time_shift_s) const noexcept;
+  void fill_digital_buffers(const CaptureBufferTarget& target,
+                            std::uint64_t sample_shift) const noexcept;
+  // One acquisition of the signals, and where it starts on them.
+  struct Acquisition {
+    std::uint64_t sequence = 0;
+    MockMotion motion;
+    MockTriggerShift shift;
+    bool triggered = false;
+  };
+  [[nodiscard]] MockChannelSignal signal_for(
+      std::size_t channel, const MockMotion& motion) const noexcept;
+  [[nodiscard]] std::optional<MockTriggerShift> find_trigger(
+      const MockMotion& motion) const noexcept;
+  [[nodiscard]] Acquisition next_acquisition() noexcept;
+  // Waits out the simulated delay, then for a trigger as the trigger mode
+  // says. Ends at once on abort, stop and disconnect.
+  [[nodiscard]] HardwareResult<Acquisition> wait_for_trigger(
+      std::uint32_t timeout_ms, const std::stop_token& stop_token,
       std::uint64_t start_abort_epoch);
+  [[nodiscard]] HardwareResult<void> wait_until(
+      std::chrono::steady_clock::time_point deadline,
+      const std::stop_token& stop_token, std::uint64_t start_abort_epoch);
 
   MockDriverConfig config_;
   std::atomic<bool> open_{false};

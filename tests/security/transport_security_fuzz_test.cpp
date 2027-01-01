@@ -1,3 +1,6 @@
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <systems/acquisition/acquisition_system.h>
 #include <systems/acquisition/acquisition_types.h>
@@ -27,6 +30,7 @@
 #include <boost/beast/ssl.hpp>
 #include <boost/beast/websocket.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -56,6 +60,7 @@
 #include "details/systems/transport/binary_ws_codec.h"
 #include "details/systems/transport/uds_server.h"
 #include "ephemeral_tls_cert.h"
+#include "support/json_schema_check.h"
 
 namespace {
 
@@ -109,6 +114,10 @@ class TempTestDir {
       std::ofstream js(root_ / "ui_dist/assets/app.js");
       js << "console.log('scoped-ui');\n";
     }
+    {
+      std::ofstream font(root_ / "ui_dist/assets/font.woff2");
+      font << "wOF2";
+    }
   }
 
   ~TempTestDir() {
@@ -143,6 +152,9 @@ struct ClientHttpResponse {
   unsigned status = 0;
   std::string content_type;
   std::string correlation_id;
+  std::string cache_control;
+  std::string content_security_policy;
+  std::string content_type_options;
   std::string body;
 };
 
@@ -150,6 +162,7 @@ struct ClientHttpRequest {
   http::verb method = http::verb::get;
   std::string target{"/api/v1/status"};
   std::string host;
+  std::string second_host;
   std::string origin;
   std::string authorization;
   std::string correlation_id;
@@ -169,6 +182,9 @@ http::request<http::string_body> make_beast_req(const ClientHttpRequest& r,
   http::request<http::string_body> req{r.method, r.target, 11};
   req.set(http::field::host,
           r.host.empty() ? std::string(default_host) : r.host);
+  if (!r.second_host.empty()) {
+    req.insert(http::field::host, r.second_host);
+  }
   req.set(http::field::connection, "close");
   if (!r.origin.empty()) {
     req.set(http::field::origin, r.origin);
@@ -197,6 +213,11 @@ ClientHttpResponse from_beast_res(
   if (const auto it = res.find("X-Correlation-Id"); it != res.end()) {
     out.correlation_id = std::string(it->value());
   }
+  if (const auto it = res.find(http::field::cache_control); it != res.end()) {
+    out.cache_control = std::string(it->value());
+  }
+  out.content_security_policy = std::string(res["Content-Security-Policy"]);
+  out.content_type_options = std::string(res["X-Content-Type-Options"]);
   out.body = res.body();
   return out;
 }
@@ -395,6 +416,69 @@ PreviewEnvelopeReady make_sample_preview(std::uint64_t seq,
   ev.envelope.digital_envelope = std::move(dig);
   ev.metadata.enabled_digital_ports = {0U};
   return ev;
+}
+
+// TCP_NODELAY of the server's end of a loopback connection, found among this
+// process's descriptors by the client's port.
+std::optional<bool> accepted_socket_nodelay(std::uint16_t server_port,
+                                            std::uint16_t client_port) {
+  for (const auto& entry :
+       std::filesystem::directory_iterator("/proc/self/fd")) {
+    const int fd = std::stoi(entry.path().filename().string());
+    ::sockaddr_in local{};
+    ::sockaddr_in peer{};
+    ::socklen_t local_len = sizeof(local);
+    ::socklen_t peer_len = sizeof(peer);
+    if (::getsockname(fd, reinterpret_cast<::sockaddr*>(&local), &local_len) !=
+            0 ||
+        ::getpeername(fd, reinterpret_cast<::sockaddr*>(&peer), &peer_len) !=
+            0 ||
+        local.sin_family != AF_INET || ntohs(local.sin_port) != server_port ||
+        ntohs(peer.sin_port) != client_port) {
+      continue;
+    }
+    int value = 0;
+    ::socklen_t value_len = sizeof(value);
+    if (::getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &value, &value_len) != 0) {
+      return std::nullopt;
+    }
+    return value != 0;
+  }
+  return std::nullopt;
+}
+
+// Sends one keep-alive request so the server has accepted the connection and
+// keeps it open.
+template <typename StreamT>
+void keep_alive_status_request(StreamT& stream) {
+  http::request<http::empty_body> req{http::verb::get, "/api/v1/status", 11};
+  req.set(http::field::host, "127.0.0.1");
+  http::write(stream, req);
+  beast::flat_buffer buf;
+  http::response<http::string_body> res;
+  http::read(stream, buf, res);
+  REQUIRE(res.keep_alive());
+}
+
+nlohmann::json read_ws_json(websocket::stream<tcp::socket>& ws) {
+  beast::flat_buffer buf;
+  ws.read(buf);
+  return nlohmann::json::parse(beast::buffers_to_string(buf.data()));
+}
+
+void connect_ws(websocket::stream<tcp::socket>& ws, std::uint16_t port) {
+  ws.next_layer().connect(
+      tcp::endpoint(asio::ip::address_v4::loopback(), port));
+  ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+  REQUIRE(read_ws_json(ws).at("type") == "hello");
+}
+
+void require_schema(const nlohmann::json& value, const std::string& file,
+                    const std::string& definition) {
+  scope_lab::test_support::SchemaChecker checker;
+  const auto problems = checker.check(value, file, definition);
+  CAPTURE(value, problems);
+  REQUIRE(problems.empty());
 }
 
 template <typename EventT>
@@ -780,7 +864,7 @@ TEST_CASE("Security 4 & 5: Live Host, Origin, and allowed_cidrs guardrails",
     REQUIRE(send_plain_http(port, req).status == 200U);
   }
 
-  // 5b. Restrictive CIDR 10.0.0.0/8 rejects loopback 127.0.0.1 with 403
+  // 5b. Restrictive CIDR 10.0.0.0/8 turns loopback 127.0.0.1 away
   {
     TempTestDir tmp2("scope_lab_cidr_");
     ws::Bus bus2;
@@ -793,12 +877,178 @@ TEST_CASE("Security 4 & 5: Live Host, Origin, and allowed_cidrs guardrails",
     REQUIRE(sys2.initialize(tmp2.transport_cfg(), "{}").has_value());
     REQUIRE(sys2.start().has_value());
     const std::uint16_t p2 = sys2.endpoint_info().bound_http_port;
-    ClientHttpRequest req;
-    const auto rej = send_plain_http(p2, req);
-    REQUIRE(rej.status == 403U);
-    REQUIRE(nlohmann::json::parse(rej.body).at("code") == "ForbiddenCidr");
+    // Closed as soon as it is accepted, before a request is read.
+    asio::io_context ioc;
+    tcp::socket sock(ioc);
+    sock.connect(tcp::endpoint(asio::ip::address_v4::loopback(), p2));
+    std::array<char, 1> byte{};
+    boost::system::error_code ec;
+    REQUIRE(asio::read(sock, asio::buffer(byte), ec) == 0U);
+    REQUIRE(ec == asio::error::eof);
     REQUIRE(sys2.stop().has_value());
   }
+}
+
+TEST_CASE("The page works through a forwarded port, foreign pages do not",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(
+      make_tx_opts({{"mode", "local"},
+                    {"bind_host", "127.0.0.1"},
+                    {"http_port", 0},
+                    {"ui_dist_dir", fx.tmp.ui_dist_dir().string()}}));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+
+  // What Chromium sends after `ssh -L 8080:127.0.0.1:<port>`.
+  const auto status_of = [port](std::string target, std::string origin,
+                                std::string second_host = "") {
+    ClientHttpRequest req;
+    req.target = std::move(target);
+    req.host = "127.0.0.1:8080";
+    req.second_host = std::move(second_host);
+    req.origin = std::move(origin);
+    return send_plain_http(port, req).status;
+  };
+  const auto ws_opens = [port](const std::string& origin) {
+    asio::io_context ioc;
+    websocket::stream<tcp::socket> ws(ioc);
+    ws.next_layer().connect(
+        tcp::endpoint(asio::ip::address_v4::loopback(), port));
+    ws.set_option(websocket::stream_base::decorator(
+        [&origin](websocket::request_type& req) {
+          req.set(http::field::origin, origin);
+        }));
+    beast::error_code ec;
+    ws.handshake("127.0.0.1:8080", "/ws/stream", ec);
+    return !ec;
+  };
+
+  const std::string own = "http://127.0.0.1:8080";
+  for (const char* target : {"/", "/assets/app.js", "/api/v1/status"}) {
+    CAPTURE(target);
+    CHECK(status_of(target, own) == 200U);
+    CHECK(status_of(target, own, "evil.example") == 403U);
+    CHECK(status_of(target, "", "127.0.0.1:8080") == 403U);
+  }
+  CHECK(ws_opens(own));
+
+  for (const std::string foreign :
+       {"https://evil.example", "http://evil.example:8080",
+        "http://127.0.0.1:3000", "null"}) {
+    CAPTURE(foreign);
+    CHECK(status_of("/assets/app.js", foreign) == 403U);
+    CHECK(status_of("/api/v1/status", foreign) == 403U);
+    CHECK_FALSE(ws_opens(foreign));
+  }
+}
+
+TEST_CASE("Clients learn that a capture could not be saved",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(make_tx_opts(
+      {{"mode", "local"}, {"bind_host", "127.0.0.1"}, {"http_port", 0}}));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+  // A file in place of the directory: no write can succeed, not even as root.
+  std::filesystem::remove_all(fx.tmp.data_dir());
+  std::ofstream(fx.tmp.data_dir()) << "not a directory";
+
+  asio::io_context ioc;
+  websocket::stream<tcp::socket> ws(ioc);
+  connect_ws(ws, port);
+
+  ClientHttpRequest req;
+  req.method = http::verb::post;
+  req.target = "/api/v1/capture";
+  req.body = R"({"persist":true,"num_samples":1024,"request_id":"full-disk"})";
+  const auto res = send_plain_http(port, req);
+  REQUIRE(res.status == 200U);
+  const auto capture_id = nlohmann::json::parse(res.body).at("capture_id");
+
+  bool ready = false;
+  for (;;) {
+    const auto event = read_ws_json(ws);
+    if (event.at("type") == "capture.ready") {
+      ready = true;
+    }
+    if (event.at("type") != "capture.failed") {
+      continue;
+    }
+    require_schema(event, "ws_events.schema.json", "WsCaptureFailedEvent");
+    const auto& payload = event.at("payload");
+    CHECK(payload.at("capture_id") == capture_id);
+    CHECK(payload.at("request_id") == "full-disk");
+    CHECK(payload.at("error").at("code") == "PersistenceFailed");
+    CHECK(payload.at("error").dump().find(fx.tmp.root().string()) ==
+          std::string::npos);
+    break;
+  }
+  CHECK(ready);
+}
+
+TEST_CASE("Static UI files: no token in lan mode, caching and missing assets",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(make_tx_opts(
+      {{"mode", "lan"},
+       {"bind_host", "127.0.0.1"},
+       {"http_port", 0},
+       {"behind_tls_proxy", true},
+       {"ui_dist_dir", fx.tmp.ui_dist_dir().string()},
+       {"allowed_origins", nlohmann::json::array({"https://127.0.0.1:20700"})}},
+      std::string("static-files-token")));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+
+  // A browser has no token yet: the dialog that asks for it is in the page.
+  const auto get = [port](std::string target) {
+    ClientHttpRequest req;
+    req.target = std::move(target);
+    req.origin = "https://127.0.0.1:20700";
+    return send_plain_http(port, req);
+  };
+  const std::string kImmutable = "public, max-age=31536000, immutable";
+
+  for (const char* page : {"/", "/index.html", "/captures/abc"}) {
+    const auto res = get(page);
+    INFO(page);
+    REQUIRE(res.status == 200U);
+    REQUIRE(res.body.find("scoped-spa-test") != std::string::npos);
+    REQUIRE(res.cache_control == "no-cache");
+    REQUIRE(res.content_security_policy == "frame-ancestors 'none'");
+    REQUIRE(res.content_type_options == "nosniff");
+  }
+
+  const auto js = get("/assets/app.js");
+  REQUIRE(js.status == 200U);
+  REQUIRE(js.cache_control == kImmutable);
+  REQUIRE(js.content_security_policy == "frame-ancestors 'none'");
+  REQUIRE(js.content_type_options == "nosniff");
+  const auto font = get("/assets/font.woff2");
+  REQUIRE(font.status == 200U);
+  REQUIRE(font.content_type == "font/woff2");
+  REQUIRE(font.cache_control == kImmutable);
+
+  for (const char* missing : {"/assets/gone-1a2b.js", "/assets/nested/gone.css",
+                              "/assets%2Fgone.js", "/./assets/gone.js"}) {
+    const auto res = get(missing);
+    INFO(missing);
+    REQUIRE(res.status == 404U);
+    REQUIRE(res.cache_control == "no-store");
+    REQUIRE(nlohmann::json::parse(res.body).at("code") == "NotFound");
+  }
+
+  const auto api = get("/api/v1/status");
+  REQUIRE(api.status == 401U);
+  REQUIRE(api.cache_control == "no-store");
+  REQUIRE(api.content_type_options == "nosniff");
+
+  ClientHttpRequest evil_origin;
+  evil_origin.target = "/assets/app.js";
+  evil_origin.origin = "https://evil.example";
+  REQUIRE(send_plain_http(port, evil_origin).status == 403U);
+  ClientHttpRequest evil_host;
+  evil_host.target = "/";
+  evil_host.host = "evil.example";
+  REQUIRE(send_plain_http(port, evil_host).status == 403U);
 }
 
 TEST_CASE(
@@ -1367,11 +1617,24 @@ TEST_CASE(
   ClientHttpRequest cap_req;
   cap_req.method = http::verb::post;
   cap_req.target = "/api/v1/capture";
-  cap_req.body = R"({"persist":false,"num_samples":1024})";
+  cap_req.body = R"({"persist":false,"num_samples":1024,"source":"ui"})";
   const auto cap_res = send_plain_http(port, cap_req);
   REQUIRE(cap_res.status == 200U);
   const std::string cap_id =
       nlohmann::json::parse(cap_res.body).at("capture_id").get<std::string>();
+
+  ClientHttpRequest analyze_req;
+  analyze_req.method = http::verb::post;
+  analyze_req.target = "/api/v1/analyze";
+  analyze_req.body = R"({"capture_id":")" + cap_id +
+                     R"(","plugin":"basic_voltage","source":"agent"})";
+  const auto analyze_res = send_plain_http(port, analyze_req);
+  const bool has_plugins = analyze_res.status == 200U;
+  analyze_req.body = R"({"capture_id":")" + cap_id +
+                     R"(","plugin":"basic_voltage","source":"robot"})";
+  REQUIRE(send_plain_http(port, analyze_req).status == 400U);
+  cap_req.body = R"({"source":1})";
+  REQUIRE(send_plain_http(port, cap_req).status == 400U);
 
   ClientHttpRequest slice_req;
   slice_req.target = "/api/v1/captures/" + cap_id +
@@ -1395,15 +1658,35 @@ TEST_CASE(
   bool saw_capture_ready = false;
   bool saw_inspection = false;
   bool saw_config_changed = false;
-  for (int i = 0;
-       i < 12 && !(saw_capture_ready && saw_inspection && saw_config_changed);
+  bool saw_analysis = !has_plugins;  // The minimal preset has none.
+  const auto check_event = [](const nlohmann::json& event,
+                              const std::string& definition) {
+    scope_lab::test_support::SchemaChecker checker;
+    const auto problems =
+        checker.check(event, "ws_events.schema.json", definition);
+    CAPTURE(event, problems);
+    REQUIRE(problems.empty());
+  };
+  for (int i = 0; i < 12 && !(saw_capture_ready && saw_inspection &&
+                              saw_config_changed && saw_analysis);
        ++i) {
     ws.read(buf);
     const auto j = nlohmann::json::parse(beast::buffers_to_string(buf.data()));
     buf.consume(buf.size());
     const std::string type = j.at("type").get<std::string>();
     if (type == "capture.ready") {
+      check_event(j, "WsCaptureReadyEvent");
+      REQUIRE(j.at("payload").at("temporary") == true);
+      REQUIRE(j.at("payload").at("source") == "ui");
       saw_capture_ready = true;
+    } else if (type == "analysis.completed") {
+      check_event(j, "WsAnalysisCompletedEvent");
+      const auto& payload = j.at("payload");
+      REQUIRE(payload.at("source") == "agent");
+      REQUIRE(payload.at("channels") == nlohmann::json::array({"A"}));
+      REQUIRE(payload.at("t_start_ns").get<std::int64_t>() < 0);
+      REQUIRE(payload.at("t_end_ns").get<std::int64_t>() > 0);
+      saw_analysis = true;
     } else if (type == "agent.inspection_recorded") {
       saw_inspection = true;
     } else if (type == "config.changed") {
@@ -1413,6 +1696,7 @@ TEST_CASE(
   REQUIRE(saw_capture_ready);
   REQUIRE(saw_inspection);
   REQUIRE(saw_config_changed);
+  REQUIRE(saw_analysis);
 
   // Verify hot-reloaded max_request_body_bytes = 1024 is now enforced live
   ClientHttpRequest big_req;
@@ -1596,6 +1880,196 @@ TEST_CASE(
     beast::error_code close_ec;
     ws.close(websocket::close_code::normal, close_ec);
   }
+}
+
+TEST_CASE("Accepted TCP connections have TCP_NODELAY set",
+          "[security][transport]") {
+  const bool tls = GENERATE(false, true);
+  CAPTURE(tls);
+
+  FiveSystemFixture fx;
+  nlohmann::json overrides{
+      {"mode", "local"}, {"bind_host", "127.0.0.1"}, {"http_port", 0}};
+  if (tls) {
+    const auto certs =
+        scope_lab::test_support::generate_ephemeral_self_signed_cert(
+            fx.tmp.root());
+    overrides["tls_enabled"] = true;
+    overrides["tls_cert_path"] = certs.cert_path.string();
+    overrides["tls_key_path"] = certs.key_path.string();
+  }
+  fx.start_transport(make_tx_opts(overrides));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+
+  asio::io_context ioc;
+  ssl::context ctx(ssl::context::tls_client);
+  ctx.set_verify_mode(ssl::verify_none);
+  ssl::stream<tcp::socket> stream(ioc, ctx);
+  stream.lowest_layer().connect(
+      tcp::endpoint(asio::ip::address_v4::loopback(), port));
+  if (tls) {
+    stream.handshake(ssl::stream_base::client);
+    keep_alive_status_request(stream);
+  } else {
+    keep_alive_status_request(stream.next_layer());
+  }
+
+  const auto nodelay = accepted_socket_nodelay(
+      port, stream.lowest_layer().local_endpoint().port());
+  REQUIRE(nodelay == std::optional<bool>(true));
+}
+
+TEST_CASE("WebSocket ping is answered with pong to that client only",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(make_tx_opts(
+      {{"mode", "local"}, {"bind_host", "127.0.0.1"}, {"http_port", 0}}));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+
+  asio::io_context ioc;
+  websocket::stream<tcp::socket> first(ioc);
+  websocket::stream<tcp::socket> second(ioc);
+  connect_ws(first, port);
+  connect_ws(second, port);
+
+  const auto ping = [](websocket::stream<tcp::socket>& ws,
+                       std::uint64_t client_ts_ms) {
+    ws.write(asio::buffer(nlohmann::json{
+        {"type", "ping"},
+        {"client_ts_ms",
+         client_ts_ms}}.dump()));
+  };
+  const auto next_pong = [](websocket::stream<tcp::socket>& ws) {
+    for (;;) {
+      auto event = read_ws_json(ws);
+      if (event.at("type") == "pong" || event.at("type") == "error") {
+        return event;
+      }
+    }
+  };
+
+  ping(first, 1798000000123U);
+  const auto pong = next_pong(first);
+  require_schema(pong, "ws_events.schema.json", "WsPongEvent");
+  REQUIRE(pong.at("source") == "transport");
+  REQUIRE(pong.at("payload").at("client_ts_ms") == 1798000000123U);
+
+  // Had the first pong gone to everyone, it would be queued ahead of this one.
+  ping(second, 0U);
+  REQUIRE(next_pong(second).at("payload").at("client_ts_ms") == 0U);
+
+  beast::error_code close_ec;
+  first.close(websocket::close_code::normal, close_ec);
+  second.close(websocket::close_code::normal, close_ec);
+}
+
+TEST_CASE("A ping flood from a client that does not read stays bounded",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(make_tx_opts(
+      {{"mode", "local"}, {"bind_host", "127.0.0.1"}, {"http_port", 0}}));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+
+  asio::io_context ioc;
+  websocket::stream<tcp::socket> ws(ioc);
+  ws.next_layer().open(tcp::v4());
+  ws.next_layer().set_option(asio::socket_base::receive_buffer_size(4096));
+  connect_ws(ws, port);
+
+  const auto dropped = [&] {
+    const auto snapshot = fx.transport_sys->status_snapshot();
+    return snapshot.clients.empty() ? std::uint64_t{0}
+                                    : snapshot.clients.front().frames_dropped;
+  };
+  // Ping without reading until the server has to drop answers. How soon that is
+  // depends on the size of the kernel's socket buffers.
+  std::uint64_t sent = 0;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (dropped() == 0U && std::chrono::steady_clock::now() < deadline) {
+    for (int i = 0; i < 1000; ++i) {
+      ws.write(asio::buffer(R"({"type":"ping","client_ts_ms":)" +
+                            std::to_string(sent++) + "}"));
+    }
+  }
+  REQUIRE(dropped() > 0U);
+
+  // The queue drops the oldest answers, so the last one always arrives.
+  std::uint64_t pongs = 0;
+  for (;;) {
+    const auto event = read_ws_json(ws);
+    REQUIRE(event.at("type") == "pong");
+    ++pongs;
+    if (event.at("payload").at("client_ts_ms") == sent - 1U) {
+      break;
+    }
+  }
+  REQUIRE(pongs < sent);
+
+  beast::error_code close_ec;
+  ws.close(websocket::close_code::normal, close_ec);
+}
+
+TEST_CASE("Unknown keys in ui.json reach the API and connected clients",
+          "[security][transport]") {
+  FiveSystemFixture fx;
+  fx.start_transport(make_tx_opts(
+      {{"mode", "local"}, {"bind_host", "127.0.0.1"}, {"http_port", 0}}));
+  const std::uint16_t port = fx.transport_sys->endpoint_info().bound_http_port;
+
+  asio::io_context ioc;
+  websocket::stream<tcp::socket> ws(ioc);
+  connect_ws(ws, port);
+
+  const auto unknown_keys = [port] {
+    ClientHttpRequest req;
+    req.target = "/api/v1/ui-config";
+    const auto res = send_plain_http(port, req);
+    REQUIRE(res.status == 200U);
+    const auto body = nlohmann::json::parse(res.body);
+    require_schema(body, "api.schema.json", "UiConfigResponse");
+    return body.at("unknown_keys");
+  };
+  REQUIRE(unknown_keys() == nlohmann::json::array());
+
+  const std::filesystem::path ui_cfg_path = fx.tmp.root() / "config/ui.json";
+  const auto original = nlohmann::json::parse(std::ifstream(ui_cfg_path));
+  // Saves ui.json, then returns how many config.changed events arrived before
+  // the capture.ready of a capture requested afterwards.
+  const auto save = [&](const nlohmann::json& doc) {
+    const auto staged = fx.tmp.root() / "ui.json.new";
+    std::ofstream(staged) << doc.dump(2) << '\n';
+    std::filesystem::rename(staged, ui_cfg_path);
+    (void)fx.config_sys.poll_watched_files();
+    ClientHttpRequest capture;
+    capture.method = http::verb::post;
+    capture.target = "/api/v1/capture";
+    capture.body = R"({"persist":false,"num_samples":512})";
+    REQUIRE(send_plain_http(port, capture).status == 200U);
+    int changed = 0;
+    for (;;) {
+      const auto event = read_ws_json(ws);
+      if (event.at("type") == "capture.ready") {
+        return changed;
+      }
+      if (event.at("type") == "config.changed") {
+        require_schema(event, "ws_events.schema.json", "WsConfigChangedEvent");
+        REQUIRE(event.at("payload").at("target") == "ui");
+        REQUIRE(event.at("payload").at("diffs") == nlohmann::json::array());
+        ++changed;
+      }
+    }
+  };
+
+  auto edited = original;
+  edited["not_a_ui_key"] = true;
+  REQUIRE(save(edited) == 1);
+  REQUIRE(unknown_keys() == nlohmann::json::array({"not_a_ui_key"}));
+  REQUIRE(save(original) == 1);
+  REQUIRE(unknown_keys() == nlohmann::json::array());
+
+  beast::error_code close_ec;
+  ws.close(websocket::close_code::normal, close_ec);
 }
 
 TEST_CASE(
@@ -1910,29 +2384,27 @@ TEST_CASE("Security 14: Concurrent WS upgrade + BeastServer::stop() stress",
 
     std::atomic<bool> go{false};
     std::atomic<int> attempted{0};
-    std::atomic<int> expected_errors{0};
     constexpr int kClients = 8;
     std::vector<std::thread> threads;
     threads.reserve(kClients);
     for (int i = 0; i < kClients; ++i) {
-      threads.emplace_back([port, &go, &attempted, &expected_errors]() {
+      threads.emplace_back([port, &go, &attempted]() {
         while (!go.load(std::memory_order_acquire)) {
           std::this_thread::yield();
         }
         attempted.fetch_add(1, std::memory_order_release);
-        try {
-          asio::io_context ioc;
-          websocket::stream<tcp::socket> ws(ioc);
-          ws.next_layer().connect(
-              tcp::endpoint(asio::ip::address_v4::loopback(), port));
-          ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream");
+        // Any step may fail: BeastServer::stop() closes sockets mid-upgrade.
+        beast::error_code ec;
+        asio::io_context ioc;
+        websocket::stream<tcp::socket> ws(ioc);
+        if (!ws.next_layer().connect(
+                tcp::endpoint(asio::ip::address_v4::loopback(), port), ec)) {
+          ws.handshake("127.0.0.1:" + std::to_string(port), "/ws/stream", ec);
+        }
+        if (!ec) {
           beast::flat_buffer buf;
-          beast::error_code ec;
           ws.read(buf, ec);
           ws.close(websocket::close_code::normal, ec);
-        } catch (...) {
-          // Expected when BeastServer::stop() closes sockets mid-upgrade.
-          expected_errors.fetch_add(1, std::memory_order_relaxed);
         }
       });
     }

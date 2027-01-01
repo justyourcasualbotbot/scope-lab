@@ -19,6 +19,7 @@ export type WsEventType =
   | "config.changed"
   | "config.requires_restart"
   | "config.rejected"
+  | "pong"
   | "error";
 /**
  * Discriminated union of all JSON text events sent from scoped over /ws/stream.
@@ -41,6 +42,7 @@ export type WsServerEvent =
   | WsConfigChangedEvent
   | WsConfigRequiresRestartEvent
   | WsConfigRejectedEvent
+  | WsPongEvent
   | WsErrorEvent;
 export type TransportMode = "local" | "lan" | "relay_client";
 export type HardwareState =
@@ -60,6 +62,10 @@ export type TriggerMode = "auto" | "normal" | "single" | "none";
 export type TriggerSource = "A" | "B" | "C" | "D" | "EXT" | "PORT0" | "PORT1";
 export type TriggerDirection = "rising" | "falling" | "either";
 export type ControlMode = "observe" | "manual";
+/**
+ * Who made the request, as declared by the client: ui (browser) or agent (scope-cli and scripts). A label only, never used for access control. Absent when unknown.
+ */
+export type RequestSource = "ui" | "agent";
 /**
  * Unified deduplicated set of all backend wire error codes across systems.
  */
@@ -222,6 +228,9 @@ export interface ChannelConfig {
   channel: AnalogChannelId;
   enabled: boolean;
   coupling: Coupling;
+  /**
+   * Range at the oscilloscope input. The probe tip can measure probe_attenuation times as much.
+   */
   range_mv: number;
   offset_v: number;
   probe_attenuation: ProbeAttenuation;
@@ -236,6 +245,9 @@ export interface TriggerConfig {
   mode: TriggerMode;
   source: TriggerSource;
   direction: TriggerDirection;
+  /**
+   * Trigger level in volts at the probe tip, like all measured voltages. The driver divides it by probe_attenuation.
+   */
   threshold_v: number;
   auto_trigger_ms: number;
   digital_pin?: number;
@@ -333,6 +345,11 @@ export interface WsCaptureReadyPayload {
   analog_stats: AnalogChannelStats[];
   digital_summary: DigitalPortSummary[];
   persisted: boolean;
+  /**
+   * true when the capture exists only in memory and will not be saved to disk.
+   */
+  temporary: boolean;
+  source?: RequestSource;
 }
 export interface SampleMetadata {
   capture_id: string;
@@ -406,6 +423,10 @@ export interface WsCaptureFailedEvent {
  */
 export interface WsCaptureFailedPayload {
   request_id?: string;
+  /**
+   * Present when the capture itself succeeded but could not be saved (PersistenceFailed). It stays in memory only.
+   */
+  capture_id?: string;
   error: ApiError;
 }
 /**
@@ -463,6 +484,19 @@ export interface WsAnalysisCompletedPayload {
   kind: PluginKind;
   duration_us: number;
   packet_count?: number;
+  /**
+   * Start of the analysed window in nanoseconds relative to the trigger.
+   */
+  t_start_ns?: number;
+  /**
+   * End of the analysed window in nanoseconds relative to the trigger.
+   */
+  t_end_ns?: number;
+  /**
+   * Analog channels and digital pins or ports the plugin was asked to use.
+   */
+  channels?: string[];
+  source?: RequestSource;
 }
 /**
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema
@@ -528,6 +562,29 @@ export interface WsConfigRejectedPayload {
   target: ConfigTarget;
   field_path: string;
   reason: string;
+}
+/**
+ * Answer to a client ping, sent only to that client.
+ *
+ * This interface was referenced by `WsWireCatalog`'s JSON-Schema
+ * via the `definition` "WsPongEvent".
+ */
+export interface WsPongEvent {
+  type: "pong";
+  source: string;
+  timestamp_ns: number;
+  correlation_id: string;
+  payload: WsPongPayload;
+}
+/**
+ * This interface was referenced by `WsWireCatalog`'s JSON-Schema
+ * via the `definition` "WsPongPayload".
+ */
+export interface WsPongPayload {
+  /**
+   * Copied from the ping that this answers.
+   */
+  client_ts_ms: number;
 }
 /**
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema

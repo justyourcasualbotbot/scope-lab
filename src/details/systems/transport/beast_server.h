@@ -13,6 +13,7 @@
 
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/auth_middleware.h"
+#include "details/systems/transport/connection_limits.h"
 
 namespace ws::details::transport {
 
@@ -25,11 +26,13 @@ struct BeastServerConfig {
   bool tls_enabled = false;
   std::string tls_cert_path;
   std::string tls_key_path;
+  bool behind_tls_proxy = false;
   std::filesystem::path ui_dist_dir{"ui/dist"};
   std::uint32_t ws_heartbeat_interval_s = 15;
   std::uint32_t ws_heartbeat_timeout_s = 30;
   std::uint64_t max_request_body_bytes = 1048576;
   ClockNowFn clock_now;
+  ConnectionLimits limits;
 };
 
 struct BeastServerCallbacks {
@@ -83,11 +86,16 @@ class BeastServer {
   void update_heartbeat_config(std::uint32_t interval_s,
                                std::uint32_t timeout_s);
   void set_max_request_body_bytes(std::uint64_t max_bytes);
+  // Ends the WebSockets that allowed_cidrs no longer lets in. Call after the
+  // list changed.
+  void close_disallowed_clients();
 
   [[nodiscard]] std::size_t active_ws_client_count() const;
   [[nodiscard]] std::vector<ws::systems::transport::ClientConnectionSummary>
   client_summaries() const;
   [[nodiscard]] std::uint64_t total_http_requests() const noexcept;
+  // TCP connections that count against the limits, WebSockets included.
+  [[nodiscard]] std::size_t open_connections() const;
 
  private:
   struct Impl;

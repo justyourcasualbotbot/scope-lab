@@ -38,8 +38,6 @@ struct SystemConfigEntry {
 struct AppConfigManifest {
   std::string app_name;
   std::string app_version;
-  std::string log_level;
-  std::string data_dir;
   std::filesystem::path user_config_path;
   std::map<std::string, SystemConfigEntry, std::less<>> systems;
 

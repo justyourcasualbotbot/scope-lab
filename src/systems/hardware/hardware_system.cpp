@@ -94,6 +94,14 @@ constexpr std::int64_t kMaxWsGraceS = 300;
       .validator = &validate_non_empty_string,
   });
   schema.add_field(ws::FieldSpec{
+      .key = "mock_motion",
+      .type = ws::ValueType::Bool,
+      .default_value = false,
+      .user_whitelisted = true,
+      .requires_restart = true,
+      .validator = {},
+  });
+  schema.add_field(ws::FieldSpec{
       .key = "profiles_dir",
       .type = ws::ValueType::String,
       .default_value = "config/profiles",
@@ -160,6 +168,9 @@ constexpr std::int64_t kMaxWsGraceS = 300;
   }
   if (const auto v = cfg.get_string("mock_profile"); v.has_value()) {
     out.mock_profile = *v;
+  }
+  if (const auto v = cfg.get_bool("mock_motion"); v.has_value()) {
+    out.mock_motion = *v;
   }
   if (const auto v = cfg.get_string("profiles_dir"); v.has_value()) {
     out.profiles_dir = *v;
@@ -341,6 +352,32 @@ struct HardwareSystem::Impl {
     }
   }
 
+  void publish_renewal(detail::LeaseLock& lock,
+                       ws::CorrelationId correlation_id) const {
+    lock.announce_renewal([&](LeaseStatus lease) {
+      publish_event(
+          LeaseChanged{.lease = std::move(lease), .reason = "renewed"},
+          correlation_id);
+    });
+  }
+
+  // Refuses a change while someone else holds the manual lock, and keeps the
+  // holder's own lease alive.
+  [[nodiscard]] HardwareResult<void> authorize_write(
+      detail::LeaseLock& lock, const std::optional<std::string>& holder_id,
+      ws::CorrelationId correlation_id) const {
+    detail::LeaseExpiryResult expiry;
+    const std::optional<std::string_view> holder_sv =
+        holder_id.has_value() ? std::optional<std::string_view>(*holder_id)
+                              : std::nullopt;
+    auto allowed = lock.check_write_allowed(holder_sv, &expiry);
+    maybe_publish_expiry(expiry, correlation_id);
+    if (allowed.has_value()) {
+      publish_renewal(lock, correlation_id);
+    }
+    return allowed;
+  }
+
   void check_lease_expiry_and_publish() const {
     std::shared_ptr<detail::LeaseLock> lock_ref;
     {
@@ -473,13 +510,7 @@ struct HardwareSystem::Impl {
                         "Hardware is released; call AcquireHardware first"));
     }
 
-    detail::LeaseExpiryResult expiry;
-    const std::optional<std::string_view> holder_sv =
-        req.holder_id.has_value()
-            ? std::optional<std::string_view>(*req.holder_id)
-            : std::nullopt;
-    auto allowed = lock_ref->check_write_allowed(holder_sv, &expiry);
-    maybe_publish_expiry(expiry, correlation_id);
+    auto allowed = authorize_write(*lock_ref, req.holder_id, correlation_id);
     if (!allowed.has_value()) {
       return std::unexpected(std::move(allowed.error()));
     }
@@ -560,13 +591,7 @@ struct HardwareSystem::Impl {
                         "Hardware is released; call AcquireHardware first"));
     }
 
-    detail::LeaseExpiryResult expiry;
-    const std::optional<std::string_view> holder_sv =
-        req.holder_id.has_value()
-            ? std::optional<std::string_view>(*req.holder_id)
-            : std::nullopt;
-    auto allowed = lock_ref->check_write_allowed(holder_sv, &expiry);
-    maybe_publish_expiry(expiry, correlation_id);
+    auto allowed = authorize_write(*lock_ref, req.holder_id, correlation_id);
     if (!allowed.has_value()) {
       return fail(std::move(allowed.error()));
     }
@@ -665,7 +690,9 @@ struct HardwareSystem::Impl {
     auto cap_res = worker_ref->execute_preview_capture(
         req.target, req.num_samples, effective_timeout);
     if (!cap_res.has_value()) {
-      if (cap_res.error().code != HardwareErrorCode::CaptureAborted) {
+      // Live view waiting for its trigger is normal, not an error.
+      if (cap_res.error().code != HardwareErrorCode::CaptureAborted &&
+          cap_res.error().code != HardwareErrorCode::CaptureTimeout) {
         record_recoverable_error(cap_res.error());
       }
       return std::unexpected(std::move(cap_res.error()));
@@ -720,6 +747,8 @@ struct HardwareSystem::Impl {
               .reason = res->change_reason,
           },
           correlation_id);
+    } else {
+      publish_renewal(*lock_ref, correlation_id);
     }
     return LeaseOperationResult{
         .lease = std::move(res->status),
@@ -801,15 +830,21 @@ struct HardwareSystem::Impl {
 
   [[nodiscard]] HardwareResult<HardwareLifecycleResult> handle_release_hardware(
       const ReleaseHardware& req, ws::CorrelationId correlation_id) {
+    std::shared_ptr<detail::LeaseLock> lock_ref;
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     {
       std::scoped_lock lk(state_mutex);
+      lock_ref = lease_lock;
       worker_ref = worker;
     }
     if (!worker_ref) {
       return std::unexpected(
           make_hw_error(HardwareErrorCode::DeviceNotFound,
                         "HardwareWorker is not initialized"));
+    }
+    auto allowed = authorize_write(*lock_ref, req.holder_id, correlation_id);
+    if (!allowed.has_value()) {
+      return std::unexpected(std::move(allowed.error()));
     }
 
     auto res = worker_ref->release_hardware();
@@ -835,10 +870,12 @@ struct HardwareSystem::Impl {
 
   [[nodiscard]] HardwareResult<HardwareLifecycleResult> handle_acquire_hardware(
       const AcquireHardware& req, ws::CorrelationId correlation_id) {
+    std::shared_ptr<detail::LeaseLock> lock_ref;
     std::shared_ptr<detail::HardwareWorker> worker_ref;
     AcquisitionConfig cfg_to_restore;
     {
       std::scoped_lock lk(state_mutex);
+      lock_ref = lease_lock;
       worker_ref = worker;
       cfg_to_restore = active_config;
     }
@@ -846,6 +883,10 @@ struct HardwareSystem::Impl {
       return std::unexpected(
           make_hw_error(HardwareErrorCode::DeviceNotFound,
                         "HardwareWorker is not initialized"));
+    }
+    auto allowed = authorize_write(*lock_ref, req.holder_id, correlation_id);
+    if (!allowed.has_value()) {
+      return std::unexpected(std::move(allowed.error()));
     }
 
     auto res = worker_ref->acquire_hardware(std::move(cfg_to_restore));
@@ -1290,6 +1331,7 @@ auto HardwareSystem::initialize(std::filesystem::path const& config_path,
         detail::MockDriverConfig mock_cfg;
         mock_cfg.variant = next_settings.mock_profile;
         mock_cfg.profiles_dir = profiles_dir;
+        mock_cfg.motion = next_settings.mock_motion;
         driver = std::make_unique<detail::MockDriver>(std::move(mock_cfg));
       } else {
         fail_init(

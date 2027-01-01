@@ -221,6 +221,7 @@ struct TransportSystem::Impl {
         srv->update_heartbeat_config(committed->ws_heartbeat_interval_s,
                                      committed->ws_heartbeat_timeout_s);
         srv->set_max_request_body_bytes(committed->max_request_body_bytes);
+        srv->close_disallowed_clients();
       }
       if (uds != nullptr) {
         uds->set_max_request_body_bytes(committed->max_request_body_bytes);
@@ -849,11 +850,13 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
         .tls_enabled = active_settings.tls_enabled,
         .tls_cert_path = active_settings.tls_cert_path,
         .tls_key_path = active_settings.tls_key_path,
+        .behind_tls_proxy = active_settings.behind_tls_proxy,
         .ui_dist_dir = active_settings.ui_dist_dir,
         .ws_heartbeat_interval_s = active_settings.ws_heartbeat_interval_s,
         .ws_heartbeat_timeout_s = active_settings.ws_heartbeat_timeout_s,
         .max_request_body_bytes = active_settings.max_request_body_bytes,
         .clock_now = impl_->options.clock_now,
+        .limits = {},
     };
     BeastServerCallbacks srv_cbs{
         .on_ws_client_connected =
@@ -884,6 +887,8 @@ auto TransportSystem::start() -> std::expected<void, ws::systems::SystemError> {
         .preferred_uds_path = active_settings.uds_path,
         .uds_mode = active_settings.uds_mode,
         .max_request_body_bytes = active_settings.max_request_body_bytes,
+        .max_connections = ws::details::transport::kMaxUdsConnections,
+        .header_timeout = ws::details::transport::kRequestHeaderTimeout,
     };
     uds = std::make_shared<UdsServer>(*impl_->dispatcher, std::move(uds_cfg));
     if (auto res = uds->start(); !res.has_value()) {

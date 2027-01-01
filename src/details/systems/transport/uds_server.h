@@ -3,12 +3,15 @@
 
 #include <systems/transport/transport_types.h>
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
 
 #include "details/systems/transport/api_dispatcher.h"
+#include "details/systems/transport/connection_limits.h"
 
 namespace ws::details::transport {
 
@@ -16,6 +19,8 @@ struct UdsServerConfig {
   std::filesystem::path preferred_uds_path{"/run/scoped/scoped.sock"};
   std::string uds_mode{"0660"};
   std::uint64_t max_request_body_bytes = 1048576;
+  std::size_t max_connections = kMaxUdsConnections;
+  std::chrono::milliseconds header_timeout = kRequestHeaderTimeout;
 };
 
 // Local Unix Domain Socket (AF_UNIX) HTTP/1.1 server with 0660 POSIX
@@ -40,6 +45,7 @@ class UdsServer {
   [[nodiscard]] bool is_running() const noexcept;
   [[nodiscard]] std::filesystem::path resolved_path() const;
   [[nodiscard]] std::uint64_t total_uds_requests() const noexcept;
+  [[nodiscard]] std::size_t open_connections() const;
   void set_max_request_body_bytes(std::uint64_t max_bytes);
 
  private:

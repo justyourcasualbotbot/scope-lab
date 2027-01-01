@@ -11,8 +11,8 @@ For end-user documentation, see [User Documentation](../user/README.md). For AI 
   - The `scoped` daemon at `build/<preset>/scoped`: `app/main.cpp` uses only `ws::App` from `include/user/user_api.h`, implemented in `src/app/`. After `scripts/build.sh debug`, run `build/debug/scoped --driver mock` from the project root (`--help` lists the flags).
   - The command-line client `build/<preset>/scope-cli` (alias `scope`) from `cli/`. It uses only the wire API and shares no code with the systems. `tests/integration/daemon_cli_e2e_test.cpp` runs both real binaries and checks every reply against `schemas/`.
   - Benchmark binaries: `acquisition_bench` and `ws_encode_bench` (`build/<preset>/bench/`).
-  - Phase 0 `ui/` SolidJS/Vite placeholder scaffold at [`ui/src/shell/bootstrap.tsx`](../../ui/src/shell/bootstrap.tsx).
-- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and live `ui/` views/client/state/Playwright E2E specs.
+  - The browser UI in `ui/`: client, state, plot engine, and app shell with the live view, captures with zoom, cursors and Agent view, settings form, Measure, command palette, and download. `scoped` serves it from `ui/dist`.
+- **Not yet implemented:** `PicoDriver` and Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`).
 - **Minimal 5-system wiring pattern on `ws::Bus`** (what `src/app/app_api.cpp` does; use it directly only in tests and harnesses):
   1. **Startup order:** Construct and initialize/start systems in order: `ConfigSystem` -> `HardwareSystem` -> `AcquisitionSystem` -> `AnalysisSystem` -> `TransportSystem`.
   2. **Tier-1 vs. Tier-2 overrides:** Load `config/app.config.json` (or `config/ci.config.json`) via `ConfigSystem::load_app_config(...)`. Pass Tier-1 system overrides via `*SystemOptions::tier1_overrides_json = config_sys.extract_tier1_overrides("<system>")` at construction, and pass Tier-2 user overrides via `sys.initialize(manifest->systems.at("<system>").config_path, config_sys.extract_system_overrides("<system>"))`.
@@ -135,20 +135,32 @@ scripts/portmap.sh <claim|release|list|get|check>   # host portmap 1.2+ wrapper
 # Browser UI (delegates into cpp23-web when run on host)
 scripts/generate_ui.sh                              # schemas/*.schema.json -> ui/src/types/generated/
 scripts/lint_ui.sh                                  # pin/path hygiene + Biome (format, lint, layer rules) + tsc --noEmit
-scripts/test_ui.sh [e2e]                            # Vitest (L1-L2); `e2e` runs Playwright L3 (no specs under ui/tests/e2e/ yet)
+scripts/test_ui.sh [e2e]                            # Vitest (L1-L2); `e2e` runs Playwright L3; build the debug preset and the UI first
 scripts/build_ui.sh                                 # generate_ui + tsc --noEmit + Vite build -> ui/dist/ (<= 250 KB gzipped JS)
-scripts/dev_ui.sh                                   # portmap claim 20710 + Vite placeholder scaffold (no scoped backend on :20700 yet)
+scripts/dev_ui.sh                                   # portmap claim 20710 + Vite dev server; needs a scoped on :20700 (or SCOPED_PROXY_TARGET)
 
 # Local CI parity (matches .github/workflows/ci.yml)
 scripts/ci.sh [fast|deep]                           # fast (Gates 1-2, default) | deep (full Gate 3 parity)
 ```
+
+## Browser Tests
+
+```bash
+scripts/build.sh debug && scripts/build_ui.sh       # the browser tests use both
+scripts/test_ui.sh e2e [spec]                       # Playwright, Chromium and Firefox, about 4 minutes
+```
+
+- The specs in `ui/tests/e2e/` start their own `scoped` with the simulator, on a free port with their own folder. `SCOPED_BIN` and `SCOPE_CLI_BIN` select other binaries (default `build/debug/`); pass them into the container with `WS_DOCKER_ARGS="-e SCOPED_BIN=..."`.
+- `lan_tls.spec.ts` needs `openssl`, which the container has; it makes its own certificate.
+- Helpers are in `ui/tests/e2e/support/`: `daemon.ts` (start, stop, call the API), `proxy.ts` (TLS proxy, slow connection), `contrast.ts`.
+- Run one at a time (`workers: 1`): frame times are measured.
 
 ## CI Parity (`scripts/ci.sh fast|deep`)
 
 GitHub Actions ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) and local [`scripts/ci.sh`](../../scripts/ci.sh) run the exact same canonical commands inside `cpp23-web`:
 
 - **Fast Gate (`scripts/ci.sh fast`, default — every push & PR):** `scripts/lint.sh`, `scripts/build.sh debug`, `scripts/build.sh minimal`, `scripts/test.sh debug`, `scripts/test.sh minimal`, `scripts/build.sh dev-asan`, `scripts/test.sh dev-asan`, `scripts/build.sh dev-tsan`, `scripts/test.sh dev-tsan`, `scripts/generate_ui.sh` (deterministic clean-diff check), `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped JS budget), and `scripts/test_ui.sh` (Vitest L1–L2).
-- **Deep Gate (`scripts/ci.sh deep` — PR to `main`, `phase/*` tags, nightly & manual dispatch):** All Fast Gate checks plus `scripts/test.sh clang-tidy` (Clang 21 cross-compile + test pass), `scripts/bench.sh`, C++ integration suite (`tests/integration/`, when present), Playwright L3 E2E (`scripts/test_ui.sh e2e`, when specs exist), and isolated `PORTMAP_HOME` claim/collision/release verification.
+- **Deep Gate (`scripts/ci.sh deep` — PR to `main`, `phase/*` tags, nightly & manual dispatch):** All Fast Gate checks plus `scripts/test.sh clang-tidy` (Clang 21 cross-compile + test pass), `scripts/bench.sh`, C++ integration suite (`tests/integration/`, when present), Playwright L3 E2E (`scripts/test_ui.sh e2e`), and isolated `PORTMAP_HOME` claim/collision/release verification.
 - **Host-Native HIL (`pico-release`):** Runs strictly on the Linux host connected to the physical PicoScope 5444D MSO — never on GitHub-hosted CI.
 
 ## Planning & Architecture Docs Index

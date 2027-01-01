@@ -65,7 +65,10 @@ mkdir -p tmp/sandbox/stage_2_1/certs tmp/sandbox/stage_2_1/portmap_home
   -keyout tmp/sandbox/stage_2_1/certs/server.key \
   -out tmp/sandbox/stage_2_1/certs/server.crt \
   -days 1 -subj "/CN=127.0.0.1" \
-  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1" >/dev/null 2>&1
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1" >/dev/null &&
+  test -s tmp/sandbox/stage_2_1/certs/server.crt &&
+  test -s tmp/sandbox/stage_2_1/certs/server.key &&
+  echo "OK TLS cert + key" || echo "FAIL: TLS certificate generation" >&2
 
 cat <<'EOF' > tmp/sandbox/stage_2_1/CMakeLists.txt
 cmake_minimum_required(VERSION 3.28)
@@ -179,9 +182,13 @@ int main(int argc, char** argv) {
 
   const std::filesystem::path repo_root{SCOPE_LAB_ROOT_DIR};
   const std::filesystem::path cfg_dir = run_dir / "config";
-  const std::filesystem::path data_dir = run_dir / "captures";
+  // Absolute: the daemon resolves a relative data_dir or ui_dist_dir from the
+  // parent of the config directory, not from the working directory.
+  const std::filesystem::path data_dir =
+      std::filesystem::absolute(run_dir) / "captures";
   const std::filesystem::path uds_path = run_dir / "scoped.sock";
-  const std::filesystem::path ui_dir = run_dir / "ui_dist";
+  const std::filesystem::path ui_dir =
+      std::filesystem::absolute(run_dir) / "ui_dist";
   std::filesystem::remove_all(cfg_dir);
   std::filesystem::copy(repo_root / "config", cfg_dir,
                         std::filesystem::copy_options::recursive);
@@ -309,6 +316,10 @@ int main(int argc, char** argv) {
   (void)acquisition_sys.stop();
   (void)hardware_sys.stop();
   (void)config_sys.stop();
+  if (auto r = bus.stop_and_drain(); !r) {
+    std::cerr << "Bus drain failed: " << ws::format_bus_error(r.error()) << '\n';
+    return 1;
+  }
   return 0;
 }
 EOF
@@ -576,7 +587,7 @@ print(\"OK 401 replay rejected:\", e[\"code\"], e[\"severity\"])
 
 ---
 
-## 5. Live `403 ForbiddenOrigin` & `403 ForbiddenCidr` Guardrails
+## 5. Live `403 ForbiddenOrigin` & `allowed_cidrs` Guardrails
 
 ```bash
 "$WS_ROOT/ws-workspaces/cpp23-web/run.sh" '
@@ -601,24 +612,23 @@ print(\"OK 401 replay rejected:\", e[\"code\"], e[\"severity\"])
   test "$CODE_RAW" = "403" && python3 -c "import json; json.load(open(\"$RUN_O/raw.json\", encoding=\"utf-8\"))"
   test "$CODE_ALIVE" = "200" && echo "OK invalid UTF-8 Origin rejected with valid JSON; daemon still serving"
 
-  echo "--- 5.2 Disallowed CIDR (allowed_cidrs=[\"10.0.0.0/8\"]) -> 403 ForbiddenCidr ---"
+  echo "--- 5.2 Disallowed CIDR (allowed_cidrs=[\"10.0.0.0/8\"]) -> closed at once ---"
   RUN_C="tmp/sandbox/stage_2_1/run_cidr"
   rm -rf "$RUN_C" && mkdir -p "$RUN_C"
   ./tmp/sandbox/stage_2_1/build/stage_2_1_harness --mode cidr-deny --run-dir "$RUN_C" >"$RUN_C/daemon.log" 2>&1 &
   DPID=$!
   for _ in $(seq 1 50); do [ -f "$RUN_C/endpoints.json" ] && break; sleep 0.1; done
   PORT="$(python3 -c "import json; print(json.load(open(\"$RUN_C/endpoints.json\"))[\"http_port\"])")"
-  CODE="$(curl -s -o "$RUN_C/cidr.json" -w "%{http_code}" "http://127.0.0.1:$PORT/api/v1/status")"
+  CODE="$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/api/v1/status")" || true
   kill -TERM "$DPID" 2>/dev/null || true; wait "$DPID" 2>/dev/null || true
-  test "$CODE" = "403"
-  grep -q "\"code\":\"ForbiddenCidr\"" "$RUN_C/cidr.json" && echo "OK 403 ForbiddenCidr"
+  test "$CODE" = "000" && grep -q "allowed_cidrs" "$RUN_C/daemon.log" && echo "OK closed without an answer, reason in the log"
 '
 ```
 
 **Expected outcomes:**
 - [ ] Request with `Origin: https://evil.example` returns HTTP `403` (`code: "ForbiddenOrigin"`).
 - [ ] A WebSocket upgrade whose `Origin` contains the invalid byte `0xFF` returns `403` with a valid JSON body, and the daemon keeps serving `/api/v1/status`.
-- [ ] Request from loopback `127.0.0.1` against `allowed_cidrs: ["10.0.0.0/8"]` returns HTTP `403` (`code: "ForbiddenCidr"`).
+- [ ] Request from loopback `127.0.0.1` against `allowed_cidrs: ["10.0.0.0/8"]` gets no answer (`curl` prints `000`), and `daemon.log` names `allowed_cidrs`.
 
 ---
 

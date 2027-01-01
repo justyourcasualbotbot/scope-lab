@@ -5,6 +5,7 @@
 #include <systems/hardware/hardware_types.h>
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -75,6 +76,12 @@ class LeaseLock {
       std::optional<std::string_view> holder_id,
       LeaseExpiryResult* expired_out = nullptr);
 
+  // Calls publish with the current lease if its end moved by at least 1 s since
+  // the last announcement, so constant activity announces once per second.
+  // publish runs under the lock: a release that follows is published later.
+  // It must not call back into this object.
+  void announce_renewal(const std::function<void(LeaseStatus)>& publish);
+
   // Checks clock_now() against expires_at_ns and reverts Manual -> Observe if
   // expired.
   [[nodiscard]] LeaseExpiryResult evaluate_expiry();
@@ -105,6 +112,7 @@ class LeaseLock {
   // Monotonic (clock_now_) values; only LeaseStatus carries Unix time.
   std::uint64_t acquired_at_ns_ = 0;
   std::uint64_t expires_at_ns_ = 0;
+  std::uint64_t announced_expires_at_ns_ = 0;
   std::int64_t wall_offset_ns_ = 0;
   bool ws_grace_active_ = false;
 };

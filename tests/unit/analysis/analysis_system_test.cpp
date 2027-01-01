@@ -1206,6 +1206,11 @@ TEST_CASE(
     REQUIRE(evs.back().payload.capture_id == "cap-1");
     REQUIRE(evs.back().payload.plugin == "test_voltage");
     REQUIRE(evs.back().payload.kind == PluginKind::Measurement);
+    // The resolved window of the capture, and no label when none was sent.
+    REQUIRE(evs.back().payload.t_start_ns == -500);
+    REQUIRE(evs.back().payload.t_end_ns == 490);
+    REQUIRE(evs.back().payload.channels == std::vector<std::string>{"A"});
+    REQUIRE_FALSE(evs.back().payload.source.has_value());
   }
 
   // Sub-slice execution [-400, -300] ns => samples [10..20] (11 samples).
@@ -1216,8 +1221,16 @@ TEST_CASE(
                            .params_json = R"({"channel":"A"})",
                            .t_start_ns = -400,
                            .t_end_ns = -300,
+                           .source = ws::RequestSource::Agent,
                        }});
   REQUIRE(sub_ok.has_value());
+  REQUIRE(completed_events.wait_for_count(2U));
+  {
+    const auto evs = completed_events.snapshot();
+    REQUIRE(evs.back().payload.t_start_ns == -400);
+    REQUIRE(evs.back().payload.t_end_ns == -300);
+    REQUIRE(evs.back().payload.source == ws::RequestSource::Agent);
+  }
   const auto sub_json = nlohmann::json::parse(sub_ok->measurements_json);
   REQUIRE(sub_json["slice_start_index"] == 10);
   REQUIRE(sub_json["sample_count"] == 11);

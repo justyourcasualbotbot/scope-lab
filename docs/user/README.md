@@ -6,7 +6,7 @@ Task-oriented guides for embedded firmware engineers installing, configuring, an
 - Looking for compact, token-efficient references for AI coding agents? See [Agent Documentation](../agent/README.md).
 - For the project overview and quick start, return to the [Project README](../../README.md).
 
-> **Status:** `scoped` and `scope-cli` work with simulated hardware. The browser UI and support for the physical oscilloscope are coming soon. Start with the [Overview](getting-started/overview.md).
+> **Status:** `scoped`, `scope-cli` and the browser page work with simulated hardware. Support for the physical oscilloscope is coming soon. Start with the [Overview](getting-started/overview.md).
 >
 > **Note:** Guides marked **Planned — coming soon** below will be published as their corresponding features arrive. Planned file paths are shown in code formatting until available so this index contains zero broken links.
 
@@ -23,9 +23,9 @@ Task-oriented guides for embedded firmware engineers installing, configuring, an
 
 | Guide | Status | Scope |
 |---|---|---|
-| `operation/web-ui-guide.md` | Planned — coming soon | Analog & D0–D15 traces, rulers, `Full Detail / Agent View` ghost overlays, `Observe / Manual` lock, and LAN token sign-in |
+| [`operation/web-ui-guide.md`](operation/web-ui-guide.md) | **Available** | The browser page: signals, zoom and cursors, settings, measurements, Agent view, downloads, phones, keyboard |
 | [`operation/cli-guide.md`](operation/cli-guide.md) | **Available** | Every `scope-cli` subcommand, examples, viewport slicing, and remote `/raw` export |
-| `operation/troubleshooting.md` | Planned — coming soon | Common wire error codes, USB busy recovery, lock timeouts, probe attenuation, and clipping diagnostics |
+| [`operation/troubleshooting.md`](operation/troubleshooting.md) | **Available** | What you see, why, and what to do: connection, sign-in, control, USB, signals, captures |
 
 ## Analysis & Protocol Plugins (`docs/user/plugins/`)
 

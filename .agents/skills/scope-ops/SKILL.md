@@ -13,7 +13,7 @@ whenToUse: When a task needs a real or simulated signal measured, a capture take
 ## Principles
 
 1. **Measure, do not read samples.** `analyze` first, a narrow `slice` second, `export` plus code for anything larger.
-2. **Leave the bench as it is.** Use `capture --set` for one capture. Use `config --set` only when the user wants a lasting change.
+2. **Leave the bench as it is.** Use `capture --set` for one capture. Use `config --set` only when the user wants the oscilloscope itself changed; that holds for everyone, until `scoped` restarts.
 3. **Respect people.** Do not use `lock release-admin` or `hardware release` unless asked.
 4. **Never repeat a lost capture blindly.** Repeat it with its `request_id`.
 
@@ -25,7 +25,7 @@ whenToUse: When a task needs a real or simulated signal measured, a capture take
 scope-cli status | jq '{hardware_state, control_mode, driver}'
 ```
 
-Continue when `control_mode` is `observe` and `hardware_state` is `idle` or `previewing` (someone watches the live signal; captures still work). `driver: "mock"` means simulated signals: say so in your answer. On exit code `3`, load [references/ssh-tunnels.md](references/ssh-tunnels.md).
+Continue when `control_mode` is `observe` and `hardware_state` is `idle` or `previewing` (someone watches the live signal; captures still work). `driver: "mock"` means simulated signals: say so in your answer. They can change slightly between captures (the `mock_motion` setting). On exit code `3`, load [references/ssh-tunnels.md](references/ssh-tunnels.md).
 
 ### 2. Capture
 
@@ -40,7 +40,7 @@ jq '.analog_stats' capture.json
 - `clipped: true`: the voltages are wrong. Raise `range_mv` and repeat.
 - Duration is `samples / sample_rate_hz`. Cover at least two periods of the signal, with 20 or more samples per period. For an unknown signal start as above (20000 samples at 10 MS/s are 2 ms); if `frequency_hz` is `null`, capture longer.
 - Set `trigger.threshold_v` near the middle of the signal; 1.6 V suits 3.3 V logic.
-- `trigger.mode`: `auto` always returns, `normal` or `single` fail with `CaptureTimeout` when nothing triggers.
+- `trigger.mode`: `auto` captures without a trigger after `trigger.auto_trigger_ms` (check `trigger_fired`), if that is shorter than the wait; `normal` or `single` fail with `CaptureTimeout` when nothing triggers.
 - Settings and allowed values: `scope-cli config`, `scope-cli capabilities`.
 
 ### 3. Measure

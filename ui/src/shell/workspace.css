@@ -1,0 +1,189 @@
+/*
+ * Places the zones. One structure for every display class: only the grid changes, so the plot, the
+ * open tab, and the focus survive resizing and rotating.
+ */
+
+/*
+ * Only the workspace itself uses this. An inherited one would make the browser work out the style
+ * of every element again on each move of the seam.
+ */
+@property --inspector-size {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.scope-workspace {
+  container: workspace / inline-size;
+  position: relative;
+  display: grid;
+  grid-template:
+    "banners banners banners" auto
+    "top top top" auto
+    "main seam inspector" minmax(0, 1fr)
+    "main seam bar" auto
+    / minmax(0, 1fr) auto var(--inspector-size);
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  overflow: hidden;
+  background: var(--scope-bg-canvas);
+}
+
+.scope-banners {
+  grid-area: banners;
+}
+
+.scope-top {
+  grid-area: top;
+}
+
+.scope-main {
+  display: flex;
+  flex-direction: column;
+  grid-area: main;
+  min-width: 0;
+  min-height: 0;
+}
+
+.scope-seam {
+  grid-area: seam;
+}
+
+.scope-inspector {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  grid-area: inspector;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Zone E, below the inspector, with no line between them. */
+.scope-unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  grid-area: bar;
+  gap: 4px var(--scope-control-gap);
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  padding: 8px 16px 10px 20px;
+  background: var(--scope-bg-canvas);
+}
+
+/* Without the side inspector its column has no width: the bar goes under the plot. */
+.scope-workspace[data-inspector-hidden] {
+  grid-template-areas:
+    "banners banners banners"
+    "top top top"
+    "main seam inspector"
+    "bar seam inspector";
+}
+
+/*
+ * Just above the row with Discard and Apply, so that a message never covers them. Without changes
+ * that row has no height, and the message sits at the bottom of the window.
+ */
+.scope-toasts {
+  position: absolute;
+  grid-area: bar;
+  right: 16px;
+  bottom: 100%;
+  max-width: calc(100% - 32px);
+  margin-bottom: 16px;
+}
+
+.scope-plot-box {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 12px 14px 0;
+  overflow: hidden;
+  background: var(--scope-plot-bg);
+  border: 1px solid var(--scope-border-subtle);
+  border-radius: var(--scope-radius-control);
+}
+
+/*
+ * Stacked: the inspector is below, as high as `stacked_height.ts` says: it gives way before the
+ * plot does. The zone above scrolls if even that is not enough, as under tall banners.
+ */
+.scope-workspace:is([data-class="3b"], [data-class="4"]) {
+  grid-template:
+    "banners" auto
+    "top" auto
+    "main" minmax(0, 1fr)
+    "seam" auto
+    "inspector" var(--inspector-size)
+    "bar" auto
+    / minmax(0, 1fr);
+}
+
+.scope-workspace:is([data-class="3b"], [data-class="4"]) > .scope-main {
+  overflow-y: auto;
+}
+
+.scope-workspace:is([data-class="3b"], [data-class="4"]) .scope-plot-box {
+  min-height: 122px;
+}
+
+/* Drawer: the inspector lies over the plot, below the banners and the top bar. */
+.scope-workspace:is([data-class="3a"], [data-class="5"]) {
+  grid-template:
+    "banners" auto
+    "top" auto
+    "main" minmax(0, 1fr)
+    "bar" auto
+    / minmax(0, 1fr);
+}
+
+.scope-workspace:is([data-class="3a"], [data-class="5"]) > .scope-inspector {
+  grid-area: main;
+  justify-self: end;
+  /* Above the plot and the view bar, below the menu of the top bar. */
+  z-index: 5;
+  /* Wide enough for all the tabs beside the close button. */
+  width: min(420px, 100%);
+  background: var(--scope-bg-canvas);
+  border-left: 3px solid var(--scope-seam);
+}
+
+/* Phones: the plot comes first, then the readings, then the view bar. */
+.scope-workspace[data-class="4"] .scope-main > [aria-label="Readings"] {
+  order: 1;
+}
+
+.scope-workspace[data-class="4"] .scope-main > [aria-label="View"] {
+  order: 2;
+}
+
+/* Phones are short of height. */
+.scope-workspace[data-class="4"] .scope-unsaved {
+  padding: 4px 8px 6px 12px;
+}
+
+.scope-workspace[data-class="5"] .scope-plot-box {
+  margin: 0;
+  border-width: 0;
+  border-radius: 0;
+}
+
+.scope-workspace[data-class="4"] .scope-plot-box {
+  margin: 6px 8px 0;
+}
+
+/*
+ * The touch area of the seam's pill reaches up, more so while the panel is hidden. On a phone only
+ * the time per division lies there, so it needs no room.
+ */
+.scope-workspace[data-class="3b"] .scope-main:has(+ .scope-seam) > [aria-label="View"] {
+  padding-bottom: calc(var(--scope-control-size) - 20px);
+}
+
+.scope-workspace[data-class="3b"]
+  .scope-main:has(+ .scope-seam[data-collapsed="true"])
+  > [aria-label="View"] {
+  padding-bottom: var(--scope-control-size);
+}

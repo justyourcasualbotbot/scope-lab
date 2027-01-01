@@ -323,7 +323,8 @@ MappedApiError map_hardware_error(const HardwareError& err) {
       severity = ApiErrorSeverity::Recoverable;
       break;
     case HardwareErrorCode::CaptureTimeout:
-      status = 408;
+      // Not 408: browsers send a request again on 408, arming a new capture.
+      status = 504;
       severity = ApiErrorSeverity::Recoverable;
       break;
     case HardwareErrorCode::CaptureAborted:

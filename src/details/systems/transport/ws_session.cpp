@@ -1,6 +1,7 @@
 #include "details/systems/transport/ws_session.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <boost/asio/bind_executor.hpp>
 #include <boost/asio/buffer.hpp>
@@ -10,12 +11,14 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/ssl.hpp>
 #include <boost/beast/websocket.hpp>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,6 +26,7 @@
 
 #include "details/common/json_helpers.h"
 #include "details/systems/transport/api_error_mapper.h"
+#include "details/systems/transport/preview_window.h"
 #include "details/systems/transport/ws_event_bridge.h"
 
 namespace ws::details::transport {
@@ -121,7 +125,8 @@ class WsSessionImpl final
         ++frames_dropped_;
       }
       pending_preview_ = std::move(frame);
-      if (!write_in_flight_) {
+      // Otherwise it waits here until a pong opens the window.
+      if (!write_in_flight_ && preview_window_.may_send(steady_now())) {
         write_in_flight_ = true;
         should_schedule = true;
       }
@@ -182,6 +187,25 @@ class WsSessionImpl final
     last_pong_ns_ = current_wall_timestamp_ns();
   }
 
+  void on_pong(std::string_view payload) {
+    bool should_schedule = false;
+    {
+      std::scoped_lock lk(queue_mutex_);
+      const auto now = steady_now();
+      last_pong_steady_ = now;
+      last_pong_ns_ = current_wall_timestamp_ns();
+      preview_window_.on_pong(payload, now);
+      if (!stopped_ && !write_in_flight_ && pending_preview_ != nullptr &&
+          preview_window_.may_send(now)) {
+        write_in_flight_ = true;
+        should_schedule = true;
+      }
+    }
+    if (should_schedule) {
+      schedule_write();
+    }
+  }
+
   void do_accept(const http::request<http::string_body>& upgrade_req) {
     if (closing_.load(std::memory_order_acquire)) {
       do_close("shutdown");
@@ -202,12 +226,15 @@ class WsSessionImpl final
 
     std::weak_ptr<WsSessionImpl> weak = this->weak_from_this();
     ws_.control_callback([weak = std::move(weak)](websocket::frame_type kind,
-                                                  beast::string_view) {
-      if (kind == websocket::frame_type::pong ||
-          kind == websocket::frame_type::ping) {
-        if (auto locked = weak.lock()) {
-          locked->record_peer_activity();
-        }
+                                                  beast::string_view payload) {
+      auto locked = weak.lock();
+      if (locked == nullptr || kind == websocket::frame_type::close) {
+        return;
+      }
+      if (kind == websocket::frame_type::pong) {
+        locked->on_pong(payload);
+      } else {
+        locked->record_peer_activity();
       }
     });
 
@@ -353,8 +380,9 @@ class WsSessionImpl final
       return;
     }
 
-    if (parsed->kind == WsClientMessageKind::Subscribe &&
-        parsed->preview_enabled.has_value()) {
+    if (parsed->kind == WsClientMessageKind::Ping) {
+      enqueue_pong(parsed->client_ts_ms);
+    } else if (parsed->preview_enabled.has_value()) {
       set_preview_enabled(*parsed->preview_enabled);
     }
 
@@ -375,6 +403,14 @@ class WsSessionImpl final
     if (callbacks_.on_preview_wanted) {
       callbacks_.on_preview_wanted(enabled);
     }
+  }
+
+  // Uses the bounded text queue, so a ping flood cannot grow memory.
+  void enqueue_pong(std::uint64_t client_ts_ms) {
+    enqueue_text_event(std::make_shared<const std::string>(
+        ws::details::common::dump_json_utf8_safe(build_ws_pong_event(
+            client_ts_ms, format_bus_correlation_id(0U, "pong"),
+            current_wall_timestamp_ns()))));
   }
 
   void enqueue_ws_bad_request(std::string message) {
@@ -401,7 +437,7 @@ class WsSessionImpl final
       return;
     }
 
-    bool send_ping = false;
+    std::optional<std::uint64_t> ping_number;
     std::shared_ptr<const std::string> next_text;
     std::shared_ptr<const std::vector<std::byte>> next_preview;
 
@@ -413,16 +449,19 @@ class WsSessionImpl final
       }
       if (ping_pending_) {
         ping_pending_ = false;
-        send_ping = true;
+        ping_number = preview_window_.last_sent();
       } else {
         const bool has_text = !text_queue_.empty();
-        const bool has_preview = (pending_preview_ != nullptr);
+        const auto now = steady_now();
+        const bool has_preview =
+            pending_preview_ != nullptr && preview_window_.may_send(now);
         if (has_text && (!has_preview || prefer_text_next_)) {
           next_text = std::move(text_queue_.front());
           text_queue_.pop_front();
           prefer_text_next_ = false;
         } else if (has_preview) {
           next_preview = std::move(pending_preview_);
+          preview_window_.on_sent(now);
           prefer_text_next_ = true;
         } else {
           write_in_flight_ = false;
@@ -432,8 +471,13 @@ class WsSessionImpl final
     }
 
     auto self = this->shared_from_this();
-    if (send_ping) {
-      ws_.async_ping(websocket::ping_data{},
+    if (ping_number.has_value()) {
+      // Heartbeat pings carry the number too: a client may answer only the
+      // newest of several pings.
+      std::array<char, 20> digits{};
+      const auto end = std::to_chars(
+          digits.data(), digits.data() + digits.size(), *ping_number);
+      ws_.async_ping(websocket::ping_data(digits.data(), end.ptr),
                      [self = std::move(self)](beast::error_code ec) {
                        self->on_write_done(ec, false);
                      });
@@ -461,6 +505,7 @@ class WsSessionImpl final
   }
 
   void on_write_done(beast::error_code ec, bool count_frame) {
+    const bool was_preview = active_preview_ != nullptr;
     active_text_.reset();
     active_preview_.reset();
     if (ec) {
@@ -474,6 +519,7 @@ class WsSessionImpl final
     if (count_frame) {
       std::scoped_lock lk(queue_mutex_);
       ++frames_sent_;
+      ping_pending_ = ping_pending_ || was_preview;
     }
     do_write();
   }
@@ -527,6 +573,7 @@ class WsSessionImpl final
   std::uint64_t frames_dropped_ = 0;
   std::deque<std::shared_ptr<const std::string>> text_queue_;
   std::shared_ptr<const std::vector<std::byte>> pending_preview_;
+  PreviewWindow preview_window_;
 
   std::shared_ptr<const std::string> active_text_;
   std::shared_ptr<const std::vector<std::byte>> active_preview_;

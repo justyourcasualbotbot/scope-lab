@@ -55,7 +55,7 @@ scope-cli config \
   --set trigger.source=B --set trigger.threshold_v=1.2
 ```
 
-To save and restore a complete configuration:
+A restart of `scoped` brings back the built-in settings. To save a complete configuration and restore it:
 
 ```bash
 scope-cli config > my-setup.json
@@ -80,11 +80,15 @@ scope-cli capture --set trigger.mode=normal --set trigger.threshold_v=1.5
 | `--request-id ID` | repeating an ID within 5 minutes returns the same capture |
 | `--no-persist` | keep it in memory only |
 
+`scope-cli` marks its captures and analyses as made by an agent (`"source": "agent"`), so that the browser can tell them apart from your own.
+
 The answer holds the `capture_id`, the lowest, highest and mean voltage per channel, and whether the signal was clipped. If `clipped` is `true`, choose a larger range and capture again.
 
-Trigger modes: `auto` captures after a while even without a trigger, `normal` and `single` wait until `--timeout-ms`, `none` captures at once.
+Trigger modes: `normal` and `single` wait for the trigger until `--timeout-ms`, then fail with `CaptureTimeout`. `auto` waits `trigger.auto_trigger_ms` (default 1000) and then captures without one; if that is not shorter than the wait, or is `0`, it fails like `normal`. `none` captures at once. `trigger_fired` in the reply says whether the trigger happened.
 
-To stop a capture that waits for its trigger, start it with an ID of your own and cancel it from another terminal. (The simulated oscilloscope triggers at once, so there is nothing to cancel.)
+In the simulator a level outside the signal never triggers, and nothing is connected to `EXT`.
+
+To stop a capture that waits for its trigger, start it with an ID of your own and cancel it from another terminal.
 
 ```bash
 scope-cli capture --request-id boot-1 --timeout-ms 60000 --set trigger.mode=single
@@ -97,6 +101,8 @@ scope-cli cancel boot-1
 scope-cli captures | jq -r '.captures[].capture_id'
 scope-cli captures cap-1798225017283-1
 ```
+
+`"temporary": true` marks a capture that is only in memory and will not be saved.
 
 ### `analyze`: run a measurement
 
@@ -141,7 +147,7 @@ scope-cli lock status
 scope-cli lock release-admin --reason "left locked overnight"
 ```
 
-While someone holds the manual lock, your captures and changes fail with `ManualLockActive`. `release-admin` takes the lock away; ask the holder first. A script that took the lock through the API passes its `--holder-id` to `capture`, `config` and `cancel`.
+While someone holds the manual lock, your captures and changes fail with `ManualLockActive`. `release-admin` takes the lock away; ask the holder first. A script that took the lock through the API passes its `--holder-id` to `capture`, `config`, `cancel` and `hardware`.
 
 ### `hardware`: use the oscilloscope with other software
 
@@ -149,5 +155,7 @@ While someone holds the manual lock, your captures and changes fail with `Manual
 scope-cli hardware release     # now PicoScope 7 can open it
 scope-cli hardware acquire     # take it back
 ```
+
+While someone else holds the manual lock, both fail with `ManualLockActive`, on the daemon's machine too. An administrator first runs `scope-cli lock release-admin`, then `scope-cli hardware release`.
 
 Meanwhile captures fail with `HardwareReleased`. Saved captures stay available.

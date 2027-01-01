@@ -139,7 +139,7 @@
       ],
       "user_override": true,
       "requires_restart": false,
-      "description": "Addresses that clients use to reach scoped, such as https://bench.lan:20700. Checked against the Host header of every HTTP request and the Origin header of browsers."
+      "description": "Addresses that clients use to reach scoped, such as https://bench.lan:20700. The Host header of every request must name one of these hosts (in 'local' mode also localhost, 127.0.0.1 or ::1, on any port). The page's own address is always accepted as Origin; other origins must be listed here exactly."
     },
     "ws_heartbeat_interval_s": {
       "type": "integer",

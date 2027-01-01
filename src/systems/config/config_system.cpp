@@ -695,8 +695,6 @@ void diff_json_trees_recursive(std::string_view system_name,
   AppConfigManifest manifest;
   manifest.app_name = read_optional_string(app_obj, "name");
   manifest.app_version = read_optional_string(app_obj, "version");
-  manifest.log_level = read_optional_string(app_obj, "log_level");
-  manifest.data_dir = read_optional_string(app_obj, "data_dir");
   const std::string user_cfg = read_optional_string(app_obj, "user_config");
   if (!user_cfg.empty()) {
     manifest.user_config_path =
@@ -936,6 +934,7 @@ struct ConfigSystem::Impl {
     ui_config = std::move(ui_loaded->config);
     ui_snapshot = build_ui_snapshot(ui_config, ui_loaded->degraded,
                                     std::move(ui_loaded->unknown_keys), 1);
+    ui_rejected = false;
     revision = 1;
     initialized = true;
     health = ws::systems::HealthStatus{
@@ -1120,43 +1119,45 @@ struct ConfigSystem::Impl {
       return;
     }
 
-    auto doc_res = ws::load_json(resolved_ui_path);
-    if (!doc_res.has_value()) {
+    const auto reject = [&](const ConfigError& error) {
+      ui_rejected = true;
       out_events.emplace_back(ConfigRejected{
           .target = ConfigTarget::Ui,
           .system = "ui",
-          .field_path = extract_error_field_path("ui", doc_res.error()),
-          .reason = ws::format_config_error(doc_res.error()),
+          .field_path = extract_error_field_path("ui", error),
+          .reason = ws::format_config_error(error),
       });
+    };
+
+    auto doc_res = ws::load_json(resolved_ui_path);
+    if (!doc_res.has_value()) {
+      reject(doc_res.error());
       return;
     }
 
     auto parsed_res = parse_ui_config_doc(ui_schema, *doc_res);
     if (!parsed_res.has_value()) {
-      out_events.emplace_back(ConfigRejected{
-          .target = ConfigTarget::Ui,
-          .system = "ui",
-          .field_path = extract_error_field_path("ui", parsed_res.error()),
-          .reason = ws::format_config_error(parsed_res.error()),
-      });
+      reject(parsed_res.error());
       return;
     }
 
     auto diff_res = ws::diff_configs(ui_config, parsed_res->config, ui_schema);
     if (!diff_res.has_value()) {
-      out_events.emplace_back(ConfigRejected{
-          .target = ConfigTarget::Ui,
-          .system = "ui",
-          .field_path = extract_error_field_path("ui", diff_res.error()),
-          .reason = ws::format_config_error(diff_res.error()),
-      });
+      reject(diff_res.error());
       return;
     }
+    const bool accepted_again = std::exchange(ui_rejected, false);
 
     const bool degraded_changed =
         (parsed_res->degraded != ui_snapshot.degraded) ||
         (parsed_res->unknown_keys != ui_snapshot.unknown_keys);
     if (diff_res->empty() && !degraded_changed) {
+      // Clients were told that the file is refused, so they also have to hear
+      // that it is in order again, although nothing changed.
+      if (accepted_again) {
+        out_events.emplace_back(
+            UiConfigUpdated{.snapshot = ui_snapshot, .diffs = {}});
+      }
       return;
     }
 
@@ -1494,6 +1495,7 @@ struct ConfigSystem::Impl {
   std::filesystem::path resolved_ui_path;
   ws::Config ui_config;
   UiConfigSnapshot ui_snapshot;
+  bool ui_rejected = false;  // The last reload of ui.json was refused.
 
   std::filesystem::path user_config_path;
   nlohmann::json user_doc = nlohmann::json::object();

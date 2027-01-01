@@ -962,6 +962,89 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
   }
 }
 
+TEST_CASE("A capture that cannot be saved is reported after it is ready",
+          "[acquisition][persistence]") {
+  TempDir tmp;
+  const auto not_a_dir = tmp.write_file("blocked", "not a dir");
+  ws::Bus bus;
+  MockHardwareBusResponder mock_hw(bus);
+  AcquisitionSystem acq(bus);
+  REQUIRE(
+      acq.initialize(write_test_acq_config(tmp),
+                     nlohmann::json{{"data_dir", not_a_dir.string()}}.dump())
+          .has_value());
+
+  struct Seen {
+    std::string capture_id;
+    ws::CorrelationId correlation_id = ws::kNoCorrelationId;
+    std::optional<CaptureFailed> failure = std::nullopt;
+  };
+  EventCollector<Seen> seen;
+  auto ep = bus.create_endpoint(
+      ws::EndpointConfig{.name = "save_observer", .queue_capacity = 256});
+  REQUIRE(ep.has_value());
+  auto on_ready = bus.subscribe<CaptureReady>(
+      *ep, [&](const ws::EventEnvelope<CaptureReady>& env) {
+        seen.push({.capture_id = env.payload.summary.capture_id,
+                   .correlation_id = env.meta.correlation_id});
+      });
+  auto on_failed = bus.subscribe<CaptureFailed>(
+      *ep, [&](const ws::EventEnvelope<CaptureFailed>& env) {
+        seen.push({.capture_id = env.payload.capture_id.value_or(""),
+                   .correlation_id = env.meta.correlation_id,
+                   .failure = env.payload});
+      });
+  REQUIRE(on_ready.has_value());
+  REQUIRE(on_failed.has_value());
+  REQUIRE((*ep)->start_worker().has_value());
+  REQUIRE(acq.start().has_value());
+
+  // Repeated because the write can fail before the capture is announced.
+  constexpr std::size_t kCaptures = 20;
+  for (std::size_t i = 0; i < kCaptures; ++i) {
+    CAPTURE(i);
+    RequestCapture req{.persist = true};
+    if (i % 2U == 0U) {
+      req.request_id = "save-" + std::to_string(i);
+    }
+    ws::CommandOptions opts;
+    opts.correlation_id = 1000U + i;
+    const auto submitted =
+        bus.send_request<AcquisitionResult<CaptureSubmission>>(
+            req, std::move(opts), std::chrono::milliseconds{5000});
+    REQUIRE(submitted.has_value());
+    REQUIRE(submitted->has_value());
+    const auto done = (*submitted)->wait_for(std::chrono::milliseconds{5000});
+    REQUIRE(done.has_value());
+    REQUIRE(
+        seen.wait_for_count(2U * (i + 1U), std::chrono::milliseconds{5000}));
+    const auto events = seen.snapshot();
+    REQUIRE(events.size() == 2U * (i + 1U));
+    const auto& ready = events[events.size() - 2U];
+    const auto& failed = events.back();
+    CHECK_FALSE(ready.failure.has_value());
+    CHECK(ready.capture_id == done->capture_id);
+    REQUIRE(failed.failure.has_value());
+    const CaptureFailed failure = failed.failure.value_or(CaptureFailed{});
+    CHECK(failed.capture_id == done->capture_id);
+    CHECK(failed.correlation_id == 1000U + i);
+    CHECK(failure.request_id == req.request_id);
+    CHECK(failure.error.code == AcquisitionErrorCode::PersistenceFailed);
+    CHECK_FALSE(failure.is_upstream_error());
+  }
+
+  // The capture itself succeeded, so a retry gets it instead of a new one.
+  const auto retry = request_capture_sync(
+      bus, RequestCapture{.request_id = "save-18", .persist = true},
+      std::chrono::milliseconds{5000});
+  REQUIRE(retry.has_value());
+  CHECK(retry->deduplicated);
+  CHECK(mock_hw.capture_calls() == kCaptures);
+
+  REQUIRE(acq.stop().has_value());
+  REQUIRE((*ep)->stop_and_drain().has_value());
+}
+
 TEST_CASE(
     "AcquisitionSystem request_id dedup, AgentInspectionRecorded & raw stream",
     "[acquisition][dedup][slice]") {

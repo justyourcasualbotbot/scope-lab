@@ -347,7 +347,7 @@ HttpResponse ApiDispatcher::dispatch_capture_or_core_route(
       });
     case RouteKind::CapturesList:
       return require_method(
-          "GET", [&] { return handle_get_captures(corr_id, bus_corr); });
+          "GET", [&] { return handle_get_captures(query, corr_id, bus_corr); });
     case RouteKind::CaptureMetadata:
       return require_method("GET", [&] {
         return handle_get_capture_metadata(route.capture_id_raw, corr_id,
@@ -628,13 +628,14 @@ HttpResponse ApiDispatcher::handle_post_lock_force_release(
 HttpResponse ApiDispatcher::handle_post_hardware_release(
     std::string_view body, std::string_view corr_id,
     ws::CorrelationId bus_corr) {
-  auto reason = parse_optional_reason_request(body);
-  if (!reason.has_value()) {
-    return error_response(map_transport_error(reason.error()), corr_id);
+  auto request = parse_lifecycle_request(body);
+  if (!request.has_value()) {
+    return error_response(map_transport_error(request.error()), corr_id);
   }
   auto bus_res =
       bus_.send_request<hw::HardwareResult<hw::HardwareLifecycleResult>>(
-          hw::ReleaseHardware{.reason = std::move(*reason)},
+          hw::ReleaseHardware{.reason = std::move(request->reason),
+                              .holder_id = std::move(request->holder_id)},
           make_cmd_options(bus_corr), config_.metadata_timeout);
   if (!bus_res.has_value()) {
     return error_response(map_bus_error(bus_res.error(), "hardware"), corr_id);
@@ -648,13 +649,14 @@ HttpResponse ApiDispatcher::handle_post_hardware_release(
 HttpResponse ApiDispatcher::handle_post_hardware_acquire(
     std::string_view body, std::string_view corr_id,
     ws::CorrelationId bus_corr) {
-  auto reason = parse_optional_reason_request(body);
-  if (!reason.has_value()) {
-    return error_response(map_transport_error(reason.error()), corr_id);
+  auto request = parse_lifecycle_request(body);
+  if (!request.has_value()) {
+    return error_response(map_transport_error(request.error()), corr_id);
   }
   auto bus_res =
       bus_.send_request<hw::HardwareResult<hw::HardwareLifecycleResult>>(
-          hw::AcquireHardware{.reason = std::move(*reason)},
+          hw::AcquireHardware{.reason = std::move(request->reason),
+                              .holder_id = std::move(request->holder_id)},
           make_cmd_options(bus_corr), config_.metadata_timeout);
   if (!bus_res.has_value()) {
     return error_response(map_bus_error(bus_res.error(), "hardware"), corr_id);

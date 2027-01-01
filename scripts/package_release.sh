@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the end-user package build/package/scope-lab-v<version>-linux-x86_64.tar.gz
 # and its .sha256 file. Installing it needs no Docker, compiler, or Node.js.
-# The browser UI joins the package once it exists (v0.2.0).
+# The browser UI in it is served by scoped itself.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,6 +13,7 @@ ensure_in_workspace "$0" "$@"
 
 cd "$PROJECT_ROOT"
 "$SCRIPT_DIR/build.sh" release
+"$SCRIPT_DIR/build_ui.sh"
 
 BUILD=build/release
 VERSION="$("$BUILD/scoped" --version | cut -d' ' -f2)"
@@ -31,6 +32,21 @@ echo '{}' >"$STAGE/share/scope-lab/config/user.config.json"
 cp -R .agents/skills/scope-ops "$STAGE/share/scope-lab/skills/scope-ops"
 install -m 644 scripts/scoped.service "$STAGE/share/scope-lab/scoped.service"
 install -m 755 scripts/install.sh "$STAGE/install.sh"
+# scoped looks for ui/dist next to its config directory. Source maps are four
+# times the size of the code, so they stay out.
+mkdir -p "$STAGE/share/scope-lab/ui"
+cp -R ui/dist "$STAGE/share/scope-lab/ui/dist"
+find "$STAGE/share/scope-lab/ui/dist" -name '*.map' -delete
+# License texts of the libraries and fonts bundled into the UI.
+LICENSES="$STAGE/share/scope-lab/ui/dist/licenses"
+mkdir -p "$LICENSES"
+node -p 'Object.keys(require("./ui/package.json").dependencies).join("\n")' |
+  while read -r dep; do
+    license="ui/node_modules/$dep/LICENSE"
+    # The ws-* libraries come without a license file.
+    case "$dep" in ws-*) [ -f "$license" ] || continue ;; esac
+    install -m 644 "$license" "$LICENSES/$(tr -d @ <<<"$dep" | tr / -).txt"
+  done
 
 # The oldest system the binaries run on.
 GLIBC="$(objdump -T "$STAGE/bin/scoped" "$STAGE/bin/scope-cli" |

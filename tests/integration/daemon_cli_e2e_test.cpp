@@ -413,7 +413,15 @@ TEST_CASE("scope-cli runs every command and matches the wire schemas",
   const auto list = run({"captures"}).ok();
   check_schema(list, "CaptureListResponse");
   CHECK(list.at("captures").size() == 2);
-  check_schema(run({"captures", id}).ok(), "CaptureMetadataResponse");
+  for (const auto& item : list.at("captures")) {
+    CHECK(item.at("source") == "agent");
+    // Only the --no-persist one is temporary, even while the other is written.
+    CHECK(item.at("temporary") == (item.at("capture_id") != id));
+  }
+  const auto metadata = run({"captures", id}).ok();
+  check_schema(metadata, "CaptureMetadataResponse");
+  CHECK(metadata.at("source") == "agent");
+  CHECK(metadata.at("temporary") == false);
   CHECK(run({"captures", "cap-none"}).failed(1) == "CaptureNotFound");
   CHECK(run({"captures", "../x"}).failed(1) == "InvalidCaptureId");
 
@@ -444,6 +452,38 @@ TEST_CASE("scope-cli runs every command and matches the wire schemas",
     check_schema(analysis, "AnalyzeResponse");
     CHECK(analysis.at("measurements").contains("v_rms"));
   }
+
+  // A capture that cannot be written says so; one that was never to be
+  // written does not.
+  const auto all_written = [&run]() {
+    const auto captures = run({"captures"}).ok().at("captures");
+    return std::ranges::all_of(captures, [](const json& item) {
+      return item.at("persisted") == true || item.at("temporary") == true;
+    });
+  };
+  // Without this, one of the captures above could be the one that is lost.
+  for (int i = 0; i < 250 && !all_written(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  }
+  REQUIRE(all_written());
+  const auto data_dir = installed.root() / "var" / "captures";
+  std::filesystem::remove_all(data_dir);
+  std::ofstream(data_dir) << "a file where the folder should be";
+  const std::string lost = run({"capture"}).ok().at("capture_id");
+  json failed_save;
+  for (int i = 0; i < 100 && !failed_save.contains("save_failed"); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds{20});
+    failed_save = run({"captures", lost}).ok();
+  }
+  check_schema(failed_save, "CaptureMetadataResponse");
+  CHECK(failed_save.value("save_failed", false));
+  CHECK(failed_save.at("temporary") == true);
+  const auto after_failure = run({"captures"}).ok();
+  check_schema(after_failure, "CaptureListResponse");
+  for (const auto& item : after_failure.at("captures")) {
+    CHECK(item.value("save_failed", false) == (item.at("capture_id") == lost));
+  }
+  std::filesystem::remove(data_dir);
 
   const auto lock = run({"lock", "status"}).ok();
   CHECK(lock.at("mode") == "observe");
@@ -490,8 +530,9 @@ TEST_CASE("scope-cli export saves the capture exactly as the daemon stored it",
   const double max_v = capture.at("analog_stats").at(0).at("max_v");
   const double volts = highest * scale.at("volts_per_count").get<double>();
   CHECK(std::abs(volts - max_v) < 1e-9);
-  check_schema(json::parse(read_file(out / (id + ".json"))),
-               "CaptureRawSidecar");
+  const auto sidecar = json::parse(read_file(out / (id + ".json")));
+  check_schema(sidecar, "CaptureRawSidecar");
+  CHECK(sidecar.at("source") == "agent");
   CHECK(std::ranges::distance(std::filesystem::directory_iterator(out)) == 2);
 
   CHECK(cli({"export", "cap-none", "--out", (out / "x").string()}, env)
@@ -521,6 +562,79 @@ TEST_CASE("scope-cli export saves the capture exactly as the daemon stored it",
   // Stopping the daemon finishes writing its own copy.
   CHECK(daemon.stop() == 0);
   CHECK(bytes == read_file(installed.root() / "var/captures" / (id + ".bin")));
+}
+
+namespace {
+
+// What a browser sends to take the lock; scope-cli has no command for it.
+[[nodiscard]] json http_post(const std::string& port, const std::string& path,
+                             const std::string& body) {
+  const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  REQUIRE(fd >= 0);
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<std::uint16_t>(std::stoi(port)));
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  REQUIRE(::connect(fd, reinterpret_cast<const sockaddr*>(&addr),
+                    sizeof(addr)) == 0);
+  const std::string request = std::format(
+      "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: "
+      "application/json\r\nContent-Length: {}\r\nConnection: "
+      "close\r\n\r\n{}",
+      path, port, body.size(), body);
+  REQUIRE(::send(fd, request.data(), request.size(), MSG_NOSIGNAL) ==
+          static_cast<ssize_t>(request.size()));
+  std::string reply;
+  std::array<char, 4096> chunk{};
+  for (ssize_t got = 0; (got = ::read(fd, chunk.data(), chunk.size())) > 0;) {
+    reply.append(chunk.data(), static_cast<std::size_t>(got));
+  }
+  ::close(fd);
+  INFO(reply);
+  REQUIRE(reply.starts_with("HTTP/1.1 200"));
+  return json::parse(reply.substr(reply.find("\r\n\r\n") + 4U));
+}
+
+}  // namespace
+
+TEST_CASE("Only the lock holder hands the oscilloscope over",
+          "[e2e][cli][lock]") {
+  const InstalledConfig installed;
+  Daemon daemon(installed);
+  const EnvMap env{{"SCOPED_UNIX", installed.socket().string()}};
+  const std::string url = "http://127.0.0.1:" + daemon.port();
+  const auto run = [&env](std::vector<std::string> args) {
+    return cli(std::move(args), env);
+  };
+
+  check_schema(http_post(daemon.port(), "/api/v1/lock",
+                         R"({"action":"acquire","holder_id":"ui"})"),
+               "LockResponse");
+
+  // The same over the local socket and over HTTP.
+  for (const auto& route :
+       {std::vector<std::string>{}, std::vector<std::string>{"--url", url}}) {
+    for (const std::string action : {"release", "acquire"}) {
+      std::vector<std::string> args{"hardware", action};
+      args.insert(args.end(), route.begin(), route.end());
+      const auto refused = run(args);
+      CHECK(refused.failed(1) == "ManualLockActive");
+      CHECK(refused.err.contains("scope-cli lock release-admin"));
+      args.insert(args.end(), {"--holder-id", "someone-else"});
+      CHECK(run(args).failed(1) == "ManualLockActive");
+      args.back() = "ui";
+      const auto done = run(args).ok();
+      check_schema(done, "HardwareLifecycleResponse");
+      CHECK(done.at("released") == (action == "release"));
+    }
+  }
+
+  // The administrator's way.
+  CHECK(run({"hardware", "release"}).failed(1) == "ManualLockActive");
+  check_schema(run({"lock", "release-admin"}).ok(), "LockResponse");
+  check_schema(run({"hardware", "release"}).ok(), "HardwareLifecycleResponse");
+  check_schema(run({"hardware", "acquire"}).ok(), "HardwareLifecycleResponse");
+  CHECK(daemon.stop() == 0);
 }
 
 TEST_CASE("scope-cli finds the daemon by URL, profile and default socket",
@@ -649,10 +763,11 @@ TEST_CASE("LAN mode needs TLS, a token and an allowed address",
 
   installed.set("transport", "allowed_cidrs", json::array({"10.0.0.0/8"}));
   Daemon daemon(installed, secret);
+  // Closed before the TLS handshake, so no error code can be sent.
   CHECK(cli({"status", "--url", "https://127.0.0.1:" + daemon.port(),
              "--ca-cert", cert.cert_path.string(), "--token", "lan-secret"},
             {})
-            .failed(1) == "ForbiddenCidr");
+            .failed(3) == "TlsFailed");
   // The local socket keeps working.
   CHECK(cli({"status", "--unix", installed.socket().string()}, {})
             .ok()

@@ -28,6 +28,7 @@
 
 #include "details/systems/acquisition/capture_store.h"
 #include "details/systems/analysis/plugin_registry.h"
+#include "details/systems/analysis/used_channels.h"
 
 namespace {
 
@@ -947,3 +948,37 @@ TEST_CASE(
   responder.stop();
   REQUIRE(bus.stop_and_drain().has_value());
 }
+
+#if SCOPED_PLUGIN_ENABLED_BASIC_VOLTAGE && \
+    SCOPED_PLUGIN_ENABLED_TIMING_EDGES && SCOPED_PLUGIN_ENABLED_GPIO_EVENTS
+TEST_CASE("analysis.completed names the channels and pins a run used",
+          "[analysis][channels]") {
+  ws::systems::analysis::detail::PluginRegistry registry;
+  ws::systems::analysis::detail::register_builtin_plugins(registry);
+  std::unordered_map<std::string, std::string> schemas;
+  for (const auto& desc : registry.list_descriptors()) {
+    schemas.emplace(desc.id, desc.params_schema_json);
+  }
+  SampleMetadata meta;
+  meta.enabled_digital_ports = {0, 1};
+  const auto used = [&](const char* plugin, const char* params) {
+    return ws::systems::analysis::detail::used_channels(
+        params, schemas.at(plugin), meta);
+  };
+  using Names = std::vector<std::string>;
+
+  CHECK(used("basic_voltage", "{}") == Names{"A"});
+  CHECK(used("basic_voltage", R"({"channel":"C"})") == Names{"C"});
+  CHECK(used("timing_edges", R"({"reference_channel":"B"})") ==
+        Names{"A", "B"});
+  CHECK(used("timing_edges", R"({"channel":"B","reference_channel":"B"})") ==
+        Names{"B"});
+  CHECK(used("gpio_events", R"({"pins":[0,9]})") == Names{"D0", "D9"});
+  CHECK(used("gpio_events", "{}") == Names{"PORT0", "PORT1"});
+  CHECK(used("gpio_events",
+             R"({"source":"analog","channel":"D","v_low":1,"v_high":2})") ==
+        Names{"D"});
+  // A plugin whose parameters name no channel reports none.
+  CHECK(ws::systems::analysis::detail::used_channels("{}", "{}", meta).empty());
+}
+#endif

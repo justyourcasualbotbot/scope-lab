@@ -21,6 +21,10 @@ export type TriggerMode = "auto" | "normal" | "single" | "none";
 export type TriggerDirection = "rising" | "falling" | "either";
 export type PluginKind = "measurement" | "math" | "decoder";
 /**
+ * Who made the request, as declared by the client: ui (browser) or agent (scope-cli and scripts). A label only, never used for access control. Absent when unknown.
+ */
+export type RequestSource = "ui" | "agent";
+/**
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
  * via the `definition` "LockAction".
  */
@@ -203,6 +207,9 @@ export interface ChannelConfig {
   channel: AnalogChannelId;
   enabled: boolean;
   coupling: Coupling;
+  /**
+   * Range at the oscilloscope input. The probe tip can measure probe_attenuation times as much.
+   */
   range_mv: number;
   offset_v: number;
   probe_attenuation: ProbeAttenuation;
@@ -217,6 +224,9 @@ export interface TriggerConfig {
   mode: TriggerMode;
   source: TriggerSource;
   direction: TriggerDirection;
+  /**
+   * Trigger level in volts at the probe tip, like all measured voltages. The driver divides it by probe_attenuation.
+   */
   threshold_v: number;
   auto_trigger_ms: number;
   digital_pin?: number;
@@ -259,6 +269,7 @@ export interface CaptureRequest {
   holder_id?: string;
   request_id?: string;
   persist?: boolean;
+  source?: RequestSource;
 }
 /**
  * Request payload for POST /api/v1/capture/cancel. holder_id must match the capture's holder_id when it has one.
@@ -355,6 +366,15 @@ export interface CaptureListItem {
   digital_ports: DigitalPortId[];
   persisted: boolean;
   in_ram: boolean;
+  /**
+   * true when the capture exists only in memory and will not be saved to disk.
+   */
+  temporary: boolean;
+  /**
+   * The capture should have been saved but writing it failed or its files are gone. Only sent when true.
+   */
+  save_failed?: boolean;
+  source?: RequestSource;
 }
 /**
  * Response payload for GET /api/v1/captures/{id}.
@@ -370,6 +390,15 @@ export interface CaptureMetadataResponse {
   digital_summary: DigitalPortSummary[];
   persisted: boolean;
   in_ram: boolean;
+  /**
+   * true when the capture exists only in memory and will not be saved to disk.
+   */
+  temporary: boolean;
+  /**
+   * The capture should have been saved but writing it failed or its files are gone. Only sent when true.
+   */
+  save_failed?: boolean;
+  source?: RequestSource;
 }
 /**
  * Response payload for GET /api/v1/captures/{id}/envelope.
@@ -440,6 +469,7 @@ export interface CaptureRawSidecar {
   schema_version: string;
   capture_id: string;
   config_revision: number;
+  source?: RequestSource;
   bin_format: "soa_int16_le_v1";
   metadata: SampleMetadata;
   analog_stats: AnalogChannelStats[];
@@ -459,6 +489,7 @@ export interface AnalyzeRequest {
   };
   t_start_ns?: number;
   t_end_ns?: number;
+  source?: RequestSource;
 }
 /**
  * Response payload for POST /api/v1/analyze.
@@ -518,13 +549,14 @@ export interface LockResponse {
   config_revision: number;
 }
 /**
- * Request payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire.
+ * Request payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire. holder_id is needed while someone holds the manual lock.
  *
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
  * via the `definition` "HardwareLifecycleRequest".
  */
 export interface HardwareLifecycleRequest {
   reason?: string;
+  holder_id?: string;
 }
 /**
  * Response payload for POST /api/v1/hardware/release and POST /api/v1/hardware/acquire.
@@ -563,5 +595,9 @@ export interface UiConfigResponse {
   stream_max_fps: number;
   ruler_units: UiRulerUnits;
   activity_log_collapsed: boolean;
+  /**
+   * Keys in config/ui.json that scoped does not know and ignores. Empty when the file is fine.
+   */
+  unknown_keys: string[];
   user_preference_whitelist: UiUserPreferenceKey[];
 }

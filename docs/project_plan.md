@@ -453,7 +453,9 @@
 
 # Phase 3 — Browser UI MVP (`ui/`) & Full `lan`/TLS Verification
 
-**Phase Goal:** Deliver the 4-layer SolidJS + Tailwind v4 + `uPlot` + `@tanstack/solid-virtual` browser UI served directly by `scoped`, verify all UI Always-Tested invariants and full `lan` HTTPS/Bearer/`ws-ticket` operation across Chromium & Firefox, and ship the Web UI & Troubleshooting user guides.
+**Design (approved by the lead, `2026-12-26`):** [`docs/ui-blueprints/scope-workspace/`](ui-blueprints/scope-workspace/scope-workspace-ui-blueprint.md) covers the shell, the live workspace, and saved captures. Where a task below describes another layout (side rail, bottom sheet, `control_rail`, separate capture view), the blueprint wins. Its section 7 lists API gaps to settle first.
+
+**Phase Goal:** Deliver the 4-layer SolidJS + Tailwind v4 + `@tanstack/solid-virtual` browser UI served directly by `scoped`, verify all UI Always-Tested invariants and full `lan` HTTPS/Bearer/`ws-ticket` operation across Chromium & Firefox, and ship the Web UI & Troubleshooting user guides. *(Amended `2026-12-30`: `uPlot`, named in the task texts of Phases 0 and 3, was replaced by our own Canvas drawing and removed; numbers in `docs/worklog.md`, Stage 3.1.)*
 
 ## Stage 3.1 — Generated Wire Types, Transport Client, Projection Registry & App Shell
 
@@ -467,7 +469,7 @@
   - Conditional `lan` auth (D9): `401 Unauthorized` opens in-memory token prompt (never `localStorage`, never URL query strings); HTTP sends `Authorization: Bearer <token>`; `/ws/stream` requests a single-use 30 s ticket via `POST /api/v1/auth/ws-ticket`.
   - Pessimistic command tracking (D13): pending table keyed by `correlation_id`, terminal timeout + retry affordance, late responses logged & dropped.
   - `uPlot` CSS-token lesson: isolate Tailwind CSS custom-property reading into one thin helper in `ui/src/ui-kit/canvas_tokens.ts`.
-  - Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.1.2`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/app-shell/` ahead of `3.1.2`.
+  - Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.1.2`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/scope-workspace/` ahead of `3.1.2`.
   - Never run `git` or `gh` inside code tasks.
 - **Stage gate:**
   - Gate 1: `scripts/generate_ui.sh` (zero drift), `scripts/lint_ui.sh`, `scripts/build_ui.sh` (`<= 250 KB` gzipped) clean.
@@ -493,7 +495,7 @@
 ### Task `3.1.2`
 - **Goal:** Implement `ui/src/ui-kit/` (4-state wrapper, error banners/disclosures, theme switcher, Canvas CSS-token reader, auth modal) and `ui/src/shell/` (`@solidjs/router` routes `/`, `/captures/:id`, `not-found`, `fatal-error`), L2 shell tests, and `tests/stage_3_1_user_test.md`.
 - **Context:** Serializes after `3.1.1`. Ensures zero blank screens (explicit `loading | empty | error | data`), 3-level `ApiError.severity` presentation (`"recoverable" | "degraded" | "fatal"`, replacing `recoverable: boolean`), Dark-first Light+Dark Tailwind v4 token swap, and WCAG 2.2 AA focus/keyboard accessibility.
-- **Inputs:** `3.1.1`, `docs/ui-blueprints/app-shell/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.1.2`).
+- **Inputs:** `3.1.1`, `docs/ui-blueprints/scope-workspace/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.1.2`).
 - **Outputs:** `ui/src/ui-kit/{four_state.tsx,error_banner.tsx,token_modal.tsx,canvas_tokens.ts,index.ts}`, `ui/src/shell/{app_shell.tsx,routes.tsx,bootstrap.tsx}`, `ui/tests/views/shell.test.tsx`, `tests/stage_3_1_user_test.md`.
 - **Files touched:** `ui/src/ui-kit/four_state.tsx`, `ui/src/ui-kit/error_banner.tsx`, `ui/src/ui-kit/token_modal.tsx`, `ui/src/ui-kit/canvas_tokens.ts`, `ui/src/ui-kit/index.ts`, `ui/src/shell/app_shell.tsx`, `ui/src/shell/routes.tsx`, `ui/src/shell/bootstrap.tsx`, `ui/tests/views/shell.test.tsx`, `tests/stage_3_1_user_test.md`.
 - **Steps:**
@@ -513,7 +515,7 @@
 - **Delivers:** Complete Phase 3 Browser UI in `ui/dist/`, Playwright L3 E2E suite (Chromium + Firefox), `docs/user/operation/{web-ui-guide,troubleshooting}.md`, and `tests/stage_3_2_user_test.md`.
 - **Depends on:** `3.1`.
 - **Stage context:**
-  - Active D22 display classes & exact min/max bounds: **Class 2** (`1280×720` / `1599×900` landscape) `Primary`; **Class 1** (`1600×900` / `2560×1080` cap), **Class 3a** (`900×640` / `1279×800` landscape), **Class 3b** (`640×900` / `899×900` & `1080×1920` portrait/vertical), **Class 4** (`360×800` / `639×900` mobile portrait — observe/triage & capture-inspection parity, plus `320px` CSS reflow without 2D scrolling per WCAG 1.4.10), and **Class 5** (`800×480` / `1280×500` short-height landscape) `Supported`. Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.2.1`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/live-workspace/` and `docs/ui-blueprints/capture-inspector/`. All views adapt via `@container` + design tokens; coarse-pointer views enforce `>=44×44px` tap targets (`>=8px` spacing), `>=16px` inputs, zero hover-only actions, and single-pointer + keyboard alternatives for ruler drag and zoom/pan (WCAG 2.5.7).
+  - Active D22 display classes & exact min/max bounds: **Class 2** (`1280×720` / `1599×900` landscape) `Primary`; **Class 1** (`1600×900` / `2560×1080` cap), **Class 3a** (`900×640` / `1279×800` landscape), **Class 3b** (`640×900` / `899×900` & `1080×1920` portrait/vertical), **Class 4** (`360×800` / `639×900` mobile portrait — observe/triage & capture-inspection parity, plus `320px` CSS reflow without 2D scrolling per WCAG 1.4.10), and **Class 5** (`800×480` / `1280×500` short-height landscape) `Supported`. Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `3.2.1`): run `/ui-design-blueprint` to lock `docs/ui-blueprints/scope-workspace/`. All views adapt via `@container` + design tokens; coarse-pointer views enforce `>=44×44px` tap targets (`>=8px` spacing), `>=16px` inputs, zero hover-only actions, and single-pointer + keyboard alternatives for ruler drag and zoom/pan (WCAG 2.5.7).
   - High-FPS rendering coalesces incoming binary WS preview frames to `requestAnimationFrame` cadence (`<= 16.6 ms` frame budget); `uPlot` and D0–D15 HTML5 Canvas update imperatively outside Solid's DOM tree (with zero synchronous layout thrash during continuous window resizes/orientation changes) while controls/headers use fine-grained Solid signals.
   - Capabilities-driven rail renders only controls present in `/api/v1/capabilities` (disabled in `Observe`, pessimistic `PUT /api/v1/config` in `Manual`). Always display active probe attenuation (`1x`/`10x`/`100x`) clearly per analog channel.
   - `@tanstack/solid-virtual` virtualizes the bounded 1,000-entry Agent Activity Log.
@@ -528,7 +530,7 @@
 ### Task `3.2.1`
 - **Goal:** Implement the `/` Live Oscilloscope Workspace (`uPlot` analog + D0–D15 canvas, rulers, Full Detail/Agent View ghost overlay, capabilities control rail, `Observe/Manual`, `Release USB`, `@tanstack/solid-virtual` Agent Activity Log) and `/captures/:id` inspector with L2 Vitest tests.
 - **Context:** Wire real view components into `ui/src/shell/routes.tsx`. Local view state owns cursors (`T1`/`T2`, `V1`/`V2`), pan/zoom (debounced `AbortController` envelope fetch when paused), and `Full Detail / Agent View` toggle.
-- **Inputs:** `3.1.2`, `docs/ui-blueprints/live-workspace/`, `docs/ui-blueprints/capture-inspector/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.2.1`).
+- **Inputs:** `3.1.2`, `docs/ui-blueprints/scope-workspace/` (locked via lead + Main Agent `/ui-design-blueprint` pass ahead of `3.2.1`).
 - **Outputs:** `ui/src/views/workspace/{workspace_view.tsx,analog_canvas.tsx,digital_lanes_canvas.tsx,rulers_overlay.tsx,control_rail.tsx,activity_log.tsx}`, `ui/src/views/capture/capture_view.tsx`, `ui/src/shell/routes.tsx`, `ui/tests/views/workspace.test.tsx`.
 - **Files touched:** `ui/src/views/workspace/workspace_view.tsx`, `ui/src/views/workspace/analog_canvas.tsx`, `ui/src/views/workspace/digital_lanes_canvas.tsx`, `ui/src/views/workspace/rulers_overlay.tsx`, `ui/src/views/workspace/control_rail.tsx`, `ui/src/views/workspace/activity_log.tsx`, `ui/src/views/capture/capture_view.tsx`, `ui/src/shell/routes.tsx`, `ui/tests/views/workspace.test.tsx`.
 - **Steps:**
@@ -575,7 +577,7 @@
   - Gate 1: Offline `scripts/build.sh debug`/`minimal` + `scripts/lint.sh` pass; host-native `scripts/build.sh pico-release` builds with zero warnings.
   - Gate 2: Offline `scripts/test.sh debug`, `minimal`, `dev-asan`, `dev-tsan` remain green.
   - Gate 3: Offline `scripts/ci.sh deep` remains green (regression proof that `PicoDriver` adds zero offline regressions).
-  - Gate 4: **Pre-4A Token & Hardware-Setup Pause (`Hardware required: YES` — mandatory Hardware Pre-Flight Setup Checklist: host-native `/opt/picoscope/lib/libps5000a.so` present, `lsusb | grep -i 0ce9` detects PicoScope 5444D MSO, PicoScope 7 and any prior `scoped` process closed, stage-specific probe/MSO leads wired with verified `1x`/`10x` attenuation switch positions, safe electrical voltage limits `±20 V` analog / `0–5 V` digital & common ground verified, and explicit `[Human / Gate 4B]` boundary declared)** → **Gate 4A** (Testing Sub-Agent executes all `[Gate 4A -> 4B]` items across the 9 HIL checks via `tests/stage_4_1_user_test.md` & `tests/hil/phase4_hil_test.md`: [1] `[Gate 4A -> 4B]` capabilities `"5444DMSO"` / `profile_matched: true` / 4 FlexRes + 16 MSO + AWG via `hardware-picoscope.md`, [2] `[Gate 4A -> 4B]` 8/12/16-bit FlexRes probe-cal/AWG capture (`basic_voltage` + `timing_edges` accuracy), [3] `[Gate 4A -> 4B]` 16-pin MSO (`PORT0`/`PORT1`) loopback/GPIO capture & threshold switching, [7] `[Gate 4A -> 4B]` unreachable-trigger `ps5000aStop` watchdog abort (`408 CaptureTimeout`) + clean subsequent capture, [8] `[Gate 4A -> 4B]` real analog clipping (`clipped: true` in CLI stats + visible UI clip indicator); no Gate-3 CI duplication) → **Gate 4B** (lead executes all `[Human / Gate 4B]` checks: [4] physical `1x`/`10x` probe attenuation toggle & UI badge scaling, [5] PicoScope 7 USB handoff (`release` -> PicoScope 7 -> `acquire` without restart), [6] physical USB unplug/replug `DeviceNotFound` -> `acquire` recovery, [9] live USB preview + `scope-cli capture`/`slice` smooth pause/resume & accurate ghost overlays; plus mandatory **Library Lifecycle Review** [pin hygiene, branch-ref register, continued justification, workshop cleanliness] signs off Phase 4: PR `dev -> main` + `phase/4` + `v0.3.0`).
+  - Gate 4: **Pre-4A Token & Hardware-Setup Pause (`Hardware required: YES` — mandatory Hardware Pre-Flight Setup Checklist: host-native `/opt/picoscope/lib/libps5000a.so` present, `lsusb | grep -i 0ce9` detects PicoScope 5444D MSO, PicoScope 7 and any prior `scoped` process closed, stage-specific probe/MSO leads wired with verified `1x`/`10x` attenuation switch positions, safe electrical voltage limits `±20 V` analog / `0–5 V` digital & common ground verified, and explicit `[Human / Gate 4B]` boundary declared)** → **Gate 4A** (Testing Sub-Agent executes all `[Gate 4A -> 4B]` items across the 9 HIL checks via `tests/stage_4_1_user_test.md` & `tests/hil/phase4_hil_test.md`: [1] `[Gate 4A -> 4B]` capabilities `"5444DMSO"` / `profile_matched: true` / 4 FlexRes + 16 MSO + AWG via `hardware-picoscope.md`, [2] `[Gate 4A -> 4B]` 8/12/16-bit FlexRes probe-cal/AWG capture (`basic_voltage` + `timing_edges` accuracy), [3] `[Gate 4A -> 4B]` 16-pin MSO (`PORT0`/`PORT1`) loopback/GPIO capture & threshold switching, [7] `[Gate 4A -> 4B]` unreachable-trigger `ps5000aStop` watchdog abort (`504 CaptureTimeout`) + clean subsequent capture, [8] `[Gate 4A -> 4B]` real analog clipping (`clipped: true` in CLI stats + visible UI clip indicator); no Gate-3 CI duplication) → **Gate 4B** (lead executes all `[Human / Gate 4B]` checks: [4] physical `1x`/`10x` probe attenuation toggle & UI badge scaling, [5] PicoScope 7 USB handoff (`release` -> PicoScope 7 -> `acquire` without restart), [6] physical USB unplug/replug `DeviceNotFound` -> `acquire` recovery, [9] live USB preview + `scope-cli capture`/`slice` smooth pause/resume & accurate ghost overlays; plus mandatory **Library Lifecycle Review** [pin hygiene, branch-ref register, continued justification, workshop cleanliness] signs off Phase 4: PR `dev -> main` + `phase/4` + `v0.3.0`).
 
 ### Task `4.1.1`
 - **Goal:** Implement opt-in `PicoDriver` (`libps5000a`) implementing `IOscilloscope` and wire it cleanly into `HardwareSystem` & `CMakeLists.txt`.
@@ -585,6 +587,7 @@
 - **Files touched:** `src/details/systems/hardware/pico_driver.h`, `src/details/systems/hardware/pico_driver.cpp`, `src/systems/hardware/CMakeLists.txt`, `tests/unit/hardware/pico_driver_compile_test.cpp`.
 - **Steps:**
   1. Implement `PicoDriver` (`IOscilloscope`) wrapping `libps5000a`: `ps5000aOpenUnit`, `ps5000aGetUnitInfo` (`PICO_VARIANT_INFO`), capability/timebase queries, channel/digital-port/trigger setup, direct `int16_t` capture into `SlabHandle`, watchdog `ps5000aStop`, and clean `ps5000aCloseUnit`.
+     `trigger.threshold_v` is the voltage at the probe tip (lead decision, `2026-12-26`): divide it by the probe attenuation of the source channel before passing it to the SDK, and reject levels outside the range.
   2. Wire conditional compilation in `src/systems/hardware/CMakeLists.txt` (`SYSTEM` include `/opt/picoscope/include`, `RPATH` `/opt/picoscope/lib`, `SCOPED_DRIVER_PICO=ON` only).
   3. Add `pico_driver_compile_test.cpp` verifying `DriverFactory` cleanly reports `DeviceNotFound`/`ConfigInvalid` when `pico` is requested without `SCOPED_DRIVER_PICO` compiled in, and compiles cleanly when enabled.
 - **Tests:** Offline `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh minimal`; host-native `scripts/build.sh pico-release` when `/opt/picoscope` is present.
@@ -606,7 +609,7 @@
      4. `[Human / Gate 4B]` physical `1x`/`10x` probe attenuation toggle & UI badge scaling
      5. `[Human / Gate 4B]` PicoScope 7 USB handoff (`release` -> PicoScope 7 -> `acquire` without restart)
      6. `[Human / Gate 4B]` physical USB unplug/replug `DeviceNotFound` -> `acquire` recovery
-     7. `[Gate 4A -> 4B]` unreachable-trigger `ps5000aStop` watchdog abort (`408 CaptureTimeout`) + clean subsequent capture
+     7. `[Gate 4A -> 4B]` unreachable-trigger `ps5000aStop` watchdog abort (`504 CaptureTimeout`) + clean subsequent capture
      8. `[Gate 4A -> 4B]` real analog clipping (`clipped: true` in CLI stats + visible UI clip indicator)
      9. `[Human / Gate 4B]` live USB preview + `scope-cli capture`/`slice` smooth pause/resume & accurate ghost overlays
 - **Tests:** Verify all commands, paths, error codes, Hardware Pre-Flight Setup Checklist items, and all 9 HIL checks match `docs/project_understanding.md` and `docs/api_projection.md`.
@@ -674,7 +677,7 @@
 - **Delivers:** Protocol annotation overlay + virtualized decode table in `ui/`, Vitest L2 + Playwright L3 E2E protocol tests, updated `docs/user/operation/{web-ui-guide,cli-guide}.md`, and `tests/stage_5_2_user_test.md`.
 - **Depends on:** `5.1`.
 - **Stage context:**
-  - Protocol overlays share the exact time axis `[t_start_ns, t_end_ns]` with `uPlot` and `digital_lanes_canvas.tsx`; clicking any row in the `@tanstack/solid-virtual` decode table centers/highlights that packet on the waveform canvas.
+  - Protocol overlays share the exact time axis `[t_start_ns, t_end_ns]` with the analog traces and the digital lanes; clicking any row in the `@tanstack/solid-virtual` decode table centers/highlights that packet on the waveform canvas.
   - Active D22 display classes & exact min/max bounds: **Class 2** (`1280×720`/`1599×900`) `Primary`; **Class 1** (`1600×900`/`2560×1080` cap), **Class 3a** (`900×640`/`1279×800`), **Class 3b** (`640×900`/`899×900`/`1080×1920`), **Class 4** (`360×800`/`639×900` + `320px` reflow), and **Class 5** (`800×480`/`1280×500`) `Supported`, plus programmatic cross-class transition sweep (`2560×1080 → … → 360×800` and `1080×1920 ↔ 1920×1080`, `800×480 ↔ 480×800`). Visual reference prerequisite (interactive lead + Main Agent pass before dispatching `5.2.1`): run `/ui-design-blueprint` to update/lock `docs/ui-blueprints/protocol-overlays/`. `decode_table.tsx` adapts via `@container` (reflowing to stacked/compact decode rows on Class 4 with zero horizontal scroll).
   - Maintain `<= 250 KB` initial gzipped JS bundle ceiling and `<= 16.6 ms` frame budget with 10,000 decoded packets loaded.
   - Never run `git` or `gh` inside code tasks.
@@ -757,17 +760,15 @@ Line savings are estimates from reading the code.
 **Code reduction**
 
 13. ~~**Capture config is parsed twice**~~ — **Resolved (`2026-12-25`):** One parser in `src/details/common/hardware_config_json.h` serves the REST layer, `AcquisitionSystem`, and the device profile enums. `config_override_json` stays JSON text, so `acquisition_types.h` remains self-contained.
-14. **TCP and UDS servers duplicate connection handling** (~200 L)
-    - **Location:** `HttpConnection` in `beast_server.cpp` and `UdsConnection` in `uds_server.cpp`, plus their accept and stop logic.
-    - **Trigger:** The next change to either server.
+14. ~~**TCP and UDS servers duplicate connection handling**~~ — **Resolved (`2026-12-27`):** Both servers use one connection class (`http_connection.h`) and one listener (`http_listener.h`).
 15. **Repeated system lifecycle code** (~400 L)
     - **Location:** `publish_event`, `HotConfigRejection`, start rollback, `infer_project_root_from_system_config`, and viewport slicing, copied across up to 5 systems.
     - **Trigger:** With item 3.
 
 **Later phases**
 
-16. **Static UI serving** — Missing assets return `index.html` with `200`, and hashed assets are sent with `no-store`. **Trigger:** Phase 3.
-17. **Oversized uploads can drop the connection** — The server closes with unread data, so some clients see a reset instead of the documented `400`. **Trigger:** Phase 3.
+16. ~~**Static UI serving**~~ — **Resolved (`2026-12-26`):** A missing file below `/assets/` is `404`. Hashed assets are sent as `immutable`, other UI files as `no-cache`, API responses stay `no-store`. `.woff2` is served as `font/woff2`.
+17. ~~**Oversized uploads can drop the connection**~~ — **Resolved (`2026-12-27`):** After refusing a request the server reads the rest away (up to 16 MiB or 2 s) before closing, so the `400` arrives. Larger or slower uploads can still see a reset.
 18. **Capture buffer lifetime** — `CaptureBufferTarget` holds raw spans. After a bus timeout the driver could still write to a slab that was already released. Found by reading; not reproduced. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
 19. ~~**Error code derived from message text**~~ — **Resolved (`2026-12-25`):** `translate_hardware_error()` no longer reads the message. `AcquisitionSystem` validates `timeout_ms` itself, and the hardware code stays in `upstream_code`.
 
@@ -779,12 +780,25 @@ Line savings are estimates from reading the code.
 **From the Stage `2.1` Gate 4A rerun (`2026-12-25`)**
 
 22. ~~**Clients waiting on a capture at shutdown get no useful answer**~~ — **Resolved (`2026-12-25`):** TCP and UDS clients receive `499 CaptureAborted` before the connection closes.
-23. **Smaller configuration and checklist gaps** — **Trigger:** Stage `3.1` (browser UI configuration).
-    - `app.log_level` and `app.data_dir` in `app.config.json` are read but have no effect.
-    - A relative `data_dir` resolves from the parent of the config directory, so the Stage 2.1 harness reports the wrong path in `endpoints.json`.
-    - The Stage 2.1 harness skips the documented final `bus.stop_and_drain()` and hides certificate generation failures.
+23. ~~**Smaller configuration and checklist gaps**~~ — **Resolved (`2026-12-26`):** The unused `app.log_level` and `app.data_dir` are gone (old files still load). The Stage 2.1 harness passes absolute paths, drains the bus at the end and reports certificate generation failures.
 
 **From the Stage `2.2` Gate 3.5 review (`2026-12-26`)**
 
 24. **`scope-cli` accepts token files that other users can read** — Decide whether to refuse them, as `ssh` does with private keys. A refusal must still allow secrets mounted for a group. **Trigger:** Before the first release used on shared servers.
 
+**From Stage `3.1` (`2026-12-26`)**
+
+25. **License texts for the C++ libraries** — The package contains the license texts of the UI libraries and fonts, but none for the libraries linked into `scoped` and `scope-cli`, and the project itself has no `LICENSE`. **Trigger:** Before the first release.
+26. **Replacing a capture ID while it is being saved** — `CaptureStore` finds the record of a finished write by ID only, so a replaced capture could get the state of the old one. `scoped` never reuses IDs, so only direct callers can reach this. **Trigger:** The next change to the persistence worker.
+27. ~~**No limit on idle connections**~~ — **Resolved (`2026-12-27`):** `allowed_cidrs` is checked on accept, TCP and Unix socket connections are limited, and the first request header must arrive within 10 s. Limits are in `docs/api_projection.md`.
+
+
+**From Stage `3.2` (`2026-12-27`)**
+
+28. **No level limit for the EXT trigger** — `scoped` accepts any level for the source EXT, for example 5000 V. Add the range of the EXT input to the device profile and the capabilities, and check it in `validate_trigger`. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
+29. **Capabilities do not name the longest automatic trigger time** — The UI uses the limit of the API schema (60 s); a lower limit of a device shows up only as a refusal. Add `auto_trigger_ms_max` to `CapabilitiesResponse`. **Trigger:** With item 28.
+30. **Refused settings name no field** — The UI finds the field with up to four more dry runs, and not at all when two fields are wrong. Add an optional `field_path` to `ApiError`. **Trigger:** The next change to the validation in `device_profile.cpp`.
+31. **Refused requests are not logged** — The page shows a correlation ID for each error, but `scoped` writes no line for it, so a bug report cannot be matched with the log. Log refused requests with their ID, route and error code, at a limited rate. **Trigger:** The next change to `ApiDispatcher`, or the first bug report that needs it.
+32. **Oscilloscope settings are lost at a restart** — `scoped` always starts with built-in channel and trigger settings; the workaround is `scope-cli config --file`. Decide whether it should start with the last applied settings or with a file. **Trigger:** Before `PicoDriver` (Task `4.1.1`), because real setups take longer to repeat.
+33. **A live view that waits for its trigger waits in 5 s pieces** — `acquisition` gives each preview at most 5 s. So `auto` with `auto_trigger_ms` of 5000 or more never shows an untriggered picture, and after Stop the state can stay `previewing` for about 6.5 s. Give the preview the automatic trigger time on top, and end a waiting preview when the stream stops. **Trigger:** Before `PicoDriver` (Task `4.1.1`), or when the lead allows a change in `acquisition`.
+34. **A banner can swallow a click** — Banners stand above the top bar and push it down. When one appears while a button there is being pressed, the button moves away from the pointer and the browser counts no click. Put the banners below the top bar, or let them keep their place free; both change the blueprint, so the lead decides. **Trigger:** The next change to the layout of the workspace.

@@ -243,6 +243,13 @@ export type TriggerDirection = "rising" | "falling" | "either";
  * via the `definition` "PluginKind".
  */
 export type PluginKind = "measurement" | "math" | "decoder";
+/**
+ * Who made the request, as declared by the client: ui (browser) or agent (scope-cli and scripts). A label only, never used for access control. Absent when unknown.
+ *
+ * This interface was referenced by `CommonWireCatalog`'s JSON-Schema
+ * via the `definition` "RequestSource".
+ */
+export type RequestSource = "ui" | "agent";
 
 /**
  * Shared wire-level primitives, error payloads, hardware configuration types, and capture metadata types for scope-lab.
@@ -315,6 +322,9 @@ export interface ChannelConfig {
   channel: AnalogChannelId;
   enabled: boolean;
   coupling: Coupling;
+  /**
+   * Range at the oscilloscope input. The probe tip can measure probe_attenuation times as much.
+   */
   range_mv: number;
   offset_v: number;
   probe_attenuation: ProbeAttenuation;
@@ -337,6 +347,9 @@ export interface TriggerConfig {
   mode: TriggerMode;
   source: TriggerSource;
   direction: TriggerDirection;
+  /**
+   * Trigger level in volts at the probe tip, like all measured voltages. The driver divides it by probe_attenuation.
+   */
   threshold_v: number;
   auto_trigger_ms: number;
   digital_pin?: number;

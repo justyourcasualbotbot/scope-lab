@@ -16,7 +16,7 @@ Every verification in `scope-lab` is deterministic, reproducible inside `$WS_ROO
 
 Verification follows three ordered pillars:
 1. **Functionality & Security (First):** Mixed-signal acquisition correctness, bus contracts, `LeaseLock` arbitration, `request_id` retry idempotency, plugin accuracy, and `local`/`lan` auth/TLS/CIDR/confinement guardrails.
-2. **Visuals, Usability & Documentation (Second):** High-FPS `uPlot` + D0–D15 canvas clarity, `Full Detail / Agent View` ghost overlay legibility, Light & Dark WCAG 2.2 AA contrast, zero layout clipping across all approved D22 orientation-aware display classes (min/max edges and dynamic cross-class transitions), coarse-pointer/narrow-viewport hygiene, and hands-on clarity of `docs/user/` and `docs/agent/` guides.
+2. **Visuals, Usability & Documentation (Second):** High-FPS analog + D0–D15 canvas clarity, `Full Detail / Agent View` ghost overlay legibility, Light & Dark WCAG 2.2 AA contrast, zero layout clipping across all approved D22 orientation-aware display classes (min/max edges and dynamic cross-class transitions), coarse-pointer/narrow-viewport hygiene, and hands-on clarity of `docs/user/` and `docs/agent/` guides.
 3. **Performance & Resource Budgets (Third):** `0` hot-path heap allocations, SIMD/RLE throughput floors, binary WS encode latency, UI frame cadence, and gzipped JS bundle ceilings.
 
 Core rules:
@@ -92,7 +92,7 @@ ui/tests/
 7. **Layer import & reflow ownership enforcement (`§4` rule 8):** Biome lint + contract test verify `views/` never imports `client/`, `client/` never imports `state/` or `views/`, `types/` imports nothing, and `ui-kit/` imports `types/` only; `shell/` owns viewport-class macro layout and cross-class transitions while `views/` and `ui-kit/` adapt via `@container` and design tokens (never scattered viewport media queries or UA sniffing).
 8. **Min & max edge fidelity per screen and display class (`§10.6`, `§12.3`):** Both `/` and `/captures/:id` (and Phase 5 protocol overlays + decode table) render with zero unintended horizontal overflow (`scrollWidth <= clientWidth`), no clipped/occluded primary controls, and visual alignment against `docs/ui-blueprints/<screen-slug>/` at **both** the min and max edges of every approved D22 class (§4.2.1); reusable views and `ui-kit/` components pass L2 container-extreme layout checks.
 9. **Dynamic cross-class transitions (`§7.3`, `§10.6`, `§12.3`):** Programmatically resizing and rotating across adjacent approved D22 boundaries (`1 ↔ 2 ↔ 3a ↔ 3b ↔ 4` and landscape ↔ portrait) while `/` or `/captures/:id` is active (with active rulers/zoom, open auth modal, or control rail/drawer open) preserves route context, active ruler/zoom state, open overlay content, and keyboard focus with zero boundary dead-zone errors or layout flicker.
-10. **Narrow-viewport overlay & touch reachability (`§10.6`, `§12.3`):** Control drawers, bottom sheets, and auth modals remain reachable, focus-trapped, scrollable (`overscroll-behavior: contain`), and dismissible at `360px` width; coarse-pointer views enforce `100dvh`, `env(safe-area-inset-*)`, `scrollbar-gutter: stable`, `scroll-padding`, `>=44×44px` tap targets (`>=8px` spacing), `>=16px` form inputs, zero hover-only actions/tooltips, single-pointer + keyboard alternatives for ruler dragging and zoom/pan (WCAG 2.5.7), and reflow to `320px` CSS width (WCAG 1.4.10).
+10. **Narrow-viewport overlay & touch reachability (`§10.6`, `§12.3`):** Control drawers, bottom sheets, and auth modals remain reachable, focus-trapped, scrollable (`overscroll-behavior: contain`), and dismissible at `360px` width; coarse-pointer views enforce `100dvh`, `env(safe-area-inset-*)`, `scrollbar-gutter: stable`, `scroll-padding`, `>=44×44px` tap targets (`>=8px` spacing), `>=16px` form inputs, zero hover-only actions/tooltips, single-pointer + keyboard alternatives for ruler dragging and zoom/pan (WCAG 2.5.7), and reflow to `320px` CSS width (WCAG 1.4.10). Touch gestures are automated in Chromium only, because Playwright cannot send them to Firefox; Firefox is checked by hand at Gate 4.
 
 #### 4.2.1 Viewport Min/Max & Transition Matrix (`web_ui_tech_spec.md` D22 & D19)
 *(Active D22 profile for `scope-lab`, paired with `docs/ui-blueprints/<screen-slug>/` visual references authored ahead of Phase 3/5 UI screens.)*
@@ -113,7 +113,7 @@ ui/tests/
 Run on every push/PR under `debug` and `dev-asan` (ASan+UBSan):
 - **Origin/Host validation:** Non-allowlisted `Host` or `Origin` headers rejected with `403 ForbiddenOrigin`.
 - **LAN fail-closed guardrails:** Daemon startup in `transport.mode = "lan"` fails fatally (`InvalidTransportConfig`) when `SCOPED_API_TOKEN` is unset, or when both `tls_enabled` and `behind_tls_proxy` are `false`.
-- **CIDR & Bearer auth:** Out-of-CIDR peers rejected with `403 ForbiddenCidr`; missing/wrong Bearer tokens rejected with `401 Unauthorized` (constant-time compare); expired or replayed `/ws/stream` tickets rejected with `401 InvalidWsTicket`.
+- **CIDR & Bearer auth:** Out-of-CIDR peers disconnected on accept, before TLS (`403 ForbiddenCidr` only on connections opened before the list changed); missing/wrong Bearer tokens rejected with `401 Unauthorized` (constant-time compare); expired or replayed `/ws/stream` tickets rejected with `401 InvalidWsTicket`.
 - **Path confinement:** `capture_id` values containing `../`, `/`, `\`, or NUL bytes rejected with `400 InvalidCaptureId` on envelope, analyze, and `/raw` endpoints.
 - **Body size limit:** Requests exceeding `max_request_body_bytes` rejected cleanly without exhausting memory.
 - **Deterministic parser fuzz/property corpus:** Malformed JSON command/config envelopes, truncated/corrupted binary `int16_t` WS frames, and noisy/corrupted UART/SPI/CAN bitstreams run under ASan+UBSan with zero crashes, leaks, or undefined behavior.
@@ -147,7 +147,7 @@ Time is a mandatory test dimension (`base_tech_spec.md` §13): every test that c
 | C++23 Unit & Security/Fuzz Tests (CTest) | `30 s` | `60 s` (`dev-asan` / `dev-tsan`) |
 | C++23 Integration Tests (CTest) | `60 s` | `60 s` |
 | Vitest Unit / Contract / View (per test) | `10 s` | — |
-| Playwright E2E Smoke (suite / per test) | `120 s` suite / `30 s` test | — |
+| Playwright E2E, full suite (Chromium + Firefox, one after the other) / per test | `480 s` suite / `30 s` test | `1200 s` suite in hosted CI, whose machines are slower. A stuck test ends after its `30 s` |
 
 **Timeout Triage & Realism Rule:** Whenever any test hits its timeout:
 1. **Diagnose hang vs. legitimate work first:** Inspect whether the test deadlocked, leaked a socket/timer, or hit an algorithmic regression vs. deterministic work exceeding the limit under the active preset/runner.
@@ -227,7 +227,7 @@ Executed host-native on the Linux machine connected to the physical PicoScope 54
 4. **`[Human / Gate 4B]`** Physically toggle probe attenuation (`1x` vs `10x`), update channel config, and verify reported volts scale accurately and display the matching UI badge.
 5. **`[Human / Gate 4B]`** Verify USB handoff: `scope-cli hardware release` → open desktop PicoScope 7 & capture → close PicoScope 7 → `scope-cli hardware acquire` → resume `scoped` capture without restarting the daemon.
 6. **`[Human / Gate 4B]`** Verify clean recovery on physical USB unplug/replug (`DeviceNotFound` degraded state -> `acquire` recovery).
-7. **`[Gate 4A -> 4B]`** **Unreachable-trigger watchdog abort on real hardware:** arm `Normal` trigger above the live signal amplitude, confirm `ps5000aStop` aborts cleanly at `timeout_ms` (`408 CaptureTimeout`), and confirm subsequent captures succeed without wedging the USB handle.
+7. **`[Gate 4A -> 4B]`** **Unreachable-trigger watchdog abort on real hardware:** arm `Normal` trigger above the live signal amplitude, confirm `ps5000aStop` aborts cleanly at `timeout_ms` (`504 CaptureTimeout`), and confirm subsequent captures succeed without wedging the USB handle.
 8. **`[Gate 4A -> 4B]`** **Real analog clipping/overrange:** set voltage range below the physical probe-cal/test signal amplitude and verify `clipped: true` in CLI stats and a visible clip indicator in the Browser UI.
 9. **`[Human / Gate 4B]`** **Live USB preview + agent interleaving UX:** observe live physical traces in the Browser UI while issuing `scope-cli capture` and `scope-cli slice`, verifying smooth pause/resume and accurate ghost overlays on real signals.
 

@@ -16,11 +16,27 @@ All `/api/v1/*` endpoints and `/ws/stream` flow through a single transport-agnos
 
 | `transport.mode` | Listeners & Security Posture | Auth Requirement |
 |---|---|---|
-| `local` *(default)* | Loopback HTTP/WS (`127.0.0.1:20700`) + `0660` UDS (`/run/scoped/scoped.sock`, fallback `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`). `Host`/`Origin` validated against `allowed_origins`. | Off on UDS (`0660` POSIX permissions); **optional** on HTTP/WS if `SCOPED_API_TOKEN` is set in daemon environment. |
-| `lan` | Configurable LAN/VPN bind (`bind_host:http_port`). **Fail-closed startup:** `scoped` refuses to start with `TransportErrorCode::InvalidTransportConfig` unless `SCOPED_API_TOKEN` is set **AND** either native OpenSSL TLS (`tls_enabled: true` + `tls_cert_path` + `tls_key_path`) or `behind_tls_proxy: true` is configured. Optional `allowed_cidrs` peer filtering + `Host`/`Origin` allowlist. | **Mandatory** on all HTTP/WS endpoints (`Authorization: Bearer <token>` via constant-time `CRYPTO_memcmp`). UDS remains local-only `0660`. |
+| `local` *(default)* | Loopback HTTP/WS (`127.0.0.1:20700`) + `0660` UDS (`/run/scoped/scoped.sock`, fallback `$XDG_RUNTIME_DIR/scoped/scoped.sock` → `/tmp/scoped-<uid>/scoped.sock`). `Host` must be a loopback name (any port) or a name from `allowed_origins`; `Origin` see below. | Off on UDS (`0660` POSIX permissions); **optional** on HTTP/WS if `SCOPED_API_TOKEN` is set in daemon environment. |
+| `lan` | Configurable LAN/VPN bind (`bind_host:http_port`). **Fail-closed startup:** `scoped` refuses to start with `TransportErrorCode::InvalidTransportConfig` unless `SCOPED_API_TOKEN` is set **AND** either native OpenSSL TLS (`tls_enabled: true` + `tls_cert_path` + `tls_key_path`) or `behind_tls_proxy: true` is configured. Optional `allowed_cidrs` peer filtering. `Host` must be `bind_host` or a name from `allowed_origins`; `Origin` see below. | **Mandatory** on all HTTP/WS endpoints (`Authorization: Bearer <token>` via constant-time `CRYPTO_memcmp`). UDS remains local-only `0660`. |
 | `relay_client` | Post-MVP outbound `wss://` relay seam. Returns `TransportErrorCode::UnsupportedTransportMode` during MVP Phases 0–5. | Outbound mTLS/Bearer (post-MVP). |
 
 The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser UI, and it skips the `Host`, `Origin`, and `allowed_cidrs` checks.
+
+### Network and connection limits
+- `allowed_cidrs` is checked when a TCP connection is accepted. A refused peer is closed at once, before TLS and without an HTTP answer. Every request is checked again, so a list changed while running gives `403 ForbiddenCidr` on a connection that is already open, and an open WebSocket from an address that is no longer allowed is closed.
+- Open connections: 512 over TCP (HTTP and WebSocket together), 64 per remote address, 128 on the Unix socket. A connection over a limit is closed at once. Loopback addresses have no per-address limit, and 64 of the 512 are kept for them, so an SSH tunnel still gets in. With `behind_tls_proxy` no address has a limit and nothing is kept.
+- Seven LAN machines, or one machine with several addresses, can still take all 448 places open to the network; `allowed_cidrs` is the protection against that.
+- Users behind a TCP passthrough proxy or a container bridge share one address, and so its 64 places, unless `behind_tls_proxy` is set.
+- `scoped` logs closed connections to stderr: each address and reason once a minute, with the number held back.
+- The first request header must arrive within 10 s of connecting, TLS handshake included. A body then has 30 s, and a kept connection may idle 30 s between requests.
+
+### `Host` and `Origin`
+Both are checked on every TCP request, including static files and the WebSocket upgrade. A refused request gets `403 ForbiddenOrigin`.
+
+- `Host` is checked first and stops DNS rebinding: a foreign name that points at this machine is refused. A missing, malformed or repeated `Host` is refused too.
+- `Origin` may be absent (`scope-cli`, `curl`). Otherwise it must be listed in `allowed_origins`, or be the page's own origin: scheme, host and port match the address in `Host`. This is why the page also works through a forwarded port such as `http://127.0.0.1:8080`.
+- The scheme must be `https` with `tls_enabled` or `behind_tls_proxy`, otherwise `http`. A missing port means `443` or `80`. `localhost` and `127.0.0.1` are different origins. `Origin: null` is always refused.
+- A proxy that changes `Host` needs its public address in `allowed_origins`.
 
 ### WebSocket Auth (`ws-ticket`) Rule
 - Long-lived Bearer tokens **must never** appear in URL query strings or browser `localStorage`.
@@ -30,10 +46,21 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
   3. Daemon issues a CSPRNG opaque ticket (`ws_ticket_ttl_s = 30`, `single_use: true`).
   4. Browser upgrades WebSocket via `wss://<host>/ws/stream?ticket=<ticket>`.
   5. Missing, expired, or replayed tickets fail upgrade with `401 Unauthorized` (`TransportErrorCode::InvalidWsTicket`).
-- `GET /api/v1/ui-config` and static SPA assets (`ui/dist/`, fallback `index.html`) are served so the browser can boot and render the in-memory sign-in modal on `401 Unauthorized` without a blank screen.
+- `GET /api/v1/ui-config` and the static UI files need no token, in `lan` mode too, so the browser can load the page and ask for the token when the API answers `401`. `allowed_cidrs`, `Host` and `Origin` are still checked.
+
+### Static UI Files
+| Request | Answer | `Cache-Control` |
+|---|---|---|
+| File below `/assets/` (hashed names) | the file, or `404 NotFound` if it is missing | `public, max-age=31536000, immutable` |
+| Any other existing file, and `/index.html` | the file | `no-cache` |
+| Any other path, such as `/captures/abc` | `index.html` (SPA route) | `no-cache` |
+
+Every response carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`, so no website can show the page in a frame.
+
+API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files are served as `font/woff2`.
 
 ### Request Body & Path Safety
-- Request bodies exceeding `max_request_body_bytes` (`1,048,576` B default) fail with `400 BadRequest` (or `413` mapped to `BadRequest`).
+- Request bodies exceeding `max_request_body_bytes` (`1,048,576` B default) fail with `400 BadRequest` (or `413` mapped to `BadRequest`). A too large `Content-Length` is answered before the body is read, and `Expect: 100-continue` gets `100 Continue` only when the body will be read. After refusing a request, `scoped` reads up to 16 MiB more for up to 2 s, so that the answer arrives. Larger or slower uploads can still see a reset.
 - Any `capture_id` containing `/`, `\`, `..`, or NUL fails fast with `400 InvalidCaptureId`; all file reads/writes are strictly confined inside `acquisition.data_dir`.
 - Every HTTP request accepts an optional `X-Correlation-Id` header (daemon generates one when omitted) and echoes it in response headers and error payloads.
 
@@ -47,9 +74,9 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
 | `GET /api/v1/capabilities` | Per mode | Yes | — | `CapabilitiesResponse` | `GetCapabilities` + `GetAcquisitionLimits` + `ListPlugins` | — |
 | `GET /api/v1/config` | Per mode | Yes | — | `HardwareConfigResponse` | `GetHardwareStatus` / active config | — |
 | `PUT /api/v1/config` (`?dry_run=true`) | Per mode | With `expected_config_revision` | `UpdateHardwareConfigRequest` | `UpdateHardwareConfigResponse` | `ValidateHardwareConfig` / `ApplyHardwareConfig` | `hardware.config_applied` (when `!dry_run`) |
-| `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` |
+| `POST /api/v1/capture` | Per mode | With `request_id` | `CaptureRequest` | `CaptureResponse` | `RequestCapture` | `capture.ready` / `capture.failed`, then `capture.persisted` or, if saving fails, `capture.failed` with `capture_id` |
 | `POST /api/v1/capture/cancel` | Per mode | Yes | `CancelCaptureRequest` | `CancelCaptureResponse` | `CancelCapture` | `capture.failed` (`CaptureAborted`) |
-| `GET /api/v1/captures` | Per mode | Yes | — | `CaptureListResponse` | `ListCaptures` | — |
+| `GET /api/v1/captures` | Per mode | Yes | Query: `limit` (`1` to `10000`): only the newest entries. Without it, all. Newest first | `CaptureListResponse` | `ListCaptures` | — |
 | `GET /api/v1/captures/{id}` | Per mode | Yes | — | `CaptureMetadataResponse` | `GetCaptureMetadata` | — |
 | `GET /api/v1/captures/{id}/envelope` | Per mode | Yes | Query: `t_start_ns`, `t_end_ns`, `bins`, `channels`, `transitions=true`, `source=ui\|agent`, `source_tool` (name shown in `agent.inspection_recorded`) | `EnvelopeResponse` | `GetCaptureEnvelope` / `GetCaptureSlice` | `agent.inspection_recorded` (when `source=agent`) |
 | `GET /api/v1/captures/{id}/raw` | Per mode | Yes | Query: `part=bin\|json` (`RawDownloadQuery`) | `application/octet-stream` (`part=bin`) or `CaptureRawSidecar` (`part=json`) | `OpenCaptureRawStream` | — |
@@ -108,16 +135,24 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
 ### 3.3 Optimistic Concurrency (`expected_config_revision`)
 - Every successful `PUT /api/v1/config` (non-dry-run) monotonically increments `config_revision`.
 - `PUT /api/v1/config` and `POST /api/v1/capture` accept optional `expected_config_revision`.
-- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` for a lasting change.
+- `num_samples` and `config` on `POST /api/v1/capture` apply to that capture only. They change neither `GET /api/v1/config` nor `config_revision`, and the response carries the revision that was active. Use `PUT /api/v1/config` to change the oscilloscope for all captures, until `scoped` restarts.
 - If supplied and unequal to the active `config_revision`, hardware is not touched and the daemon returns `409 Conflict` (`HardwareErrorCode::ConfigRevisionMismatch`).
 
 ### 3.4 `Observe` / `Manual` Lease Arbitration
 - Default mode is `observe`: browser control rail is read-only; agent captures pause preview cleanly, capture a block, and resume preview.
 - Acquiring `manual` via `POST /api/v1/lock` (`action: "acquire"`) grants exclusive write control to `holder_id` (optionally tied to `ws_client_id`).
 - While `manual` is active, foreign mutating `PUT /api/v1/config` or `POST /api/v1/capture` requests fail fast with `409 Conflict` (`HardwareErrorCode::ManualLockActive`).
+- `POST /api/v1/hardware/release` and `/hardware/acquire` are refused the same way. `HardwareLifecycleRequest` takes an optional `holder_id`, with the same rules as in the config request. There is no exception for the Unix socket; an admin ends the lock first (`scope-cli lock release-admin`).
 - Automatic expiry reverts `manual` → `observe` after `manual_lock_idle_timeout_s` (`300 s`, CI `5 s`) of inactivity, or `ws_disconnect_grace_s` (`15 s`, CI `2 s`) after the lock-holding WS client disconnects.
+- `lease.changed` is also sent when the holder renews the lease (`reason: "renewed"`), directly or through a change or capture. A renewal is announced only if it moves the end by at least `1 s`, so there is at most one per second.
 - `LeaseStatus.acquired_at_ns` and `expires_at_ns` are Unix time in nanoseconds; use `remaining_s` when the client clock may differ from the daemon's.
 - `POST /api/v1/lock/force-release` allows admin recovery over UDS or with a valid `SCOPED_API_TOKEN`.
+
+### 3.5 Request Source and Temporary Captures
+- `CaptureRequest` and `AnalyzeRequest` take an optional `source`: `ui` or `agent`. It is a label that the client declares, never used for access control. Other values are a `400 BadRequest`. `scope-cli` always sends `agent`.
+- A capture keeps its `source` in the JSON sidecar. `CaptureListResponse` items, `CaptureMetadataResponse`, `CaptureRawSidecar` and `capture.ready` return it; it is absent when unknown. A `request_id` retry keeps the first request's `source`.
+- `temporary: true` (in list items, metadata and `capture.ready`) means that the capture is only in memory and will not be saved: `persist: false`, persistence switched off, a failed write, or files deleted by the storage limit. It is `false` while a capture is still being written. Temporary captures are listed like the others.
+- `save_failed: true` (in list items and metadata, only sent when true) means that the capture should have been saved, but writing it failed or the storage limit deleted its files. It separates these from captures that were never to be saved. `capture.ready` never carries it, because it is sent before the write ends; a failed write follows as `capture.failed` with a `capture_id`.
 
 ---
 
@@ -125,9 +160,12 @@ The Unix socket serves only `/api/v1/*`: it has no `/ws/stream` and no browser U
 
 ### 4.1 Connection Lifecycle & Backpressure
 - **Snapshot-then-stream:** Clients fetch `/api/v1/ui-config`, `/api/v1/status`, `/api/v1/capabilities`, and `/api/v1/config` on initial load and after every reconnect, then apply `/ws/stream` updates.
-- **Heartbeats:** Server sends RFC 6455 Ping frames every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
+- **Heartbeats:** Server sends RFC 6455 Ping frames at least every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
 - **Preview subscription:** Preview is off after connecting. Send `{"type":"subscribe","preview_enabled":true}` to receive binary preview frames and `false` to stop them. The oscilloscope previews only while at least one client is subscribed, at `acquisition.preview_target_fps` (default `30`).
 - **Preview mailbox:** Each WS client owns a strict **1-slot drop-oldest** binary preview mailbox so slow SSH/LAN clients never back-pressure `HardwareSystem` or `AcquisitionSystem`.
+- **Preview flow control:** After each preview the server sends a Ping frame with the number of that preview as its payload. The Pong, which every WebSocket client sends by itself, confirms all previews up to that number. The server allows between 1 and 8 unconfirmed previews: more while Pongs return within `400 ms`, fewer when they are late (so a round trip above `400 ms` gets one preview at a time). Until then the newest preview waits in the mailbox, so pictures stay current even when a tunnel buffers megabytes. Text events never wait for a Pong. A client that does not answer Pings gets one preview and no more.
+- **No send delay:** `scoped` sets `TCP_NODELAY` on every TCP connection, so frames leave one by one instead of in clumps.
+- **Application ping:** Send `{"type":"ping","client_ts_ms":N}` (`N` is a non-negative integer) to measure the round trip. Only that client gets a `pong` event with the same `client_ts_ms`. It waits in the client's bounded text queue with the other events, so the oldest are dropped when a client does not read.
 
 ### 4.2 JSON Text Event Envelope (`schemas/ws_events.schema.json`)
 Every server-to-client text frame conforms to `WsServerEvent`:
@@ -149,6 +187,15 @@ Every server-to-client text frame conforms to `WsServerEvent`:
 }
 ```
 
+`capture.failed` has two meanings:
+- Without `capture_id`: the capture did not happen.
+- With `capture_id` and the error `PersistenceFailed`: the capture succeeded, `capture.ready` was sent before, but it could not be saved. It stays in memory only, until newer captures replace it. `request_id` is present if the request had one. Do not treat the capture request as failed.
+
+`analysis.completed` also carries:
+- `t_start_ns`, `t_end_ns`: the window that was analysed (the whole capture when the request gave none).
+- `channels`: the channels, pins (`D3`) or ports (`PORT0`) the plugin was asked to use, from its `channel`, `reference_channel` and `pins` parameters, or the default `channel`. Absent when the parameters name none.
+- `source`: the request's `source`, when it had one.
+
 | Stream Topic (`type`) | Projected Bus Event(s) | Payload Definition (`ws_events.schema.json`) |
 |---|---|---|
 | `hello` | Connection established (`TransportSystem`) | `WsHelloPayload` |
@@ -165,6 +212,7 @@ Every server-to-client text frame conforms to `WsServerEvent`:
 | `config.changed` | `ConfigChanged` / `UiConfigUpdated` | `WsConfigChangedPayload` |
 | `config.requires_restart` | `ConfigRequiresRestart` | `WsConfigRequiresRestartPayload` |
 | `config.rejected` | `ConfigRejected` | `WsConfigRejectedPayload` |
+| `pong` | Client `ping` (`TransportSystem`, to that client only) | `WsPongPayload` |
 | `error` | Stream-scoped `ApiError` | `WsErrorPayload` |
 
 ### 4.3 Binary `int16_t` Envelope Frame Layout (Little-Endian)
@@ -193,7 +241,7 @@ Emitted in ascending bit order of `analog_mask`. Each `ChannelScaleRecord` is `1
 | `+0` | `4` | `float32` | `volts_per_count` | Volts per ADC count (already multiplied by `probe_attenuation`) |
 | `+4` | `4` | `float32` | `offset_volts` | DC offset in volts (after attenuation) |
 | `+8` | `2` | `int16_t` | `clip_low` | Lower ADC clip threshold (e.g. `-32512`) |
-| `+10` | `2` | `int16_t` | `clip_high` | Upper ADC clip threshold (e.g. `32512`) |
+| `+10` | `2` | `int16_t` | `clip_high` | Upper ADC clip threshold (e.g. `32512`). `volts_per_count * clip_high` is the range at the probe tip (`range_mv / 1000 * probe_attenuation`): the browser UI draws the scale from it, so every driver must keep this |
 | `+12` | `1` | `uint8_t` | `channel_index` | `0 = A`, `1 = B`, `2 = C`, `3 = D` |
 | `+13` | `1` | `uint8_t` | `probe_attenuation` | `1`, `10`, or `100` (echoed for UI attenuation badge) |
 | `+14` | `1` | `uint8_t` | `channel_flags` | Bit 0 = `clipped`, Bit 1 = `ac_coupled`, Bits 2..7 = `0` |
@@ -257,7 +305,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `LeaseNotOwned` | `403` | Recoverable | Caller tried to release/renew another session's lease | Refresh `GET /api/v1/status`; do not mutate foreign lease |
 | `ConfigInvalid` | `400` | Recoverable | Requested channel/timebase/trigger exceeds device capabilities | Check `GET /api/v1/capabilities` or `PUT /api/v1/config?dry_run=true` |
 | `ConfigRevisionMismatch` | `409` | Recoverable | `expected_config_revision` does not match active revision | Re-read `GET /api/v1/config` and retry with updated revision |
-| `CaptureTimeout` | `408` | Recoverable | Trigger did not fire within `timeout_ms`; watchdog aborted | Check trigger source/threshold/auto-trigger or raise `timeout_ms` |
+| `CaptureTimeout` | `504` | Recoverable | Trigger did not fire within `timeout_ms`; watchdog aborted. Not `408`, which browsers answer by sending the request again | Check trigger source/threshold/auto-trigger or raise `timeout_ms` |
 | `CaptureAborted` | `499` | Recoverable | Capture cancelled by shutdown, `release`, or caller cancel | Re-issue capture once hardware is idle |
 | `ProfileLoadFailed` | `500` | Degraded | Static device profile JSON malformed or unreadable | Fix `config/profiles/*.json`; live hardware falls back with `profile_matched: false` |
 | `QueueFull` | `503` | Recoverable | Hardware command queue saturated | Back off and retry with a fresh correlation ID |
@@ -294,7 +342,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 | `BindFailed` | — | Fatal | Failed to bind HTTP/HTTPS listener or UDS path | Check permissions/existing socket and restart |
 | `Unauthorized` | `401` | Recoverable | Missing or invalid `Authorization: Bearer` token | Set `SCOPED_TOKEN` / `--token` or sign in via browser auth modal |
 | `InvalidWsTicket` | `401` | Recoverable | Missing, expired, or already-consumed `/ws/stream` ticket | Request fresh ticket via `POST /api/v1/auth/ws-ticket` and reconnect |
-| `ForbiddenCidr` | `403` | Recoverable | Peer IP outside configured `allowed_cidrs` | Connect from allowed subnet or update `allowed_cidrs` |
+| `ForbiddenCidr` | `403` | Recoverable | Peer IP outside configured `allowed_cidrs` (only on a connection opened before the list changed; new ones are closed at once) | Connect from allowed subnet or update `allowed_cidrs` |
 | `ForbiddenOrigin` | `403` | Recoverable | Disallowed `Host` or `Origin` header | Access via configured loopback/LAN origin |
 | `BadRequest` | `400` / `405` | Recoverable | Malformed JSON body, missing query param, or body too large (`400`); HTTP method not allowed for the route (`405`) | Fix request payload per `schemas/api.schema.json` |
 | `RequestTimeout` | `504` | Recoverable | Backend system did not respond within HTTP request deadline | Retry with fresh correlation ID (or same `request_id` for capture) |
@@ -305,5 +353,7 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
 ## 6. UI Runtime Configuration (`config/ui.json`)
 
 - **Serving & watching:** `TransportSystem` serves `config/ui.json` at `GET /api/v1/ui-config`. `ConfigSystem` watches `config/ui.json` and publishes field-level `config.changed` events (`target: "ui"`) bridged onto `/ws/stream`.
+- **Unknown keys:** `UiConfigResponse.unknown_keys` lists the keys in `config/ui.json` that `scoped` does not know and ignores; it is empty when the file is fine. When an edit changes only this list, `config.changed` (`target: "ui"`) has empty `diffs`; fetch `/api/v1/ui-config` again.
+- **Refused file:** after a `config.rejected` with `target: "ui"`, `scoped` keeps the settings it had, and `GET /api/v1/ui-config` does not say that the file is refused. The next accepted reload always sends `config.changed` (`target: "ui"`), with empty `diffs` if the file is as before.
 - **Tier-1 defaults:** `theme: "dark"`, `default_view_mode: "full"`, `activity_log_limit: 1000`, `stream_max_fps: 60`, `ruler_units: "auto"`, `activity_log_collapsed: false`.
 - **Tier-2 `localStorage` whitelist:** Only `theme`, `default_view_mode`, `ruler_units`, and `activity_log_collapsed` may be overridden by the browser user; unknown Tier-2 keys reject loudly and surface an error, and unknown Tier-1 keys display a persistent degraded-config banner while falling back to defaults.

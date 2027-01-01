@@ -28,6 +28,7 @@ struct HardwareSystemSettings {
   DriverKind driver = DriverKind::Mock;
   std::string mock_profile{"5444DMSO"};
   std::string profiles_dir{"config/profiles"};
+  bool mock_motion = false;
   std::uint32_t capture_timeout_default_ms = 5000;
   std::uint32_t capture_timeout_max_ms = 60000;
   std::uint32_t manual_lock_idle_timeout_s = 300;
