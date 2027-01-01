@@ -11,8 +11,8 @@ For end-user documentation, see [User Documentation](../user/README.md). For AI 
   - The `scoped` daemon at `build/<preset>/scoped`: `app/main.cpp` uses only `ws::App` from `include/user/user_api.h`, implemented in `src/app/`. After `scripts/build.sh debug`, run `build/debug/scoped --driver mock` from the project root (`--help` lists the flags).
   - The command-line client `build/<preset>/scope-cli` (alias `scope`) from `cli/`. It uses only the wire API and shares no code with the systems. `tests/integration/daemon_cli_e2e_test.cpp` runs both real binaries and checks every reply against `schemas/`.
   - Benchmark binaries: `acquisition_bench` and `ws_encode_bench` (`build/<preset>/bench/`).
-  - The Stage 3.1 browser UI in `ui/`: client, state, plot engine, and app shell with the live view, served by `scoped` from `ui/dist`.
-- **Not yet implemented:** `PicoDriver`, Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`), and the Stage 3.2 parts of the UI (zoom, cursors, settings form, Measure).
+  - The browser UI in `ui/`: client, state, plot engine, and app shell with the live view, captures with zoom, cursors and Agent view, settings form, Measure, command palette, and download. `scoped` serves it from `ui/dist`.
+- **Not yet implemented:** `PicoDriver` and Tier-1.5 plugins (`diff_channel`, `decode_uart`, `decode_spi`, `decode_can`).
 - **Minimal 5-system wiring pattern on `ws::Bus`** (what `src/app/app_api.cpp` does; use it directly only in tests and harnesses):
   1. **Startup order:** Construct and initialize/start systems in order: `ConfigSystem` -> `HardwareSystem` -> `AcquisitionSystem` -> `AnalysisSystem` -> `TransportSystem`.
   2. **Tier-1 vs. Tier-2 overrides:** Load `config/app.config.json` (or `config/ci.config.json`) via `ConfigSystem::load_app_config(...)`. Pass Tier-1 system overrides via `*SystemOptions::tier1_overrides_json = config_sys.extract_tier1_overrides("<system>")` at construction, and pass Tier-2 user overrides via `sys.initialize(manifest->systems.at("<system>").config_path, config_sys.extract_system_overrides("<system>"))`.

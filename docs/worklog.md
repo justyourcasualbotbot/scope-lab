@@ -857,3 +857,11 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Independent reviews** (Neon): daemon 1 major and 4 minor points, page 6 major and 4 minor points. All fixed except one that was rejected (a cached page after Back) and some extra test cases.
 - **Checks:** 227 C++ tests in `debug`, `dev-asan` and `dev-tsan`, the new flow-control tests 20 times under both sanitizers; 489 UI unit tests; 188 browser tests in Chromium and Firefox, 2 skipped (touch in Firefox); JS bundle 102 of 250 KB.
 - **Not tested:** real phones, Safari, screen readers, a real SSH tunnel or reverse proxy, real hardware.
+
+---
+
+## Stage `3.2` & Phase `3` — Signed Off (`2027-01-01`)
+
+- **Gate 4B (Lead Sign-Off):** **Signed off** (`2027-01-01`). Stage `3.2`, and with it Phase 3 (browser UI), is complete on `dev`.
+- **Next:** the lead merges the pull request `dev -> main`, then the tag `phase/3`. No release and no version tag.
+- **Open for later:** backlog items 28–33 in `docs/project_plan.md`; item 33 (live view waits for its trigger in 5 s pieces) is due before `PicoDriver`.
