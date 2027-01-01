@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import type { Download, Locator, Page } from "@playwright/test";
 import { appPage, status, topButton } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
-import { clearBanners } from "./support/banners";
 import type { Daemon } from "./support/daemon";
 
 /** Measure, the command palette, and the download of a capture on the real product. */
@@ -55,8 +54,6 @@ test("Single, then Measure shows the daemon's numbers, also from T1 to T2", asyn
   daemon,
 }) => {
   await page.goto(daemon.url);
-  // A banner that arrives late moves the page between mouse down and up.
-  await clearBanners(page, daemon);
   await openTab(page, "Measure");
   await expect(inspector(page)).toContainText("Measuring needs a capture.");
   await inspector(page).getByRole("button", { name: "Single" }).click();
@@ -201,7 +198,6 @@ test("a capture that is only in memory downloads too", async ({ page, daemon }) 
 
 test("a held Enter in the palette presses nothing behind it", async ({ page, daemon }) => {
   await appPage(daemon).openLive(page);
-  await clearBanners(page, daemon);
   let captures = 0;
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().endsWith("/api/v1/capture")) captures += 1;
@@ -227,7 +223,6 @@ test("a held Enter in the palette presses nothing behind it", async ({ page, dae
 
 test("the focus is never lost", async ({ page, daemon }) => {
   await appPage(daemon).openCapture(page);
-  await clearBanners(page, daemon);
   await openTab(page, "Measure");
   // A slow answer, so that Cancel appears.
   await page.route("**/api/v1/analyze", async (route) => {
@@ -271,7 +266,6 @@ test("the focus is never lost", async ({ page, daemon }) => {
 test("a double click on Open stays in the list", async ({ page, daemon }) => {
   await daemon.api("POST", "/api/v1/capture", {});
   await appPage(daemon).openCapture(page);
-  await clearBanners(page, daemon);
   await openTab(page, "Captures");
   const captures = page.getByRole("tab", { name: "Captures" });
   await inspector(page)
@@ -286,7 +280,6 @@ test("a double click on Open stays in the list", async ({ page, daemon }) => {
 test("on a small phone a new result comes into view", async ({ page, daemon }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await appPage(daemon).openCapture(page);
-  await clearBanners(page, daemon);
   await openTab(page, "Measure");
   await inspector(page)
     .getByRole("radio", { name: /gpio_events/ })

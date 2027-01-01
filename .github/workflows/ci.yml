@@ -370,3 +370,12 @@ jobs:
           ./scripts/build.sh debug
           ./scripts/build_ui.sh
           ./scripts/test_ui.sh e2e
+
+      - name: Keep the screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: ui/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7

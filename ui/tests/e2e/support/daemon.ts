@@ -167,8 +167,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       await edit(name, { ...defaults[name], ...settings[name] });
     }
     await launch();
-    // A restart has to use the port that was chosen now.
-    await edit("transport", { http_port: Number(new URL(url).port) });
   } catch (error) {
     await dispose();
     throw error;
@@ -183,7 +181,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     api,
     needRestart,
     stop,
-    start: launch,
+    async start() {
+      // The port that was chosen first. Written while it runs, this would show "Restart needed" on
+      // the page at a random moment, and a banner moves the button that a test is just pressing.
+      await edit("transport", { http_port: Number(new URL(url).port) });
+      await launch();
+    },
     dispose,
   };
 }

@@ -1,6 +1,5 @@
 import { expect, type Locator, type Page, type Response, test } from "@playwright/test";
 import { appPage, status, topButton } from "./support/app_plot_page";
-import { clearBanners } from "./support/banners";
 import { type Daemon, startDaemon } from "./support/daemon";
 import { plotStats } from "./support/frame_times";
 import { slowProxy } from "./support/proxy";
@@ -31,7 +30,6 @@ const windowOf = async (page: Page): Promise<(string | null)[]> => [
 
 test("the daemon stops and returns: zoom and an unsaved change are kept", async ({ page }) => {
   await appPage(daemon).openCapture(page);
-  await clearBanners(page, daemon);
   const address = page.url();
   const view = page.getByRole("region", { name: "View" });
   const zoom = view.getByRole("button", { name: "Zoom in" });

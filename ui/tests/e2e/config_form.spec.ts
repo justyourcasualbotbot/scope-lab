@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { appPage, topButton } from "./support/app_plot_page";
-import { expect, test } from "./support/app_test";
+import { expect, releaseManual, test } from "./support/app_test";
 import type { Daemon } from "./support/daemon";
 
 /** The settings form, the unsaved bar, and the trigger marker on the real product. */
@@ -22,17 +22,10 @@ interface Active {
 
 let initial: Config;
 const active = async (daemon: Daemon) => (await daemon.api("GET", "/api/v1/config")) as Active;
-/** Releases the lock on behalf of whoever holds it, as that holder. */
-async function release(daemon: Daemon): Promise<void> {
-  const lease = (await daemon.api("GET", "/api/v1/lock")) as { holder_id?: string };
-  if (lease.holder_id !== undefined) {
-    await daemon.api("POST", "/api/v1/lock", { action: "release", holder_id: lease.holder_id });
-  }
-}
 
 // One daemon serves every test: each starts without a lock and with the same settings.
 test.beforeEach(async ({ daemon }) => {
-  await release(daemon);
+  await releaseManual(daemon);
   initial ??= (await active(daemon)).config;
   await daemon.api("PUT", "/api/v1/config", { config: initial });
 });
@@ -320,7 +313,7 @@ test("changes of others arrive under the edits, also after Manual was lost", asy
 }) => {
   await openManual(page, daemon);
   await range(page).selectOption("5000");
-  await release(daemon);
+  await releaseManual(daemon);
   await expect(bar(page)).toContainText("You no longer have Manual control.");
   await expect(apply(page)).toBeDisabled();
   await expect(range(page)).toBeDisabled();

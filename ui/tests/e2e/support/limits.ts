@@ -26,11 +26,13 @@ export const LIVE_LIMITS: FrameLimits = {
 
 /**
  * The start of the drag falls into this short recording, so a few pictures are missing (50 to 58
- * per second drawn). Pictures delayed by resizing gave 31 at 2x.
+ * per second drawn). Pictures delayed by resizing gave 31 at 2x. Firefox needs several cores to
+ * lay out the page that often: with two or four of them a healthy page draws 56 to 90 %, so CI
+ * only notices a clearly broken one.
  */
 export const SEAM_LIMITS: FrameLimits = {
   ...LIMITS,
-  ...(process.env["CI"] ? CI_RATE : { minDrawnPerSecond: 45 }),
+  ...(process.env["CI"] ? { ...CI_RATE, minDrawnShare: 0.5 } : { minDrawnPerSecond: 45 }),
 };
 
 export function check(

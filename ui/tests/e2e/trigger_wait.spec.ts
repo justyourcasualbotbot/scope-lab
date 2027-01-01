@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { appPage, status, topButton } from "./support/app_plot_page";
-import { expect, test } from "./support/app_test";
+import { expect, releaseManual, test } from "./support/app_test";
 import type { Daemon } from "./support/daemon";
 
 /** What the page does while the trigger does not come, on the real product. */
@@ -29,21 +29,14 @@ async function setTrigger(daemon: Daemon, change: Partial<Trigger>): Promise<voi
   await daemon.api("PUT", "/api/v1/config", { config });
 }
 
-async function release(daemon: Daemon): Promise<void> {
-  const lease = (await daemon.api("GET", "/api/v1/lock")) as { holder_id?: string };
-  if (lease.holder_id !== undefined) {
-    await daemon.api("POST", "/api/v1/lock", { action: "release", holder_id: lease.holder_id });
-  }
-}
-
 // One daemon serves every test file: the settings go back afterwards.
 test.beforeEach(async ({ daemon }) => {
-  await release(daemon);
+  await releaseManual(daemon);
   initial ??= await active(daemon);
   await setTrigger(daemon, { mode: "normal", threshold_v: UNREACHABLE_V });
 });
 test.afterEach(async ({ daemon }) => {
-  await release(daemon);
+  await releaseManual(daemon);
   await daemon.api("PUT", "/api/v1/config", { config: initial });
 });
 

@@ -1,7 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { appPage, status, topButton } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
-import { clearBanners } from "./support/banners";
 import { cursorHandle } from "./support/scenarios";
 
 /** What the user has set up survives every display class and every rotation. */
@@ -65,7 +64,6 @@ for (const route of ["/", "/captures/:id"]) {
     } else {
       await appPage(daemon).openCapture(page);
     }
-    await clearBanners(page, daemon);
     const view = page.getByRole("region", { name: "View" });
     const division = view.getByTitle("Time between two grid lines");
     const whole = await division.textContent();

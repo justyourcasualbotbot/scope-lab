@@ -5,7 +5,6 @@ import { promisify } from "node:util";
 import type { Locator, Page, Request } from "@playwright/test";
 import { appPage, topButton } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
-import { clearBanners } from "./support/banners";
 import { plotStats } from "./support/frame_times";
 import { cursorHandle, plotRegion } from "./support/scenarios";
 
@@ -287,7 +286,6 @@ test("panning past what is loaded never leaves an empty stretch", async ({ page,
 test("a phone with both cursor pairs on still shows the plot", async ({ page, daemon }) => {
   await page.setViewportSize({ width: 390, height: 664 });
   await appPage(daemon).openCapture(page);
-  await clearBanners(page, daemon);
   await viewBar(page).getByRole("button", { name: "T1 T2" }).click();
   await viewBar(page).getByRole("button", { name: "V1 V2" }).click();
   const heightOf = async (name: string): Promise<number> =>

@@ -865,3 +865,14 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Gate 4B (Lead Sign-Off):** **Signed off** (`2027-01-01`). Stage `3.2`, and with it Phase 3 (browser UI), is complete on `dev`.
 - **Next:** the lead merges the pull request `dev -> main`, then the tag `phase/3`. No release and no version tag.
 - **Open for later:** backlog items 28–33 in `docs/project_plan.md`; item 33 (live view waits for its trigger in 5 s pieces) is due before `PicoDriver`.
+
+---
+
+## Task `3.2.14` — First Run of the Browser Tests on GitHub (`2027-01-01`)
+
+- **Two Firefox tests failed** in the first long run on GitHub. Both failures come from the tests, and both happen on this machine too with few CPU cores.
+- **A press of Single was lost:** the test setup changed the port setting while `scoped` ran, so a "Restart needed" banner appeared at a random moment. It pushed the top bar down between mouse down and up, and the browser counted no click. The port is now written only before a restart. Before: 3 of 48 runs failed on two cores; after: 0 of 120.
+- **Dragging the line beside the inspector at 2x:** 73 % of the possible pictures were drawn, 75 % were required. With two or four cores Firefox manages 56 to 90 %, with the daemon from before `3.2.10` as well. On CI the limit is 50 % now; elsewhere it stays at 45 pictures per second.
+- **Found while repeating the suite:** the clean-up after a test failed when the closed page had given Manual back a moment earlier. It accepts that now.
+- **Backlog item 34:** a user can lose a click in the same way when a banner appears during the press. This is rare, and avoiding it changes the layout, so the lead decides.
+- **CI** keeps the report of failed browser tests for a week.
