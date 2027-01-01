@@ -356,20 +356,6 @@ TEST_CASE("Digital trigger moves both ports to an edge of the pin",
   }
 }
 
-TEST_CASE("Nothing is connected to EXT", "[mock][trigger]") {
-  Scope scope;
-  AcquisitionConfig config =
-      triggered(TriggerSource::Ext, TriggerDirection::Either, 0.0);
-  REQUIRE(scope.driver.apply_config(config).has_value());
-  const auto missed = scope.capture(30);
-  REQUIRE_FALSE(missed.has_value());
-  CHECK(missed.error().code == HardwareErrorCode::CaptureTimeout);
-
-  config.trigger.mode = TriggerMode::Auto;
-  config.trigger.auto_trigger_ms = 5;
-  CHECK_FALSE(scope.shot(config).meta.trigger_fired);
-}
-
 TEST_CASE("A missing trigger ends as the trigger mode says",
           "[mock][trigger]") {
   Scope scope;

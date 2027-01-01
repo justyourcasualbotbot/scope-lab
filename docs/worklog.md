@@ -884,3 +884,24 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Closed:** Phase 3 is merged to `main` with PR #5 and tagged `phase/3`. All 8 checks on GitHub passed before the merge, including the long ones. No release and no version tag, as decided for now.
 - **Still open:** backlog items 28–34 in `docs/project_plan.md`. Item 33 is due before `PicoDriver`.
 - **Next:** Phase 4, the driver for the real oscilloscope.
+
+---
+
+## Tasks `4.0.1` and `4.0.2` — Trigger Waiting, Limits and Field Names (`2027-01-02`)
+
+- **Stage `4.0`** (approved by the lead) settles the backlog before `PicoDriver`: trigger, settings profiles, banners. No hardware needed.
+- **Live view** with automatic trigger waits for `auto_trigger_ms` as well, so it shows a picture also with 5 s and more. Stop ends a waiting picture at once and never touches a block capture or a newer live view: each live view has a number, and `EndPreviewStream` ends that one.
+- **Queued previews expire** (`not_after`). Before, one that waited behind a very long capture could write into memory that was in use again.
+- **No EXT trigger** on the 5444D MSO: the data sheet says "External trigger input – not MSO models".
+- **`field_path`** in `ApiError` names the refused field; `auto_trigger_ms_max` is part of the capabilities.
+- **Protected files changed:** `hardware_types.h`, `hardware_system.cpp`, `hardware_worker.{h,cpp}`, `device_profile.cpp`, `mock_capabilities.cpp`, `mock_trigger.cpp`, `acquisition_system.{h,cpp}`.
+- **Checks:** 244 tests in `debug`, `dev-asan` and `dev-tsan`; lint.
+- **Not tested:** a driver that ignores aborts. `acquisition` then gives up after 135 s instead of 10 s.
+
+---
+
+## Task `4.0.3` — Banners above the Plot (`2027-01-02`)
+
+- **Banners** stand between the readings and the plot, and only the plot gives way. A press on Single counts also when a banner appears during it.
+- **Known limit:** at 320 px width and 640 px height or less, the view bar can still move by 24 to 50 px. The same can happen when the inspector below the plot is dragged all the way up.
+- **Checks:** 489 UI unit tests; 192 browser tests in Chromium and Firefox, 2 skipped (touch in Firefox).

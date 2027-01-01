@@ -161,7 +161,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 ### 4.1 Connection Lifecycle & Backpressure
 - **Snapshot-then-stream:** Clients fetch `/api/v1/ui-config`, `/api/v1/status`, `/api/v1/capabilities`, and `/api/v1/config` on initial load and after every reconnect, then apply `/ws/stream` updates.
 - **Heartbeats:** Server sends RFC 6455 Ping frames at least every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
-- **Preview subscription:** Preview is off after connecting. Send `{"type":"subscribe","preview_enabled":true}` to receive binary preview frames and `false` to stop them. The oscilloscope previews only while at least one client is subscribed, at `acquisition.preview_target_fps` (default `30`).
+- **Preview subscription:** Preview is off after connecting. Send `{"type":"subscribe","preview_enabled":true}` to receive binary preview frames and `false` to stop them. The oscilloscope previews only while at least one client is subscribed, at `acquisition.preview_target_fps` (default `30`). A picture waits up to `5 s` for its trigger, with trigger mode `auto` `auto_trigger_ms` longer, and then comes without a trigger. When the last client unsubscribes, a waiting picture ends at once and `hardware_state` goes back to `idle`.
 - **Preview mailbox:** Each WS client owns a strict **1-slot drop-oldest** binary preview mailbox so slow SSH/LAN clients never back-pressure `HardwareSystem` or `AcquisitionSystem`.
 - **Preview flow control:** After each preview the server sends a Ping frame with the number of that preview as its payload. The Pong, which every WebSocket client sends by itself, confirms all previews up to that number. The server allows between 1 and 8 unconfirmed previews: more while Pongs return within `400 ms`, fewer when they are late (so a round trip above `400 ms` gets one preview at a time). Until then the newest preview waits in the mailbox, so pictures stay current even when a tunnel buffers megabytes. Text events never wait for a Pong. A client that does not answer Pings gets one preview and no more.
 - **No send delay:** `scoped` sets `TCP_NODELAY` on every TCP connection, so frames leave one by one instead of in clumps.
@@ -281,6 +281,8 @@ All non-2xx REST responses and WS `error` events return `ApiError` (`schemas/com
   "severity": "recoverable"
 }
 ```
+
+- **`field_path` (optional):** the field of an `AcquisitionConfig` that was refused, as a path below `config`: `channels[1].range_mv`, `trigger.threshold_v`, `num_samples`. The index is the position in the request. It comes with `ConfigInvalid`, with `BadRequest` for a malformed config, and with refused captures. It is left out when no single field is to blame, for example when too many channels are on for the resolution, when nothing is enabled, or when the trigger source is switched off. Only the first problem is reported.
 
 ### 5.1 App, System & Config Errors
 | Code | HTTP | Severity | Meaning | Typical Recovery |

@@ -391,6 +391,7 @@ nlohmann::json build_capabilities_response_json(
       {"trigger_sources", std::move(trigger_sources)},
       {"trigger_modes", std::move(trigger_modes)},
       {"trigger_directions", std::move(trigger_directions)},
+      {"auto_trigger_ms_max", caps.auto_trigger_ms_max},
       {"awg_present", caps.awg_present},
       {"plugins", std::move(plugin_arr)},
   };

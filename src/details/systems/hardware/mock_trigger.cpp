@@ -134,9 +134,6 @@ std::optional<std::uint64_t> mock_digital_trigger_shift(
 
 std::optional<MockTriggerShift> mock_find_trigger(
     const TriggerConfig& trigger, const MockTriggerInput& input) noexcept {
-  if (trigger.source == TriggerSource::Ext) {
-    return std::nullopt;  // Nothing is connected to it.
-  }
   if (trigger.source == TriggerSource::Port0 ||
       trigger.source == TriggerSource::Port1) {
     const std::size_t port = trigger.source == TriggerSource::Port0 ? 0U : 1U;

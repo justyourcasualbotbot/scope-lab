@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/error_field_path.h"
 #include "details/common/hardware_config_json.h"
 
 namespace ws::systems::hardware::detail {
@@ -31,9 +32,19 @@ constexpr std::string_view kValidateSource = "hardware.config";
                         std::move(message), std::string(kProfileSource));
 }
 
-[[nodiscard]] HardwareError make_config_error(std::string message) {
-  return ws::make_error(HardwareErrorCode::ConfigInvalid, std::move(message),
-                        std::string(kValidateSource));
+// field_path stays empty when only several fields together are wrong.
+[[nodiscard]] HardwareError make_config_error(
+    std::string message, std::string_view field_path = {}) {
+  return ws::details::common::with_field_path(
+      ws::make_error(HardwareErrorCode::ConfigInvalid, std::move(message),
+                     std::string(kValidateSource)),
+      field_path);
+}
+
+[[nodiscard]] std::string entry_field(std::string_view list, std::size_t index,
+                                      std::string_view field) {
+  return std::string(list) + "[" + std::to_string(index) + "]." +
+         std::string(field);
 }
 
 [[nodiscard]] bool iequals_ascii(std::string_view a,
@@ -645,13 +656,18 @@ struct ChannelValidationSummary {
     const AcquisitionConfig& config, const DeviceCapabilities& capabilities,
     const ResolutionModeCapabilities& mode, ChannelValidationSummary& summary) {
   std::array<bool, kAnalogChannelCount> seen{};
-  for (const auto& ch : config.channels) {
+  for (std::size_t entry = 0; entry < config.channels.size(); ++entry) {
+    const ChannelConfig& ch = config.channels[entry];
+    const auto field = [entry](std::string_view name) {
+      return entry_field("channels", entry, name);
+    };
     const std::size_t idx = analog_channel_index(ch.channel);
     if (idx >= kAnalogChannelCount ||
         idx >= capabilities.analog_channel_count) {
       return std::unexpected(make_config_error(
           "Analog channel '" + std::string(to_string(ch.channel)) +
-          "' is not supported by this device"));
+              "' is not supported by this device",
+          field("channel")));
     }
     if (seen[idx]) {
       return std::unexpected(make_config_error(
@@ -663,31 +679,36 @@ struct ChannelValidationSummary {
     if (!contains_value(capabilities.couplings, ch.coupling)) {
       return std::unexpected(make_config_error(
           "Unsupported coupling '" + std::string(to_string(ch.coupling)) +
-          "' on channel " + std::string(to_string(ch.channel))));
+              "' on channel " + std::string(to_string(ch.channel)),
+          field("coupling")));
     }
     if (!contains_value(capabilities.voltage_ranges_mv, ch.range_mv)) {
       return std::unexpected(make_config_error(
           "Unsupported voltage range " + std::to_string(ch.range_mv) +
-          " mV on channel " + std::string(to_string(ch.channel))));
+              " mV on channel " + std::string(to_string(ch.channel)),
+          field("range_mv")));
     }
     if (!contains_value(capabilities.probe_attenuations,
                         ch.probe_attenuation)) {
       return std::unexpected(
           make_config_error("Unsupported probe attenuation on channel " +
-                            std::string(to_string(ch.channel))));
+                                std::string(to_string(ch.channel)),
+                            field("probe_attenuation")));
     }
     if (ch.bandwidth_limit_mhz != 0 &&
         !contains_value(capabilities.bandwidth_limiters_mhz,
                         ch.bandwidth_limit_mhz)) {
       return std::unexpected(make_config_error(
           "Unsupported bandwidth limiter " +
-          std::to_string(ch.bandwidth_limit_mhz) + " MHz on channel " +
-          std::string(to_string(ch.channel))));
+              std::to_string(ch.bandwidth_limit_mhz) + " MHz on channel " +
+              std::string(to_string(ch.channel)),
+          field("bandwidth_limit_mhz")));
     }
     if (!std::isfinite(ch.offset_v)) {
       return std::unexpected(
           make_config_error("Non-finite analog offset_v on channel " +
-                            std::string(to_string(ch.channel))));
+                                std::string(to_string(ch.channel)),
+                            field("offset_v")));
     }
     if (ch.enabled) {
       summary.analog_enabled[idx] = true;
@@ -710,10 +731,15 @@ struct ChannelValidationSummary {
     const AcquisitionConfig& config, const DeviceCapabilities& capabilities,
     const ResolutionModeCapabilities& mode, ChannelValidationSummary& summary) {
   std::array<bool, kDigitalPortCount> seen{};
-  for (const auto& dp : config.digital_ports) {
+  for (std::size_t entry = 0; entry < config.digital_ports.size(); ++entry) {
+    const DigitalPortConfig& dp = config.digital_ports[entry];
+    const auto field = [entry](std::string_view name) {
+      return entry_field("digital_ports", entry, name);
+    };
     const std::size_t idx = digital_port_index(dp.port);
     if (idx >= kDigitalPortCount) {
-      return std::unexpected(make_config_error("Invalid digital port id"));
+      return std::unexpected(
+          make_config_error("Invalid digital port id", field("port")));
     }
     if (seen[idx]) {
       return std::unexpected(
@@ -725,17 +751,18 @@ struct ChannelValidationSummary {
     if (!std::isfinite(dp.threshold_v) ||
         dp.threshold_v < capabilities.logic_threshold_min_v ||
         dp.threshold_v > capabilities.logic_threshold_max_v) {
-      return std::unexpected(make_config_error("Digital threshold on " +
-                                               std::string(to_string(dp.port)) +
-                                               " is out of bounds"));
+      return std::unexpected(make_config_error(
+          "Digital threshold on " + std::string(to_string(dp.port)) +
+              " is out of bounds",
+          field("threshold_v")));
     }
 
     if (!dp.enabled) {
       continue;
     }
     if (!capabilities.digital_mso_supported) {
-      return std::unexpected(
-          make_config_error("Digital MSO ports are not supported by device"));
+      return std::unexpected(make_config_error(
+          "Digital MSO ports are not supported by device", field("enabled")));
     }
     if (!mode.digital_ports_allowed) {
       return std::unexpected(make_config_error(
@@ -748,10 +775,41 @@ struct ChannelValidationSummary {
     if (!port_supported) {
       return std::unexpected(
           make_config_error("Digital port '" + std::string(to_string(dp.port)) +
-                            "' is not supported by this device"));
+                                "' is not supported by this device",
+                            field("enabled")));
     }
     summary.digital_enabled[idx] = true;
     ++summary.enabled_digital_count;
+  }
+
+  return {};
+}
+
+[[nodiscard]] HardwareResult<void> validate_sample_rate(
+    const AcquisitionConfig& config, const DeviceCapabilities& capabilities,
+    const ResolutionModeCapabilities& mode,
+    const ChannelValidationSummary& summary) {
+  if (summary.enabled_analog_count > 0) {
+    const double max_rate =
+        mode.max_sample_rate_for_channels(summary.enabled_analog_count);
+    if (max_rate <= 0.0 || config.sample_rate_hz > max_rate) {
+      return std::unexpected(make_config_error(
+          "sample_rate_hz exceeds maximum supported rate for " +
+              std::string(to_string(config.resolution_bits)) +
+              "-bit mode with " + std::to_string(summary.enabled_analog_count) +
+              " analog channel(s)",
+          max_rate > 0.0 ? "sample_rate_hz" : ""));
+    }
+  }
+
+  if (summary.enabled_digital_count > 0) {
+    if (capabilities.digital_max_sample_rate_hz <= 0.0 ||
+        config.sample_rate_hz > capabilities.digital_max_sample_rate_hz) {
+      return std::unexpected(make_config_error(
+          "sample_rate_hz exceeds digital MSO maximum sample rate",
+          capabilities.digital_max_sample_rate_hz > 0.0 ? "sample_rate_hz"
+                                                        : ""));
+    }
   }
 
   return {};
@@ -763,26 +821,33 @@ struct ChannelValidationSummary {
   if (!contains_value(capabilities.trigger_modes, trigger.mode)) {
     return std::unexpected(
         make_config_error("Unsupported trigger mode '" +
-                          std::string(to_string(trigger.mode)) + "'"));
+                              std::string(to_string(trigger.mode)) + "'",
+                          "trigger.mode"));
   }
+  // No device offers EXT yet. One that does needs the range of that input in
+  // its profile first (+/-5 V on the 5000D models without MSO), and a check of
+  // threshold_v against it here.
   if (!contains_value(capabilities.trigger_sources, trigger.source)) {
     return std::unexpected(
         make_config_error("Unsupported trigger source '" +
-                          std::string(to_string(trigger.source)) + "'"));
+                              std::string(to_string(trigger.source)) + "'",
+                          "trigger.source"));
   }
   if (!contains_value(capabilities.trigger_directions, trigger.direction)) {
     return std::unexpected(
         make_config_error("Unsupported trigger direction '" +
-                          std::string(to_string(trigger.direction)) + "'"));
+                              std::string(to_string(trigger.direction)) + "'",
+                          "trigger.direction"));
   }
   if (!std::isfinite(trigger.threshold_v)) {
-    return std::unexpected(
-        make_config_error("Trigger threshold_v must be finite"));
+    return std::unexpected(make_config_error(
+        "Trigger threshold_v must be finite", "trigger.threshold_v"));
   }
   if (trigger.auto_trigger_ms > capabilities.auto_trigger_ms_max) {
     return std::unexpected(make_config_error(
         "Trigger auto_trigger_ms exceeds device maximum (" +
-        std::to_string(capabilities.auto_trigger_ms_max) + " ms)"));
+            std::to_string(capabilities.auto_trigger_ms_max) + " ms)",
+        "trigger.auto_trigger_ms"));
   }
 
   const bool is_port0 = trigger.source == TriggerSource::Port0;
@@ -792,17 +857,20 @@ struct ChannelValidationSummary {
     if (is_port0) {
       if (pin > 7) {
         return std::unexpected(
-            make_config_error("PORT0 trigger digital_pin must be in [0, 7]"));
+            make_config_error("PORT0 trigger digital_pin must be in [0, 7]",
+                              "trigger.digital_pin"));
       }
     } else if (is_port1) {
       if (pin < 8 || pin > 15) {
         return std::unexpected(
-            make_config_error("PORT1 trigger digital_pin must be in [8, 15]"));
+            make_config_error("PORT1 trigger digital_pin must be in [8, 15]",
+                              "trigger.digital_pin"));
       }
     } else {
       return std::unexpected(make_config_error(
           "trigger.digital_pin is only valid when trigger.source is PORT0 or "
-          "PORT1"));
+          "PORT1",
+          "trigger.digital_pin"));
     }
   }
 
@@ -1134,25 +1202,27 @@ HardwareResult<AcquisitionConfig> validate_config_against_capabilities(
   if (mode == nullptr) {
     return std::unexpected(make_config_error(
         "Resolution " + std::string(to_string(config.resolution_bits)) +
-        "-bit is not supported by this device"));
+            "-bit is not supported by this device",
+        "resolution_bits"));
   }
 
   if (config.num_samples == 0 ||
       config.num_samples > mode->max_buffer_samples) {
     return std::unexpected(
         make_config_error("num_samples must be in [1, " +
-                          std::to_string(mode->max_buffer_samples) + "]"));
+                              std::to_string(mode->max_buffer_samples) + "]",
+                          "num_samples"));
   }
 
   if (!std::isfinite(config.sample_rate_hz) || config.sample_rate_hz <= 0.0) {
-    return std::unexpected(
-        make_config_error("sample_rate_hz must be finite and positive"));
+    return std::unexpected(make_config_error(
+        "sample_rate_hz must be finite and positive", "sample_rate_hz"));
   }
 
   if (!std::isfinite(config.pre_trigger_ratio) ||
       config.pre_trigger_ratio < 0.0 || config.pre_trigger_ratio > 1.0) {
-    return std::unexpected(
-        make_config_error("pre_trigger_ratio must be within [0.0, 1.0]"));
+    return std::unexpected(make_config_error(
+        "pre_trigger_ratio must be within [0.0, 1.0]", "pre_trigger_ratio"));
   }
 
   ChannelValidationSummary summary;
@@ -1173,23 +1243,10 @@ HardwareResult<AcquisitionConfig> validate_config_against_capabilities(
         "At least one analog channel or digital port must be enabled"));
   }
 
-  if (summary.enabled_analog_count > 0) {
-    const double max_rate =
-        mode->max_sample_rate_for_channels(summary.enabled_analog_count);
-    if (max_rate <= 0.0 || config.sample_rate_hz > max_rate) {
-      return std::unexpected(make_config_error(
-          "sample_rate_hz exceeds maximum supported rate for " +
-          std::string(to_string(config.resolution_bits)) + "-bit mode with " +
-          std::to_string(summary.enabled_analog_count) + " analog channel(s)"));
-    }
-  }
-
-  if (summary.enabled_digital_count > 0) {
-    if (capabilities.digital_max_sample_rate_hz <= 0.0 ||
-        config.sample_rate_hz > capabilities.digital_max_sample_rate_hz) {
-      return std::unexpected(make_config_error(
-          "sample_rate_hz exceeds digital MSO maximum sample rate"));
-    }
+  if (const auto res =
+          validate_sample_rate(config, capabilities, *mode, summary);
+      !res.has_value()) {
+    return std::unexpected(res.error());
   }
 
   if (const auto res = validate_trigger(config.trigger, capabilities, summary);

@@ -251,7 +251,8 @@ HardwareWorker::enqueue_block_capture(
 HardwareResult<std::future<HardwareResult<CapturedBlockMetadata>>>
 HardwareWorker::enqueue_preview_capture(
     CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
-    std::uint32_t timeout_ms) {
+    std::uint32_t timeout_ms, std::uint64_t stream_id,
+    std::optional<std::chrono::steady_clock::time_point> not_after) {
   if (num_samples.has_value() &&
       (*num_samples == 0 || *num_samples > kMaxPreviewSamples)) {
     return std::unexpected(
@@ -280,6 +281,8 @@ HardwareWorker::enqueue_preview_capture(
   task.target = target;
   task.num_samples = num_samples;
   task.timeout_ms = timeout_ms;
+  task.stream_id = stream_id;
+  task.not_after = not_after;
   auto future = task.promise.get_future();
   queue_.emplace_back(std::move(task));
   queue_cv_.notify_one();
@@ -310,12 +313,34 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_block_capture(
 
 HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_preview_capture(
     CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
-    std::uint32_t timeout_ms) {
-  auto fut = enqueue_preview_capture(target, num_samples, timeout_ms);
+    std::uint32_t timeout_ms, std::uint64_t stream_id,
+    std::optional<std::chrono::steady_clock::time_point> not_after) {
+  auto fut = enqueue_preview_capture(target, num_samples, timeout_ms, stream_id,
+                                     not_after);
   if (!fut.has_value()) {
     return std::unexpected(std::move(fut.error()));
   }
   return fut->get();
+}
+
+bool HardwareWorker::stream_ended_locked(
+    std::uint64_t stream_id) const noexcept {
+  return stream_id != 0 && stream_id <= ended_preview_stream_;
+}
+
+void HardwareWorker::end_preview_stream(std::uint64_t stream_id) {
+  {
+    std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
+    ended_preview_stream_ = std::max(ended_preview_stream_, stream_id);
+    if (stream_ended_locked(active_preview_stream_)) {
+      abort_active_capture_locked();
+    }
+    if (previewing_stream_ <= ended_preview_stream_) {
+      previewing_until_ = {};
+    }
+  }
+  // The worker thread changes the state, so that events keep their order.
+  queue_cv_.notify_one();
 }
 
 HardwareResult<void> HardwareWorker::release_hardware() {
@@ -353,6 +378,8 @@ HardwareResult<WorkerAcquireResult> HardwareWorker::acquire_hardware(
     task.config_to_restore = std::move(config_to_restore);
     future = task.promise.get_future();
     queue_.emplace_back(std::move(task));
+    // Hardware that was never released may be waiting for a preview trigger.
+    preempt_preview();
   }
   queue_cv_.notify_one();
   return future.get();
@@ -451,6 +478,8 @@ HardwareResult<WorkerStartResult> HardwareWorker::open_and_configure_driver(
   }
 
   DeviceCapabilities caps = std::move(*caps_res);
+  caps.auto_trigger_ms_max =
+      std::min(caps.auto_trigger_ms_max, kMaxAutoTriggerMs);
   std::optional<HardwareError> profile_error;
   if (!caps.profile_matched && !config_.profiles_dir.empty()) {
     auto found =
@@ -519,7 +548,8 @@ HardwareResult<void> HardwareWorker::configure_for_capture(
 
 HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
     const CaptureBufferTarget& target, std::uint32_t timeout_ms,
-    const std::stop_token& worker_stop_token, bool is_preview) {
+    const std::stop_token& worker_stop_token,
+    const PreviewCaptureTask* preview) {
   std::stop_source capture_stop;
   std::stop_callback worker_stop_cb(worker_stop_token, [this, &capture_stop]() {
     std::scoped_lock lock(watchdog_mutex_);
@@ -534,7 +564,7 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
   const auto start_time = config_.clock_now();
   const auto deadline = start_time + std::chrono::milliseconds(timeout_ms);
   const HardwareState active_state =
-      is_preview ? HardwareState::Previewing : HardwareState::Capturing;
+      preview != nullptr ? HardwareState::Previewing : HardwareState::Capturing;
   bool state_changed = false;
   {
     std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
@@ -545,11 +575,17 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
           make_worker_error(HardwareErrorCode::CaptureAborted,
                             "Hardware capture aborted before arming"));
     }
+    if (preview != nullptr && stream_ended_locked(preview->stream_id)) {
+      return std::unexpected(make_worker_error(
+          HardwareErrorCode::CaptureAborted, "The live view has ended"));
+    }
     // The same for work that was queued before this preview could be stopped.
     preview_preempted_ =
-        is_preview && std::ranges::any_of(queue_, [](const WorkerTask& task) {
+        preview != nullptr &&
+        std::ranges::any_of(queue_, [](const WorkerTask& task) {
           return std::holds_alternative<ApplyConfigTask>(task) ||
-                 std::holds_alternative<BlockCaptureTask>(task);
+                 std::holds_alternative<BlockCaptureTask>(task) ||
+                 std::holds_alternative<AcquireTask>(task);
         });
     if (preview_preempted_) {
       return std::unexpected(
@@ -558,7 +594,8 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
     }
     watchdog_armed_ = true;
     watchdog_fired_ = false;
-    active_capture_is_preview_ = is_preview;
+    active_capture_is_preview_ = preview != nullptr;
+    active_preview_stream_ = preview != nullptr ? preview->stream_id : 0;
     watchdog_deadline_ = deadline;
     active_capture_stop_ = &capture_stop;
     state_changed = set_state_locked(active_state);
@@ -582,6 +619,7 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
     fired = watchdog_fired_;
     watchdog_armed_ = false;
     active_capture_is_preview_ = false;
+    active_preview_stream_ = 0;
     active_capture_stop_ = nullptr;
   }
   watchdog_cv_.notify_all();
@@ -694,8 +732,8 @@ void HardwareWorker::handle_block_capture_task(
     return;
   }
 
-  auto capture_res = run_capture_with_watchdog(
-      task.target, task.timeout_ms, stop_token, /*is_preview=*/false);
+  auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
+                                               stop_token, /*preview=*/nullptr);
 
   return_to_resting_state();
 
@@ -730,6 +768,14 @@ void HardwareWorker::handle_preview_capture_task(
     return;
   }
 
+  if (task.not_after.has_value() &&
+      std::chrono::steady_clock::now() >= *task.not_after) {
+    task.promise.set_value(std::unexpected(
+        make_worker_error(HardwareErrorCode::CaptureAborted,
+                          "Preview expired while hardware was busy")));
+    return;
+  }
+
   std::optional<AcquisitionConfig> preview_cfg;
   if (task.num_samples.has_value() &&
       *task.num_samples != worker_active_config_.num_samples) {
@@ -743,15 +789,22 @@ void HardwareWorker::handle_preview_capture_task(
     return;
   }
 
-  auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
-                                               stop_token, /*is_preview=*/true);
+  // Added here, because only this thread knows the config of this preview.
+  std::uint32_t wait_ms = task.timeout_ms;
+  if (worker_active_config_.trigger.mode == TriggerMode::Auto) {
+    wait_ms += worker_active_config_.trigger.auto_trigger_ms;
+  }
+  auto capture_res =
+      run_capture_with_watchdog(task.target, wait_ms, stop_token, &task);
   {
     std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
     // A preview that waits for its trigger, or made way for newer work, is
     // still running. One that was aborted or failed must not keep the state up.
     const bool running =
-        capture_res.has_value() || preview_preempted_ ||
-        capture_res.error().code == HardwareErrorCode::CaptureTimeout;
+        !stream_ended_locked(task.stream_id) &&
+        (capture_res.has_value() || preview_preempted_ ||
+         capture_res.error().code == HardwareErrorCode::CaptureTimeout);
+    previewing_stream_ = task.stream_id;
     previewing_until_ = running
                             ? std::chrono::steady_clock::now() + kPreviewLinger
                             : std::chrono::steady_clock::time_point{};
@@ -870,9 +923,13 @@ std::optional<HardwareWorker::WorkerTask> HardwareWorker::wait_for_next_task(
     std::unique_lock lock(queue_mutex_);
     const auto has_work = [this]() { return !queue_.empty() || stopping_; };
     if (state_.load(std::memory_order_relaxed) == HardwareState::Previewing) {
-      if (!queue_cv_.wait_until(lock, stop_token, previewing_until_,
-                                has_work) &&
-          !stop_token.stop_requested()) {
+      // Woken early when the live view ends, which clears previewing_until_.
+      const auto until = previewing_until_;
+      queue_cv_.wait_until(lock, stop_token, until, [&]() {
+        return has_work() || previewing_until_ != until;
+      });
+      if (!has_work() && !stop_token.stop_requested() &&
+          std::chrono::steady_clock::now() >= previewing_until_) {
         preview_ended = set_state_locked(HardwareState::Idle);
       }
     } else {

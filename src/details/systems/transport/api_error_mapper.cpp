@@ -7,12 +7,14 @@
 #include <string_view>
 #include <utility>
 
+#include "details/common/error_field_path.h"
 #include "details/common/string_helpers.h"
 
 namespace ws::details::transport {
 
 namespace {
 
+using ws::details::common::field_path_of;
 using ws::details::common::trim_ascii;
 using ws::systems::acquisition::AcquisitionError;
 using ws::systems::acquisition::AcquisitionErrorCode;
@@ -262,7 +264,7 @@ nlohmann::json serialize_api_error(const MappedApiError& err,
   const std::string resolved_corr = trim_ascii(correlation_id).empty()
                                         ? resolve_correlation_id("")
                                         : std::string(correlation_id);
-  return nlohmann::json{
+  nlohmann::json out{
       {"code", err.code.empty() ? std::string("InvalidState") : err.code},
       {"message", non_empty_str(err.message, "Request failed")},
       {"source", non_empty_str(err.source, "transport")},
@@ -270,6 +272,10 @@ nlohmann::json serialize_api_error(const MappedApiError& err,
       {"severity",
        std::string(ws::systems::transport::to_string(err.severity))},
   };
+  if (err.field_path.has_value()) {
+    out["field_path"] = *err.field_path;
+  }
+  return out;
 }
 
 std::string resolve_correlation_id(std::string_view header_value) {
@@ -347,6 +353,7 @@ MappedApiError map_hardware_error(const HardwareError& err) {
       .message = non_empty_msg(err.message, code_str),
       .source = non_empty_or(err.source, "hardware"),
       .severity = severity,
+      .field_path = field_path_of(err),
   };
 }
 
@@ -384,13 +391,16 @@ MappedApiError map_acquisition_error(const AcquisitionError& err) {
       .message = non_empty_msg(err.message, code_str),
       .source = non_empty_or(err.source, "acquisition"),
       .severity = severity,
+      .field_path = field_path_of(err),
   };
 }
 
 MappedApiError map_capture_error(const CaptureError& err) {
   if (err.is_upstream_error()) {
-    return map_upstream_wire_error(err.wire_domain(), err.wire_code(),
-                                   err.error.message, err.error.source);
+    auto mapped = map_upstream_wire_error(err.wire_domain(), err.wire_code(),
+                                          err.error.message, err.error.source);
+    mapped.field_path = field_path_of(err.error);
+    return mapped;
   }
   return map_acquisition_error(err.error);
 }
@@ -446,6 +456,7 @@ MappedApiError map_transport_error(const TransportError& err) {
       .message = non_empty_msg(err.message, code_str),
       .source = non_empty_or(err.source, "transport"),
       .severity = severity,
+      .field_path = field_path_of(err),
   };
 }
 

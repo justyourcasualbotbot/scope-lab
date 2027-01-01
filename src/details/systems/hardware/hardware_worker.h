@@ -98,7 +98,9 @@ class HardwareWorker {
       std::future<HardwareResult<CapturedBlockMetadata>>>
   enqueue_preview_capture(CaptureBufferTarget target,
                           std::optional<std::uint64_t> num_samples,
-                          std::uint32_t timeout_ms);
+                          std::uint32_t timeout_ms, std::uint64_t stream_id = 0,
+                          std::optional<std::chrono::steady_clock::time_point>
+                              not_after = std::nullopt);
 
   // Synchronous convenience wrappers over enqueue_*.
   // An apply_config still queued at not_after fails with QueueFull and never
@@ -118,7 +120,12 @@ class HardwareWorker {
 
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> execute_preview_capture(
       CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
-      std::uint32_t timeout_ms);
+      std::uint32_t timeout_ms, std::uint64_t stream_id = 0,
+      std::optional<std::chrono::steady_clock::time_point> not_after =
+          std::nullopt);
+
+  // See EndPreviewStream. The state leaves Previewing at once.
+  void end_preview_stream(std::uint64_t stream_id);
 
   // Runtime USB handoff (preempts queue and aborts in-flight capture).
   [[nodiscard]] HardwareResult<void> release_hardware();
@@ -155,6 +162,8 @@ class HardwareWorker {
     CaptureBufferTarget target;
     std::optional<std::uint64_t> num_samples = std::nullopt;
     std::uint32_t timeout_ms = 5000;
+    std::uint64_t stream_id = 0;
+    std::optional<std::chrono::steady_clock::time_point> not_after;
     std::promise<HardwareResult<CapturedBlockMetadata>> promise;
   };
 
@@ -206,9 +215,14 @@ class HardwareWorker {
   [[nodiscard]] HardwareResult<void> configure_for_capture(
       const AcquisitionConfig* temporary);
 
+  // preview is null for a block capture.
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> run_capture_with_watchdog(
       const CaptureBufferTarget& target, std::uint32_t timeout_ms,
-      const std::stop_token& worker_stop_token, bool is_preview);
+      const std::stop_token& worker_stop_token,
+      const PreviewCaptureTask* preview);
+  // Needs queue_mutex_.
+  [[nodiscard]] bool stream_ended_locked(
+      std::uint64_t stream_id) const noexcept;
 
   std::unique_ptr<IOscilloscope> driver_;
   HardwareWorkerConfig config_;
@@ -225,6 +239,8 @@ class HardwareWorker {
   std::condition_variable_any watchdog_cv_;
   std::chrono::steady_clock::time_point watchdog_deadline_;
   std::stop_source* active_capture_stop_ = nullptr;
+  // Stream of the active preview; 0 for anything else.
+  std::uint64_t active_preview_stream_ = 0;
 
   // Worker-thread-only state (accessed strictly on worker_thread_).
   DeviceCapabilities worker_capabilities_;
@@ -236,6 +252,10 @@ class HardwareWorker {
   std::size_t pending_release_requests_ = 0;
   // The state stays Previewing until then, so it does not flip on every frame.
   std::chrono::steady_clock::time_point previewing_until_;
+  // The live view that previewing_until_ belongs to.
+  std::uint64_t previewing_stream_ = 0;
+  // This and all earlier live views have ended.
+  std::uint64_t ended_preview_stream_ = 0;
 
   std::jthread watchdog_thread_;
   std::jthread worker_thread_;

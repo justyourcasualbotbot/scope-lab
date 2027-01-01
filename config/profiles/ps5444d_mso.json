@@ -103,7 +103,7 @@
     "max_sample_rate_hz": 500000000
   },
   "trigger": {
-    "sources": ["A", "B", "C", "D", "EXT", "PORT0", "PORT1"],
+    "sources": ["A", "B", "C", "D", "PORT0", "PORT1"],
     "modes": ["auto", "normal", "single", "none"],
     "directions": ["rising", "falling", "either"],
     "auto_trigger_ms_max": 60000

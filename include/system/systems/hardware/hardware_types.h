@@ -21,6 +21,9 @@ inline constexpr std::size_t kDigitalPortCount = 2;
 inline constexpr std::size_t kDigitalPinsPerPort = 8;
 inline constexpr std::size_t kDigitalChannelCount =
     kDigitalPortCount * kDigitalPinsPerPort;
+// No device offers a longer automatic trigger time, whatever its profile says.
+// Callers need the limit to know how long a preview can take.
+inline constexpr std::uint32_t kMaxAutoTriggerMs = 60'000;
 
 // Hardware domain error codes (1:1 with schemas/common.schema.json).
 enum class HardwareErrorCode : std::uint8_t {
@@ -527,7 +530,7 @@ struct DeviceCapabilities {
   std::vector<TriggerSource> trigger_sources;
   std::vector<TriggerMode> trigger_modes;
   std::vector<TriggerDirection> trigger_directions;
-  std::uint32_t auto_trigger_ms_max = 60000;
+  std::uint32_t auto_trigger_ms_max = kMaxAutoTriggerMs;
   bool awg_present = false;
 
   [[nodiscard]] const ResolutionModeCapabilities* find_resolution_mode(
@@ -685,7 +688,23 @@ struct ExecutePreviewCapture {
 
   CaptureBufferTarget target;
   std::optional<std::uint64_t> num_samples = std::nullopt;
+  // At most capture_timeout_max_ms counts. With trigger mode auto the hardware
+  // waits auto_trigger_ms of the active config on top.
   std::optional<std::uint32_t> timeout_ms = std::nullopt;
+  // The live view this preview belongs to; 0 for a single preview.
+  std::uint64_t stream_id = 0;
+  // A preview that is still queued by then fails with CaptureAborted and never
+  // writes to the target, which the caller may have given to someone else.
+  std::optional<std::chrono::steady_clock::time_point> not_after = std::nullopt;
+};
+
+// Ends the previews of this and all earlier live views, also those that arrive
+// later. Never touches block captures, single previews, or newer live views.
+struct EndPreviewStream {
+  // Must grow with every live view and never repeat.
+  std::uint64_t stream_id = 0;
+
+  [[nodiscard]] bool operator==(const EndPreviewStream&) const = default;
 };
 
 struct AbortCapture {

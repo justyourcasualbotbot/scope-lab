@@ -205,9 +205,10 @@ struct CliRun {
   return {.exit_code = code, .out = child.out(), .err = child.err()};
 }
 
-void check_schema(const json& value, const std::string& definition) {
+void check_schema(const json& value, const std::string& definition,
+                  const std::string& file = "api.schema.json") {
   SchemaChecker checker;
-  const auto problems = checker.check(value, "api.schema.json", definition);
+  const auto problems = checker.check(value, file, definition);
   CAPTURE(definition, problems);
   CHECK(problems.empty());
 }
@@ -363,6 +364,9 @@ TEST_CASE("scope-cli runs every command and matches the wire schemas",
   CHECK(status.at("node_id") == "e2e");
   const auto capabilities = run({"capabilities"}).ok();
   check_schema(capabilities, "CapabilitiesResponse");
+  CHECK(capabilities.at("auto_trigger_ms_max") == 60000);
+  // This model has no EXT input.
+  CHECK_FALSE(capabilities.at("trigger_sources").dump().contains("EXT"));
   const auto pretty = run({"status", "--pretty"});
   CHECK(pretty.exit_code == 0);
   CHECK(pretty.out.contains("\n  \"node_id\": \"e2e\""));
@@ -383,6 +387,19 @@ TEST_CASE("scope-cli runs every command and matches the wire schemas",
   CHECK(run({"config", "--set", "channels.A.range_mv=1"}).failed(1) ==
         "BadRequest");
   CHECK(run({"config", "--set", "nope=1"}).failed(1) == "BadRequest");
+  // Refused by the oscilloscope, which names the field, also for a capture.
+  for (const std::string command : {"config", "capture"}) {
+    for (const auto& [setting, field] :
+         {std::pair{"trigger.source=EXT", "trigger.source"},
+          {"channels.B.range_mv=30", "channels[1].range_mv"}}) {
+      const auto refused = run({command, "--set", setting});
+      CAPTURE(command, setting);
+      CHECK(refused.failed(1) == "ConfigInvalid");
+      const auto error = json::parse(refused.err);
+      check_schema(error, "ApiError", "common.schema.json");
+      CHECK(error.value("field_path", "") == field);
+    }
+  }
   CHECK(run({"config", "--set", "num_samples=2048", "--expect-rev", "0"})
             .failed(1) == "ConfigRevisionMismatch");
   // The output of "config" is valid input for --file.

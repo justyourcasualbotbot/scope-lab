@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/error_field_path.h"
 #include "details/common/hardware_config_json.h"
 #include "details/common/json_helpers.h"
 #include "details/common/string_helpers.h"
@@ -101,8 +102,8 @@ namespace tx = ws::systems::transport;
   if (key == "num_samples") {
     const auto v = read_u64(val);
     if (!v.has_value() || *v < 1U) {
-      return std::unexpected(
-          bad_request("num_samples must be an integer >= 1"));
+      return std::unexpected(ws::details::common::with_field_path(
+          bad_request("num_samples must be an integer >= 1"), "num_samples"));
     }
     out.num_samples = v;
     return {};
@@ -163,7 +164,9 @@ tx::TransportResult<hw::AcquisitionConfig> parse_acquisition_config_json(
   auto parsed = ws::details::common::parse_acquisition_config(
       obj, ws::details::common::ConfigJsonMode::Complete);
   if (!parsed.has_value()) {
-    return std::unexpected(bad_request(std::move(parsed.error().message)));
+    return std::unexpected(ws::details::common::with_field_path(
+        bad_request(std::move(parsed.error().message)),
+        parsed.error().field_path));
   }
   return *std::move(parsed);
 }

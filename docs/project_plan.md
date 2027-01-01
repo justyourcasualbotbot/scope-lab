@@ -561,12 +561,37 @@
 
 **Phase Goal:** Add the opt-in `PicoDriver` (`libps5000a`) for host-native physical PicoScope 5444D MSO operation, deliver the hardware/udev installation guide, and verify live analog + 16-pin MSO captures and PicoScope 7 USB handoff via host-native HIL.
 
+## Stage 4.0 — Preparation: Trigger, Settings Profiles and Banners (no hardware)
+
+- **Stage ID:** `4.0`
+- **Goal:** Settle the backlog items that are due before `PicoDriver` (28–34), and let users keep their oscilloscope settings as profiles. Approved by the lead (`2027-01-02`), including the changes to the protected `hardware` and `acquisition` systems.
+- **Delivers:** a live view that waits for its trigger correctly, only triggers that the device has, errors that name the refused field, a log line for each refused request, settings profiles in `scoped`, `scope-cli` and the page, banners above the plot, updated guides, `tests/stage_4_0_user_test.md`.
+- **Depends on:** `3.2`.
+- **Hardware required:** None (`MockDriver`).
+- **Stage context — settings profiles:**
+  - **Names.** `profile` already means the description of a device (`config/profiles/`, `profile_id`) and a connection of `scope-cli`. In the API and the code the new thing is a *settings profile*; the page just says "Profile".
+  - **`Default`** is built in: channel A on, DC, 1x, ±10 V, triggering by itself, everything else as before. It cannot be changed or deleted.
+  - **Use** applies a profile at once. **Save** applies the given settings, stores what the oscilloscope accepted, and makes that profile the active one; it either creates a new name or changes an existing profile, never both by accident. **Delete** of the active profile goes back to `Default`.
+  - **The manual lock** covers use, save and delete, as it covers `PUT /api/v1/config`.
+  - **`PUT /api/v1/config` leaves profiles alone.** The active profile then differs from the active settings, and the page says so.
+  - **At the start** `scoped` applies the profile that was active last, as it was saved, before the API answers. A profile that the oscilloscope refuses, or a broken file, leads to `Default` and a message, never to a daemon that does not start.
+  - `scoped` keeps the profiles in one file of its own, written atomically, so all browsers and agents share them.
+- **Stage gate:** Gates 1–3 as in Stage `3.2`, then Gate 3.5, Gate 4A (Opus `high` and Opus `medium` side by side, to compare them) and Gate 4B. The phase gate stays with Stage `4.1`.
+
+| Task | Content | Files |
+|---|---|---|
+| `4.0.1` | Backlog 33: the live view waits for the automatic trigger time as well, and Stop ends a waiting picture at once | `acquisition`, `hardware` |
+| `4.0.2` | Backlog 28, 29, 30: no EXT trigger on the 5444D MSO, which has no such input; longest automatic trigger time in the capabilities; optional `field_path` in `ApiError` | `hardware`, `transport`, `schemas/` |
+| `4.0.3` | Backlog 34: banners between the readings and the plot | `ui/` |
+| `4.0.4` | Backlog 31: log refused requests. Backlog 32: settings profiles in `scoped` and `scope-cli` | `config`, `transport`, `app`, `cli/`, `schemas/` |
+| `4.0.5` | Profiles in HW Config; the page uses the new limits and `field_path` | `ui/` |
+
 ## Stage 4.1 — Opt-In `PicoDriver`, Hardware Setup Guide & Host-Native HIL
 
 - **Stage ID:** `4.1`
 - **Goal:** Implement `PicoDriver` behind `-DSCOPED_DRIVER_PICO=ON` (`pico-release` preset), ship udev + PicoSDK host installation docs, and verify physical PicoScope 5444D MSO operation.
 - **Delivers:** `PicoDriver` (`libps5000a` with `SYSTEM` includes & `RPATH`), `scripts/99-picoscope.rules`, `docs/user/getting-started/hardware-picoscope.md`, `tests/hil/phase4_hil_test.md`, and `tests/stage_4_1_user_test.md`.
-- **Depends on:** `3.2`.
+- **Depends on:** `4.0`.
 - **Stage context:**
   - `PicoDriver` lives inside protected `HardwareSystem` (`src/details/systems/hardware/`) and is compiled **only** when `-DSCOPED_DRIVER_PICO=ON`. Offline presets (`debug`, `minimal`, `dev-asan`, `dev-tsan`, `bench-release`) must continue building cleanly with zero `/opt/picoscope` dependency.
   - Include `/opt/picoscope/include` via `SYSTEM` and link `libps5000a` with explicit `RPATH` so `-Wall -Wextra -Wpedantic -Werror` stays clean.
@@ -795,10 +820,10 @@ Line savings are estimates from reading the code.
 
 **From Stage `3.2` (`2026-12-27`)**
 
-28. **No level limit for the EXT trigger** — `scoped` accepts any level for the source EXT, for example 5000 V. Add the range of the EXT input to the device profile and the capabilities, and check it in `validate_trigger`. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
-29. **Capabilities do not name the longest automatic trigger time** — The UI uses the limit of the API schema (60 s); a lower limit of a device shows up only as a refusal. Add `auto_trigger_ms_max` to `CapabilitiesResponse`. **Trigger:** With item 28.
-30. **Refused settings name no field** — The UI finds the field with up to four more dry runs, and not at all when two fields are wrong. Add an optional `field_path` to `ApiError`. **Trigger:** The next change to the validation in `device_profile.cpp`.
+28. ~~**No level limit for the EXT trigger**~~ — **Resolved (`2027-01-02`):** The 5444D MSO has no EXT input, so neither it nor a device without a description offers EXT. A model that has one needs its range in the profile first.
+29. ~~**Capabilities do not name the longest automatic trigger time**~~ — **Resolved (`2027-01-02`):** `CapabilitiesResponse` has `auto_trigger_ms_max`.
+30. ~~**Refused settings name no field**~~ — **Resolved (`2027-01-02`):** `ApiError` has an optional `field_path`, set when one field alone is to blame.
 31. **Refused requests are not logged** — The page shows a correlation ID for each error, but `scoped` writes no line for it, so a bug report cannot be matched with the log. Log refused requests with their ID, route and error code, at a limited rate. **Trigger:** The next change to `ApiDispatcher`, or the first bug report that needs it.
 32. **Oscilloscope settings are lost at a restart** — `scoped` always starts with built-in channel and trigger settings; the workaround is `scope-cli config --file`. Decide whether it should start with the last applied settings or with a file. **Trigger:** Before `PicoDriver` (Task `4.1.1`), because real setups take longer to repeat.
-33. **A live view that waits for its trigger waits in 5 s pieces** — `acquisition` gives each preview at most 5 s. So `auto` with `auto_trigger_ms` of 5000 or more never shows an untriggered picture, and after Stop the state can stay `previewing` for about 6.5 s. Give the preview the automatic trigger time on top, and end a waiting preview when the stream stops. **Trigger:** Before `PicoDriver` (Task `4.1.1`), or when the lead allows a change in `acquisition`.
-34. **A banner can swallow a click** — Banners stand above the top bar and push it down. When one appears while a button there is being pressed, the button moves away from the pointer and the browser counts no click. Put the banners below the top bar, or let them keep their place free; both change the blueprint, so the lead decides. **Trigger:** The next change to the layout of the workspace.
+33. ~~**A live view that waits for its trigger waits in 5 s pieces**~~ — **Resolved (`2027-01-02`):** The hardware adds `auto_trigger_ms` to the time of a preview, and Stop ends a waiting preview with `EndPreviewStream`.
+34. ~~**A banner can swallow a click**~~ — **Resolved (`2027-01-02`):** Banners stand directly above the plot, and only the plot gives way.

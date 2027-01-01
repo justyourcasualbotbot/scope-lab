@@ -101,6 +101,9 @@ struct ConfigJsonError {
   std::string message;
   // The value names a channel, port, or pin that does not exist.
   bool invalid_channel = false;
+  // Below the config, for example "channels[1].range_mv"; empty for the config
+  // itself.
+  std::string field_path;
 };
 
 template <typename T>
@@ -115,6 +118,16 @@ namespace config_json {
 
 using FieldNames = std::initializer_list<std::string_view>;
 
+// Puts the name of the surrounding field or list entry in front.
+[[nodiscard]] inline ConfigJsonError inside(std::string outer,
+                                            ConfigJsonError error) {
+  if (!error.field_path.empty() && !error.field_path.starts_with('[')) {
+    outer += '.';
+  }
+  error.field_path.insert(0, outer);
+  return error;
+}
+
 // Reads the fields of one JSON object and remembers the first problem found.
 class ObjectReader {
  public:
@@ -122,20 +135,23 @@ class ObjectReader {
                FieldNames required, FieldNames optional)
       : obj_(obj), type_(type) {
     if (!obj.is_object()) {
-      error_ = {.message = std::string(type) + " must be a JSON object"};
+      error_ = {.message = std::string(type) + " must be a JSON object",
+                .field_path = {}};
       return;
     }
     for (const auto& [key, _] : obj.items()) {
       if (std::ranges::find(required, key) == required.end() &&
           std::ranges::find(optional, key) == optional.end()) {
-        error_ = {.message = "Unknown field '" + key + "' in " + type_};
+        error_ = {.message = "Unknown field '" + key + "' in " + type_,
+                  .field_path = key};
         return;
       }
     }
     for (const std::string_view key : required) {
       if (!obj.contains(key)) {
-        error_ = {.message =
-                      type_ + " requires field '" + std::string(key) + "'"};
+        error_ = {
+            .message = type_ + " requires field '" + std::string(key) + "'",
+            .field_path = std::string(key)};
         return;
       }
     }
@@ -153,7 +169,8 @@ class ObjectReader {
     if (!value.has_value()) {
       error_ = {.message = type_ + "." + std::string(key) + " must be " +
                            std::string(expected),
-                .invalid_channel = names_channel};
+                .invalid_channel = names_channel,
+                .field_path = std::string(key)};
       return;
     }
     dst = static_cast<T>(*std::move(value));
@@ -167,7 +184,7 @@ class ObjectReader {
     }
     ConfigJsonResult<T> value = std::forward<ParseFn>(parse)(obj_.at(key));
     if (!value.has_value()) {
-      error_ = std::move(value.error());
+      error_ = inside(std::string(key), std::move(value.error()));
       return;
     }
     dst = *std::move(value);
@@ -230,15 +247,16 @@ template <typename T, typename ParseFn>
 [[nodiscard]] ConfigJsonResult<std::vector<T>> parse_array(
     const nlohmann::json& val, std::string_view name, ParseFn&& parse) {
   if (!val.is_array()) {
-    return std::unexpected(
-        ConfigJsonError{.message = std::string(name) + " must be an array"});
+    return std::unexpected(ConfigJsonError{
+        .message = std::string(name) + " must be an array", .field_path = {}});
   }
   std::vector<T> out;
   out.reserve(val.size());
   for (const auto& item : val) {
     ConfigJsonResult<T> parsed = parse(item);
     if (!parsed.has_value()) {
-      return std::unexpected(std::move(parsed.error()));
+      return std::unexpected(inside("[" + std::to_string(out.size()) + "]",
+                                    std::move(parsed.error())));
     }
     out.push_back(*std::move(parsed));
   }
@@ -314,7 +332,8 @@ parse_trigger(const nlohmann::json& obj, ConfigJsonMode mode,
   reader.field("threshold_v", out.threshold_v, "a finite number",
                read_finite_double);
   reader.field("auto_trigger_ms", out.auto_trigger_ms,
-               "an integer in [0, 60000]", int_in(0U, 60000U));
+               "an integer in [0, 60000]",
+               int_in(0U, ws::systems::hardware::kMaxAutoTriggerMs));
   if (!complete && obj.is_object() && obj.contains("digital_pin") &&
       obj.at("digital_pin").is_null()) {
     out.digital_pin.reset();

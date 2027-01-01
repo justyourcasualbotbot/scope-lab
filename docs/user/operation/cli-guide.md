@@ -86,7 +86,7 @@ The answer holds the `capture_id`, the lowest, highest and mean voltage per chan
 
 Trigger modes: `normal` and `single` wait for the trigger until `--timeout-ms`, then fail with `CaptureTimeout`. `auto` waits `trigger.auto_trigger_ms` (default 1000) and then captures without one; if that is not shorter than the wait, or is `0`, it fails like `normal`. `none` captures at once. `trigger_fired` in the reply says whether the trigger happened.
 
-In the simulator a level outside the signal never triggers, and nothing is connected to `EXT`.
+In the simulator a level outside the signal never triggers. The source `EXT` is refused, because the PicoScope 5444D MSO has no such input.
 
 To stop a capture that waits for its trigger, start it with an ID of your own and cancel it from another terminal.
 

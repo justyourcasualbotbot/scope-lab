@@ -4,6 +4,7 @@
 #include <systems/hardware/hardware_system.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <catch2/catch_approx.hpp>
@@ -360,6 +361,9 @@ TEST_CASE("DeviceProfile loads ps5444d_mso.json and intersects capabilities",
   REQUIRE(merged.bandwidth_mhz == Catch::Approx(200.0));
   REQUIRE(merged.voltage_ranges_mv.size() == 11U);
   REQUIRE(merged.voltage_ranges_mv.back() == 20000U);
+  // The MSO model has no EXT input.
+  REQUIRE(std::ranges::find(merged.trigger_sources, TriggerSource::Ext) ==
+          merged.trigger_sources.end());
 
   const auto* mode8 = merged.find_resolution_mode(FlexResBits::Bits8);
   REQUIRE(mode8 != nullptr);

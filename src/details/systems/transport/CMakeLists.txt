@@ -31,6 +31,7 @@ scope_lab_apply_warnings(scope_lab_transport_core)
 if(BUILD_TESTING)
   add_executable(scope_lab_dispatcher_auth_codec_test
     "${CMAKE_SOURCE_DIR}/tests/unit/transport/dispatcher_auth_codec_test.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/unit/transport/error_field_path_test.cpp"
   )
   target_include_directories(scope_lab_dispatcher_auth_codec_test
     PRIVATE

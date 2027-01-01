@@ -125,6 +125,7 @@
         "trigger_sources",
         "trigger_modes",
         "trigger_directions",
+        "auto_trigger_ms_max",
         "awg_present",
         "plugins"
       ],
@@ -174,6 +175,12 @@
         "trigger_directions": {
           "type": "array",
           "items": { "$ref": "./common.schema.json#/definitions/TriggerDirection" }
+        },
+        "auto_trigger_ms_max": {
+          "description": "Longest trigger.auto_trigger_ms that this device accepts.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
         },
         "awg_present": { "type": "boolean" },
         "plugins": {

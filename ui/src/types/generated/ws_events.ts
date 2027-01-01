@@ -438,6 +438,10 @@ export interface ApiError {
   source: string;
   correlation_id: string;
   severity: "recoverable" | "degraded" | "fatal";
+  /**
+   * The refused field of an AcquisitionConfig, for example channels[1].range_mv. Left out when no single field is to blame.
+   */
+  field_path?: string;
 }
 /**
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema

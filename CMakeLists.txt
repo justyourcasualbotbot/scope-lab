@@ -206,6 +206,29 @@ if(BUILD_TESTING)
       TIMEOUT 30
   )
 
+  add_executable(scope_lab_preview_wait_test
+    tests/integration/preview_wait_test.cpp
+  )
+  target_include_directories(scope_lab_preview_wait_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_preview_wait_test
+    PRIVATE
+      ws::sys::hardware
+      ws::sys::acquisition
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_preview_wait_test)
+
+  catch_discover_tests(scope_lab_preview_wait_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      LABELS "integration"
+      TIMEOUT 30
+  )
+
   add_executable(scope_lab_stage_1_3_integration_test
     tests/integration/stage_1_3_phase1_pipeline_test.cpp
   )

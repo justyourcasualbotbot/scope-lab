@@ -161,6 +161,10 @@ export interface CapabilitiesResponse {
   trigger_sources: TriggerSource[];
   trigger_modes: TriggerMode[];
   trigger_directions: TriggerDirection[];
+  /**
+   * Longest trigger.auto_trigger_ms that this device accepts.
+   */
+  auto_trigger_ms_max: number;
   awg_present: boolean;
   plugins: PluginDescriptor[];
 }

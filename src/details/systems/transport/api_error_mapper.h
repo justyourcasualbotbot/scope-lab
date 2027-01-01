@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -21,13 +22,15 @@ struct MappedApiError {
   std::string source;
   ws::systems::transport::ApiErrorSeverity severity =
       ws::systems::transport::ApiErrorSeverity::Recoverable;
+  // The refused field of a hardware config, when one alone is to blame.
+  std::optional<std::string> field_path = std::nullopt;
 
   [[nodiscard]] bool operator==(const MappedApiError&) const = default;
 };
 
-// Serializes a MappedApiError into the exact 5-field ApiError JSON object
-// mandated by schemas/common.schema.json#/definitions/ApiError:
-//   { code, message, source, correlation_id, severity }
+// Serializes a MappedApiError into the ApiError JSON object mandated by
+// schemas/common.schema.json#/definitions/ApiError:
+//   { code, message, source, correlation_id, severity[, field_path] }
 // Uses 3-level string severity ("recoverable" | "degraded" | "fatal").
 [[nodiscard]] nlohmann::json serialize_api_error(
     const MappedApiError& err, std::string_view correlation_id);

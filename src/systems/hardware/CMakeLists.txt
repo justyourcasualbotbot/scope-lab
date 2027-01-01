@@ -95,4 +95,26 @@ if(BUILD_TESTING)
     PROPERTIES
       TIMEOUT 30
   )
+
+  add_executable(scope_lab_hardware_preview_config_test
+    "${CMAKE_SOURCE_DIR}/tests/unit/hardware/config_field_path_test.cpp"
+    "${CMAKE_SOURCE_DIR}/tests/unit/hardware/preview_stream_test.cpp"
+  )
+  target_include_directories(scope_lab_hardware_preview_config_test
+    PRIVATE
+      "${CMAKE_SOURCE_DIR}/src"
+  )
+  target_link_libraries(scope_lab_hardware_preview_config_test
+    PRIVATE
+      ws-sys-hardware
+      Catch2::Catch2WithMain
+  )
+  scope_lab_apply_warnings(scope_lab_hardware_preview_config_test)
+
+  catch_discover_tests(scope_lab_hardware_preview_config_test
+    DISCOVERY_MODE PRE_TEST
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    PROPERTIES
+      TIMEOUT 30
+  )
 endif()

@@ -44,6 +44,10 @@ struct AcquisitionSystemOptions {
   // AcquisitionErrorCode::QueueFull on overflow).
   std::size_t max_queue_depth = 64;
 
+  // How long a preview waits for its trigger, without auto_trigger_ms, which
+  // the hardware adds. Tests shorten it.
+  std::uint32_t preview_timeout_ms = 5000;
+
   // Optional Tier-1 override JSON object (e.g. from config/ci.config.json via
   // ConfigSystem::extract_tier1_overrides("acquisition")), deep-merged over
   // Tier-1 config values before applying Tier-2 user_overrides_json.

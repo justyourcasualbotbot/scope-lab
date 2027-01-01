@@ -663,14 +663,14 @@ struct HardwareSystem::Impl {
                         "Hardware is released; call AcquireHardware first"));
     }
 
-    const std::uint32_t effective_timeout =
-        req.timeout_ms.value_or(cur_settings.capture_timeout_default_ms);
-    if (effective_timeout == 0 ||
-        effective_timeout > cur_settings.capture_timeout_max_ms) {
-      return std::unexpected(make_hw_error(
-          HardwareErrorCode::ConfigInvalid,
-          "Preview timeout_ms must be in (0, " +
-              std::to_string(cur_settings.capture_timeout_max_ms) + "]"));
+    // Cut, not refused: a low limit must not switch live view off.
+    const std::uint32_t effective_timeout = std::min(
+        req.timeout_ms.value_or(cur_settings.capture_timeout_default_ms),
+        cur_settings.capture_timeout_max_ms);
+    if (effective_timeout == 0) {
+      return std::unexpected(
+          make_hw_error(HardwareErrorCode::ConfigInvalid,
+                        "Preview timeout_ms must be greater than 0"));
     }
 
     std::uint64_t max_preview_samples = detail::kMaxPreviewSamples;
@@ -688,7 +688,8 @@ struct HardwareSystem::Impl {
     }
 
     auto cap_res = worker_ref->execute_preview_capture(
-        req.target, req.num_samples, effective_timeout);
+        req.target, req.num_samples, effective_timeout, req.stream_id,
+        req.not_after);
     if (!cap_res.has_value()) {
       // Live view waiting for its trigger is normal, not an error.
       if (cap_res.error().code != HardwareErrorCode::CaptureAborted &&
@@ -721,6 +722,17 @@ struct HardwareSystem::Impl {
       return;
     }
     worker_ref->request_abort_active_capture();
+  }
+
+  void handle_end_preview_stream(const EndPreviewStream& cmd) const {
+    std::shared_ptr<detail::HardwareWorker> worker_ref;
+    {
+      std::scoped_lock lk(state_mutex);
+      worker_ref = worker;
+    }
+    if (worker_ref) {
+      worker_ref->end_preview_stream(cmd.stream_id);
+    }
   }
 
   [[nodiscard]] HardwareResult<LeaseOperationResult> handle_acquire_lease(
@@ -1103,6 +1115,14 @@ struct HardwareSystem::Impl {
     if (auto r = add(bus.register_command_handler<AbortCapture>(
             ctrl_ep,
             [this](const AbortCapture& cmd) { handle_abort_capture(cmd); }));
+        !r.has_value()) {
+      return r;
+    }
+    if (auto r = add(bus.register_command_handler<EndPreviewStream>(
+            ctrl_ep,
+            [this](const EndPreviewStream& cmd) {
+              handle_end_preview_stream(cmd);
+            }));
         !r.has_value()) {
       return r;
     }

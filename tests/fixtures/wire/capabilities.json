@@ -5,6 +5,7 @@
     "C",
     "D"
   ],
+  "auto_trigger_ms_max": 60000,
   "awg_present": true,
   "bandwidth_mhz": 200.0,
   "couplings": [
