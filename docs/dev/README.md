@@ -138,6 +138,7 @@ scripts/lint_ui.sh                                  # pin/path hygiene + Biome (
 scripts/test_ui.sh [e2e]                            # Vitest (L1-L2); `e2e` runs Playwright L3; build the debug preset and the UI first
 scripts/build_ui.sh                                 # generate_ui + tsc --noEmit + Vite build -> ui/dist/ (<= 250 KB gzipped JS)
 scripts/dev_ui.sh                                   # portmap claim 20710 + Vite dev server; needs a scoped on :20700 (or SCOPED_PROXY_TARGET)
+scripts/demo.sh start|stop|restart|status|logs      # built page with a simulated oscilloscope on :20710, as a systemd user unit
 
 # Local CI parity (matches .github/workflows/ci.yml)
 scripts/ci.sh [fast|deep]                           # fast (Gates 1-2, default) | deep (full Gate 3 parity)

@@ -23,6 +23,8 @@ All offline C++23 and UI commands run inside the `cpp23-web` workspace container
 - `scripts/test_ui.sh [e2e]` — run Vitest L1–L2 unit tests (or Playwright L3 E2E with `e2e`, which needs `scripts/build.sh debug` and `scripts/build_ui.sh` first).
 - `scripts/build_ui.sh` — regenerate wire types, typecheck, build `ui/dist/`, and enforce the `<= 250 KB` gzipped JS budget.
 - `scripts/dev_ui.sh` — claim `scope-lab-dev-ui` (`127.0.0.1:20710`) via `portmap` and run the Vite dev server.
+- `scripts/demo.sh start|stop|restart|status|logs` — run `build/debug/scoped` with the simulator and `ui/dist/` on `127.0.0.1:20710` as the systemd user unit `scope-lab-demo` (not at the same time as `dev_ui.sh`).
+- `scripts/guarded.sh <memory> <jobs> <command>` — run a heavy command through memory-guard if it is installed. `t3.json` (the T3 Code actions) uses both.
 - `scripts/ci.sh [fast|deep]` — local CI parity runner (`fast` = Gates 1–2 default; `deep` = full Gate 3 parity).
 
 ## C++23 Architecture & Rules

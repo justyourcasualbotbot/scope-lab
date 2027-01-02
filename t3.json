@@ -1,0 +1,33 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "scripts": [
+    { "name": "Start demo", "icon": "play", "command": "scripts/demo.sh start" },
+    { "name": "Stop demo", "icon": "configure", "command": "scripts/demo.sh stop" },
+    {
+      "name": "Build and restart demo",
+      "icon": "build",
+      "command": "scripts/guarded.sh 6G 2 scripts/build.sh debug && scripts/guarded.sh 4G 2 scripts/build_ui.sh && scripts/demo.sh restart"
+    },
+    { "name": "Demo logs", "icon": "debug", "command": "scripts/demo.sh logs", "stopOnSettle": true },
+    {
+      "name": "Run tests",
+      "icon": "test",
+      "command": "scripts/guarded.sh 6G 2 scripts/test.sh debug && scripts/guarded.sh 4G 2 scripts/test_ui.sh"
+    },
+    {
+      "name": "Run browser tests",
+      "icon": "test",
+      "command": "scripts/guarded.sh 6G 2 scripts/build.sh debug && scripts/guarded.sh 4G 2 scripts/build_ui.sh && scripts/guarded.sh 4G 2 scripts/test_ui.sh e2e"
+    },
+    {
+      "name": "Run sanitizer tests",
+      "icon": "test",
+      "command": "scripts/guarded.sh 11G 3 scripts/test.sh dev-asan && scripts/guarded.sh 9G 3 scripts/test.sh dev-tsan"
+    },
+    {
+      "name": "Lint",
+      "icon": "lint",
+      "command": "scripts/guarded.sh 9G 3 scripts/lint.sh && scripts/guarded.sh 4G 2 scripts/lint_ui.sh"
+    }
+  ]
+}

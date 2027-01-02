@@ -72,6 +72,7 @@ scripts/lint_ui.sh                                  # dependency & path checks +
 scripts/test_ui.sh [e2e]                            # UI unit/component tests (Vitest); pass `e2e` for browser end-to-end tests (Playwright)
 scripts/build_ui.sh                                 # generates types, typechecks, and builds production UI -> ui/dist/ (<= 250 KB gzipped JS)
 scripts/dev_ui.sh                                   # claims port 20710 via portmap and starts the Vite dev server
+scripts/demo.sh start|stop|logs                     # built page with a simulated oscilloscope on port 20710 (instead of dev_ui.sh)
 
 # Local CI check (matches .github/workflows/ci.yml)
 scripts/ci.sh [fast|deep]                           # fast (quick build/lint/test suite, default) | deep (full cross-compiler, benchmark & E2E suite)
