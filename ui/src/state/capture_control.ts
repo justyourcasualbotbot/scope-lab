@@ -44,19 +44,21 @@ export function createCaptureControl(options: {
 
   /** Settles when the running capture is over, which frees the daemon for the next one. */
   let over: Promise<unknown> = Promise.resolve();
-  /** Counts what ends a wait for that: the next capture, and a cancel. */
+  /** Counts what ends a wait for that: the next capture, a cancel, and Run. */
   let turn = 0;
 
   const busy = () => err(clientError("api", "CommandBusy", "A capture is already waiting."));
 
   async function take(request: TakeCaptureOptions = {}): CommandResult<ApiWire.CaptureResponse> {
+    turn += 1;
+    const mine = turn;
     if (active()?.background) {
-      turn += 1;
-      const mine = turn;
+      // The one that runs now: a later capture sets a new one.
+      const before = over;
       const room = await cancelActive();
       // Unknown to the daemon: the capture is over, and its answer on the way.
       if (room.ok || room.error.code === "CaptureNotFound") {
-        await over;
+        await before;
       } else if (mine === turn && active() !== null) {
         return room;
       }
@@ -138,6 +140,11 @@ export function createCaptureControl(options: {
     cancel(): CommandResult<void> {
       turn += 1;
       return cancelActive();
+    },
+    /** Ends the background capture and whatever waits to take its place; no other one. */
+    dropBackground(): void {
+      turn += 1;
+      if (active()?.background) void cancelActive();
     },
   };
 }

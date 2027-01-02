@@ -35,7 +35,7 @@ export function Banner(props: BannerProps): JSX.Element {
     <div
       class={`border-b border-l-4 border-b-border-subtle bg-bg-surface pr-2 pl-3 ${EDGE[props.tone]} ${pick(
         "flex items-start gap-x-3 py-1.5",
-        "grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-2 py-1",
+        "grid grid-cols-[minmax(0,1fr)_auto_auto] items-start py-1",
       )}`}
     >
       <div class={pick("flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1.5", "contents")}>
@@ -67,14 +67,14 @@ export function Banner(props: BannerProps): JSX.Element {
           </Show>
         </div>
         <div
-          class={`flex flex-none items-center gap-control-gap empty:hidden ${pick("", "col-start-2 row-start-1")}`}
+          class={`flex flex-none items-center gap-control-gap empty:hidden ${pick("", "col-start-2 row-start-1 ml-2")}`}
         >
           {props.actions}
         </div>
       </div>
       <Show when={props.onDismiss}>
         {(act) => (
-          <div class={pick("flex-none", "col-start-3 row-start-1")}>
+          <div class={pick("flex-none", "col-start-3 row-start-1 ml-2")}>
             <IconButton variant="ghost" label="Dismiss" onClick={() => act()()}>
               <CloseIcon />
             </IconButton>

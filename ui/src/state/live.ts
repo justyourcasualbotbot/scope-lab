@@ -106,15 +106,14 @@ export function createLiveControl(options: {
       } else {
         // The capture that Stop asked for is not wanted any more.
         generation += 1;
-        void capture.cancel();
+        capture.dropBackground();
       }
       setState(STOPPED);
     },
     run(): void {
       generation += 1;
-      if (state().mode === "stopping") {
-        void capture.cancel();
-      }
+      // Of a Stop before, and a Single that waits for its end: the last press counts.
+      capture.dropBackground();
       pictured = false;
       setState({ ...STOPPED, mode: "running" });
       options.setPreview(true);

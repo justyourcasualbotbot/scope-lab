@@ -172,7 +172,7 @@ describe("Stop while the trigger does not come", () => {
    * Stop takes its capture because the page has not noticed the wait yet. With
    * `aborted` the daemon ends it, some time after the cancel.
    */
-  async function stopDuringCapture(cancelled?: () => ReturnType<typeof apiError>) {
+  async function stopDuringCapture(cancelled?: Page["daemon"]["routes"][string]) {
     await open(waitsForTrigger());
     const first = deferred();
     let captures = 0;
@@ -234,6 +234,29 @@ describe("Stop while the trigger does not come", () => {
     await settle();
     expect(captures()).toBe(1);
     expect(status()).toBe("Live");
+  });
+
+  it("lets Run win over a Single that had no capture yet", async () => {
+    const { aborted } = await stopDuringCapture();
+    for (const name of ["Single", "Run"]) await press(name, "header");
+    await aborted();
+    sendFrame();
+    await settle();
+    expect(captures()).toBe(1);
+    expect(status()).toBe("Live");
+    expect(location.pathname).toBe("/");
+  });
+
+  it("ends the capture of Stop with Run, also after Single could not", async () => {
+    let refuse = true;
+    await stopDuringCapture(() => {
+      if (refuse) return apiError("Internal", 500);
+      return { body: { request_id: "r", accepted: true } };
+    });
+    await press("Single", "header");
+    refuse = false;
+    await press("Run", "header");
+    expect(page.daemon.count("POST /api/v1/capture/cancel")).toBe(2);
   });
 
   it("lets Single win over a second Stop", async () => {
