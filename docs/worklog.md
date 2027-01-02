@@ -938,3 +938,12 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Fixed, the main ones:** a late answer no longer brings back an old list of profiles; a refused name is shown also when the name field was closed meanwhile; **Try again** when the profiles could not be read; a mark goes as soon as its field changes; a failed load, save or delete is said beside the profile, because an open drawer can cover the banner on small phones.
 - **Checks:** 523 UI unit tests; 216 browser tests, 2 skipped (touch in Firefox); 280 C++ tests in `debug`; both linters.
 - **Not tested:** real phones, screen readers, a real oscilloscope.
+
+---
+
+## Gate 3.5 — Stage 4.0 and Actions for T3 Code (`2027-01-02`)
+
+- **Gate 3.5:** AI Studio reviewed `e46859b..914c1e8`: no blocker, no major, 7 minor findings; a separate agent checked each.
+- **Fixed (3):** the page refuses the same characters in a profile name as `scoped`; the schema has the limit of 64 characters for the name; the installation guide names the right folder for the profiles below `SCOPED_DATA_DIR`.
+- **Not changed (4):** a lock taken in the instant in which an inactive profile is deleted (systems answer over the bus, a short gap always remains); more than 100 profiles in a file are loaded (cutting them off would lose profiles; the API document says so now); a link as profile file (useful, and planting one needs the rights of `scoped`); rights of a new folder (the file itself is `0600`).
+- **New:** `scripts/demo.sh` runs the built page with a simulated oscilloscope on port 20710, `scripts/guarded.sh` gives heavy commands a memory limit, and `t3.json` offers both, the tests and the linters as actions in T3 Code.

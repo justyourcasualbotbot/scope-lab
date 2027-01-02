@@ -95,7 +95,7 @@ The simulated oscilloscope returns the same picture every time. With `"hardware"
 | `SCOPED_API_TOKEN` | `scoped` | the token that clients must send, see [Remote access](remote-access.md) |
 | `SCOPED_UNIX`, `SCOPED_URL`, `SCOPED_TOKEN` | `scope-cli` | which daemon to use, see [below](#connect-to-more-than-one-daemon) |
 
-Captures are saved in `var/captures/` below the installation, settings profiles in `var/settings_profiles.json`. The system service keeps both in `/var/lib/scoped`. If `scoped` cannot read the profiles, it starts with `Default`, says so in its log and in `scope-cli status`, and keeps the old file as `settings_profiles.json.broken-1`.
+Captures are saved in `var/captures/` below the installation, settings profiles in `var/settings_profiles.json`. With `SCOPED_DATA_DIR`, captures are directly in that folder and the profiles in `settings/settings_profiles.json` below it. The system service uses `/var/lib/scoped`, so its profiles are in `/var/lib/scoped/settings/settings_profiles.json`. If `scoped` cannot read the profiles, it starts with `Default`, says so in its log and in `scope-cli status`, and keeps the old file as `settings_profiles.json.broken-1`.
 
 ## Connect to More Than One Daemon
 

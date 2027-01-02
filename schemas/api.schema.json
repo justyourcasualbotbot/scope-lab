@@ -701,7 +701,8 @@
         "name": {
           "description": "1 to 64 characters without blanks around them and without control characters. Names that differ only in the case of ASCII letters are the same.",
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 64
         },
         "config": { "$ref": "./common.schema.json#/definitions/AcquisitionConfig" },
         "create": { "type": "boolean" },

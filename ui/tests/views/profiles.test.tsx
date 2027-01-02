@@ -574,7 +574,10 @@ describe("names", () => {
     expect(nameProblem("DEFAULT", ["Default"])).toContain("already");
     // Only ASCII letters are the same in both cases.
     expect(nameProblem("Ä", ["ä"])).toBeNull();
-    expect(nameProblem("a\tb", [])).toContain("cannot be used");
+    for (const bad of ["\t", "\u2028", "\u202e", "\u2066", "\u2069"]) {
+      expect(nameProblem(`a${bad}b`, [])).toContain("cannot be used");
+    }
+    expect(nameProblem("a\u2027\u202f\u2065\u206ab", [])).toBeNull();
     expect(nameProblem("😀".repeat(64), [])).toBeNull();
     expect(nameProblem("x".repeat(65), [])).toContain("at most 64");
   });

@@ -30,7 +30,9 @@ const fold = (name: string): string => name.replace(/[A-Z]+/g, (upper) => upper.
 export function nameProblem(name: string, taken: readonly string[]): string | null {
   if (name === "") return "Enter a name.";
   if ([...name].length > NAME_MAX) return `Use at most ${NAME_MAX} characters.`;
-  if (/\p{Cc}/u.test(name)) return "This name has characters that cannot be used.";
+  // The same characters as is_control_character() in scoped.
+  if (/[\p{Cc}\u2028-\u202e\u2066-\u2069]/u.test(name))
+    return "This name has characters that cannot be used.";
   return taken.some((other) => fold(other) === fold(name)) ? TAKEN : null;
 }
 
