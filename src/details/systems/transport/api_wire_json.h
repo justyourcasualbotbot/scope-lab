@@ -69,6 +69,8 @@ struct StatusResponseInput {
   // Optional JSON object string from AppStatusJsonProviderFn containing
   // daemon_health, systems, version, and/or uptime_s.
   std::string app_status_json;
+  // Empty when ConfigSystem did not answer: its fields are then left out.
+  std::optional<ws::systems::config::ConfigStateSnapshot> config_state;
 };
 
 // ---------------------------------------------------------------------------

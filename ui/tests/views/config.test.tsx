@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { apiError, type Call, deferred } from "../contract/fakes";
-import { button, hasButton, plot, press, settle, text, wait } from "./app_page";
+import { button, plot, press, settle, text, wait } from "./app_page";
 import {
   APPLY,
   applied,
@@ -44,11 +44,11 @@ describe("draft", () => {
     expect(text()).not.toContain("You are watching.");
   });
 
-  it("says who holds the lock and offers no button", async () => {
+  it("says who holds the lock, with the button off", async () => {
     await open({}, false);
     await lease("claude");
-    expect(text()).toContain("“claude” holds Manual control. It has to be released first.");
-    expect(hasButton("Switch to Manual")).toBe(false);
+    expect(text()).toContain("“claude” holds Manual control. Wait until it is released.");
+    expect(button("Switch to Manual").disabled).toBe(true);
   });
 
   it("counts changes; an edit back to the active value is none", async () => {
@@ -252,6 +252,12 @@ describe("number fields", () => {
     await type("PORT0 threshold in volts", "9");
     expect(errorOf("PORT0 threshold in volts")).toBe("Between −5 V and 5 V.");
     expect(control("PORT0 threshold in volts").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("name the range for a number below zero, not a separator", async () => {
+    await open();
+    await type("Samples", "-5");
+    expect(errorOf("Samples")).toMatch(/^Between /);
   });
 
   it("hold Apply back while a field is unusable", async () => {

@@ -120,7 +120,12 @@ describe("run and stop", () => {
 
     slow.resolve({ body: { capture_id: "late", metadata: metadata("late") } });
     await expect(stopping).resolves.toEqual({ kind: "superseded" });
-    expect(h.app.live.state()).toEqual({ mode: "stopped", captureId: null, reason: null });
+    expect(h.app.live.state()).toEqual({
+      mode: "stopped",
+      captureId: null,
+      reason: null,
+      pictured: false,
+    });
   });
 
   it("cancels the stop capture when Run is pressed again", async () => {

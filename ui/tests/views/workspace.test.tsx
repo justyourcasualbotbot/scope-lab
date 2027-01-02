@@ -859,7 +859,7 @@ describe("problems", () => {
     expect(text(".scope-banners")).toContain(banner);
   });
 
-  const banners = (): number => document.querySelectorAll(".scope-banners > *").length;
+  const banners = (): number => document.querySelectorAll(".scope-banners [data-list] > *").length;
   const reject = async (field_path: string, target = "ui"): Promise<void> => {
     page.sockets.current.event("config.rejected", { target, field_path, reason: "bad value" });
     await settle();

@@ -20,6 +20,7 @@
 
 #include "details/common/config_helpers.h"
 #include "details/systems/config/file_watcher.h"
+#include "details/systems/config/restart_list.h"
 #include "details/systems/config/settings_profile_service.h"
 
 namespace ws::systems::config {
@@ -678,20 +679,6 @@ void diff_json_trees_recursive(std::string_view system_name,
   return {std::move(next_values), std::move(next_tiers)};
 }
 
-[[nodiscard]] ConfigRequiresRestart make_restart_event(
-    ConfigTarget target, std::string_view system_name,
-    const std::vector<ws::FieldChange>& restart_changes) {
-  ConfigRequiresRestart ev;
-  ev.target = target;
-  ev.system = std::string(system_name);
-  ev.fields.reserve(restart_changes.size());
-  for (const auto& change : restart_changes) {
-    ev.fields.push_back(std::string(system_name) + "." + change.key);
-  }
-  ev.diffs = to_field_diffs(system_name, restart_changes);
-  return ev;
-}
-
 [[nodiscard]] std::string read_optional_string(const nlohmann::json& obj,
                                                std::string_view key) {
   const auto it = obj.find(std::string(key));
@@ -940,6 +927,7 @@ struct ConfigSystem::Impl {
       return false;
     }
 
+    restart_list.clear();
     startup_overrides = nlohmann::json::object();
     const auto from_file = find_user_section(user_doc, kSystemName);
     for (const auto& [key, value] : user_obj_res->items()) {
@@ -1024,6 +1012,8 @@ struct ConfigSystem::Impl {
     }
 
     const auto& diff = reload_res->diff;
+    restart_list.set(std::string(kSystemName),
+                     to_field_diffs(kSystemName, diff.restart_required));
     if (diff.empty()) {
       return;
     }
@@ -1040,11 +1030,6 @@ struct ConfigSystem::Impl {
           .diffs = to_field_diffs(kSystemName, diff.hot_updates),
           .revision = revision,
       });
-    }
-
-    if (!diff.restart_required.empty()) {
-      out_events.emplace_back(make_restart_event(
-          ConfigTarget::System, kSystemName, diff.restart_required));
     }
   }
 
@@ -1098,6 +1083,8 @@ struct ConfigSystem::Impl {
       }
 
       const auto& diff = reload_res->diff;
+      restart_list.set(state.name,
+                       to_field_diffs(state.name, diff.restart_required));
       if (diff.empty()) {
         return;
       }
@@ -1113,10 +1100,6 @@ struct ConfigSystem::Impl {
             .diffs = to_field_diffs(state.name, diff.hot_updates),
             .revision = state.revision,
         });
-      }
-      if (!diff.restart_required.empty()) {
-        out_events.emplace_back(make_restart_event(
-            ConfigTarget::System, state.name, diff.restart_required));
       }
       return;
     }
@@ -1296,12 +1279,27 @@ struct ConfigSystem::Impl {
     }
   }
 
+  void announce_restart_list_locked(std::vector<PendingEvent>& out_events) {
+    if (auto event = restart_list.take_change(); event.has_value()) {
+      out_events.emplace_back(*std::move(event));
+    }
+  }
+
+  [[nodiscard]] ConfigStateSnapshot state_snapshot() const {
+    ConfigStateSnapshot out{.restart_required = {},
+                            .profile_file_problem = profiles.file_problem()};
+    std::scoped_lock lock(state_mutex);
+    out.restart_required = restart_list.fields();
+    return out;
+  }
+
   void handle_files_changed(
       const std::vector<std::filesystem::path>& changed_paths) {
     std::vector<PendingEvent> events;
     WatcherUpdate watcher_update;
+    // Held while publishing: a later restart list must not be overtaken.
+    std::scoped_lock reload_lock(reload_mutex);
     {
-      std::scoped_lock reload_lock(reload_mutex);
       std::scoped_lock state_lock(state_mutex);
       if (stopping || !initialized) {
         return;
@@ -1331,6 +1329,7 @@ struct ConfigSystem::Impl {
       if (targets.ui_changed) {
         reload_ui_locked(events);
       }
+      announce_restart_list_locked(events);
     }
 
     apply_watcher_update(watcher_update);
@@ -1381,13 +1380,14 @@ struct ConfigSystem::Impl {
                              ws::CorrelationId correlation_id) {
     std::vector<PendingEvent> events;
     WatcherUpdate watcher_update;
+    std::scoped_lock reload_lock(reload_mutex);
     {
-      std::scoped_lock reload_lock(reload_mutex);
       std::scoped_lock state_lock(state_mutex);
       if (stopping || !initialized) {
         return;
       }
       handle_reload_command_locked(cmd, events, watcher_update);
+      announce_restart_list_locked(events);
     }
 
     apply_watcher_update(watcher_update);
@@ -1462,6 +1462,7 @@ struct ConfigSystem::Impl {
     watcher.stop();
     reload_cmd_handle.unsubscribe();
     get_ui_req_handle.unsubscribe();
+    get_state_req_handle.unsubscribe();
 
     if (endpoint) {
       const auto profiles_stopped = profiles.stop();
@@ -1505,6 +1506,7 @@ struct ConfigSystem::Impl {
   std::shared_ptr<ws::Endpoint> endpoint;
   ws::RegistrationHandle reload_cmd_handle;
   ws::RegistrationHandle get_ui_req_handle;
+  ws::RegistrationHandle get_state_req_handle;
 
   std::mutex reload_mutex;
   mutable std::mutex state_mutex;
@@ -1533,6 +1535,7 @@ struct ConfigSystem::Impl {
   nlohmann::json user_doc = nlohmann::json::object();
 
   std::map<std::string, WatchedSystemState, std::less<>> watched_systems;
+  detail::RestartList restart_list;
   std::uint64_t revision = 0;
 };
 
@@ -1655,12 +1658,32 @@ auto ConfigSystem::start() -> std::expected<void, ws::systems::SystemError> {
                                 "ConfigSystem::start");
   }
 
+  auto state_reg = impl_->bus.register_request_handler<GetConfigState>(
+      endpoint,
+      [impl = impl_.get()](const GetConfigState&) -> ConfigStateSnapshot {
+        return impl->state_snapshot();
+      });
+  if (!state_reg.has_value()) {
+    reload_reg->unsubscribe();
+    get_ui_reg->unsubscribe();
+    discard_stop_drain(endpoint);
+    std::scoped_lock lock(impl_->state_mutex);
+    impl_->health = ws::systems::HealthStatus{
+        .state = ws::systems::Health::Failed,
+        .detail = ws::format_bus_error(state_reg.error()),
+    };
+    return ws::unexpected_error(ws::systems::SystemErrorCode::StartFailed,
+                                ws::format_bus_error(state_reg.error()),
+                                "ConfigSystem::start");
+  }
+
   auto worker_res = impl_->profiles.start(endpoint).and_then(
       [&endpoint]() { return endpoint->start_worker(); });
   if (!worker_res.has_value()) {
     (void)impl_->profiles.stop().has_value();
     reload_reg->unsubscribe();
     get_ui_reg->unsubscribe();
+    state_reg->unsubscribe();
     discard_stop_drain(endpoint);
     std::scoped_lock lock(impl_->state_mutex);
     impl_->health = ws::systems::HealthStatus{
@@ -1677,6 +1700,7 @@ auto ConfigSystem::start() -> std::expected<void, ws::systems::SystemError> {
     impl_->endpoint = std::move(endpoint);
     impl_->reload_cmd_handle = std::move(*reload_reg);
     impl_->get_ui_req_handle = std::move(*get_ui_reg);
+    impl_->get_state_req_handle = std::move(*state_reg);
     impl_->started = true;
     impl_->stopping = false;
     impl_->health = ws::systems::HealthStatus{

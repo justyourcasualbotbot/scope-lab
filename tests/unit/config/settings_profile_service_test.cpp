@@ -519,3 +519,44 @@ TEST_CASE("The hardware gets time to answer after the deadline of a change",
   CHECK(started.load());
   CHECK(slow.has_value());
 }
+
+TEST_CASE("A profile file that could not be read is reported until a change",
+          "[config][profiles][start]") {
+  const auto problem_of = [](Rig& rig) {
+    const auto state = rig.bus.send_request<cfg::ConfigStateSnapshot>(
+        cfg::GetConfigState{}, {}, milliseconds(5000));
+    REQUIRE(state.has_value());
+    return state->profile_file_problem;
+  };
+  const TempDir dir;
+  std::ofstream(dir.path() / "p.json") << "not a profile file";
+  Rig rig(dir.path());
+  const auto problem = problem_of(rig);
+  REQUIRE(problem.has_value());
+  const auto read = problem.value_or(cfg::SettingsProfileFileProblem{});
+  CHECK(read.message.contains("p.json.broken-1"));
+  CHECK(read.read_at_ns > 0U);
+
+  CHECK(rig.save("Alpha", 1).has_value());
+  CHECK(!problem_of(rig).has_value());
+}
+
+TEST_CASE("Profiles of which only some were lost are no unread file",
+          "[config][profiles][start]") {
+  const TempDir dir;
+  {
+    Rig rig(dir.path());
+    REQUIRE(rig.save("Alpha", 1).has_value());
+  }
+  const auto file = dir.path() / "p.json";
+  auto doc = nlohmann::json::parse(std::ifstream(file));
+  doc["profiles"].push_back({{"name", "Broken"}});
+  std::ofstream(file) << doc.dump();
+
+  Rig rig(dir.path());
+  const auto state = rig.bus.send_request<cfg::ConfigStateSnapshot>(
+      cfg::GetConfigState{}, {}, milliseconds(5000));
+  REQUIRE(state.has_value());
+  CHECK(!state->profile_file_problem.has_value());
+  CHECK(!rig.config.health().is_healthy());
+}

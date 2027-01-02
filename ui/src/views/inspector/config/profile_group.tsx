@@ -9,7 +9,7 @@ import {
 } from "solid-js";
 import { describeError } from "../../../state/index";
 import { Button } from "../../../ui-kit/index";
-import { DEFAULT_FIXED, NOT_LOADED } from "../../profiles";
+import { DEFAULT_FIXED, DEFAULT_KEPT, NOT_LOADED } from "../../profiles";
 import { useWorkspace } from "../../workspace_model";
 import { CONTROL, Group, Problem, Select } from "./fields";
 
@@ -17,15 +17,20 @@ const NOTHING_TO_SAVE = "There is nothing to save.";
 
 /**
  * In a closed list some browsers choose with every key, and choosing loads a profile into the
- * oscilloscope. So the keys open the list, and Enter chooses. Others open it themselves.
+ * oscilloscope. So the keys open the list, and Enter chooses. Others open it themselves. Where
+ * the browser can, the list is part of the page (`workspace.css`), because its own open list
+ * also chooses with Escape and Tab.
  */
 function openOnKey(event: KeyboardEvent & { readonly currentTarget: HTMLSelectElement }): void {
+  const list = event.currentTarget;
+  const opens = CSS.supports("selector(:open)");
+  // Where the open list is part of the page, Escape closes it and not also the drawer around it.
+  if (opens && event.key === "Escape" && list.matches(":open")) event.stopPropagation();
   const chooses = /^(Arrow.*|Page.*|Home|End|[^ ])$/u.test(event.key);
   const shortcut = event.ctrlKey || event.metaKey || event.altKey;
-  const list = event.currentTarget;
   if (!chooses || shortcut || typeof list.showPicker !== "function") return;
   // Firefox sends the keys of an open list here as well; those must keep working.
-  if (!CSS.supports("selector(:open)") || list.matches(":open")) return;
+  if (!opens || list.matches(":open")) return;
   try {
     list.showPicker();
     event.preventDefault();
@@ -33,6 +38,17 @@ function openOnKey(event: KeyboardEvent & { readonly currentTarget: HTMLSelectEl
     // It keeps the browser's own behaviour.
   }
 }
+
+/**
+ * These buttons take each other's place. The second click of a double click was meant for the one
+ * that was there before, and does nothing.
+ */
+const firstClick =
+  (act: () => void) =>
+  (event: MouseEvent): void => {
+    if (event.detail < 2) act();
+    else event.preventDefault();
+  };
 
 /** The settings that `scoped` keeps under a name. Loading and saving act at once. */
 export function ProfileGroup(): JSX.Element {
@@ -54,9 +70,10 @@ export function ProfileGroup(): JSX.Element {
   const state = (): string | null => {
     if (profiles.active() === null) return null;
     if (!builtIn()) return profiles.differs() ? "Differs from the saved profile." : null;
-    return profiles.differs()
-      ? "Differs from Default, which cannot be changed. Use “Save as new”."
-      : DEFAULT_FIXED;
+    if (profiles.differs()) {
+      return off() ? "Differs from Default." : "Differs from Default. Use “Save as new”.";
+    }
+    return off() ? DEFAULT_KEPT : DEFAULT_FIXED;
   };
   const readError = (): string | null => {
     const error = profiles.loadError();
@@ -109,7 +126,7 @@ export function ProfileGroup(): JSX.Element {
       <fieldset class="flex min-w-0 flex-col gap-control-gap" disabled={off()}>
         <Select
           ref={list}
-          class="w-full truncate"
+          class="scope-profile-list w-full truncate"
           aria-label="Profile"
           aria-describedby={describedBy("list")}
           title={name()}
@@ -135,7 +152,7 @@ export function ProfileGroup(): JSX.Element {
               busy={busy()}
               unavailable={unavailable("new", notLoaded() ?? draft.incorrect())}
               aria-describedby={describedBy("new")}
-              onClick={() => setNaming(true)}
+              onClick={firstClick(() => setNaming(true))}
             >
               Save as new
             </Button>
@@ -143,7 +160,7 @@ export function ProfileGroup(): JSX.Element {
               busy={busy()}
               unavailable={unavailable("changes", changesReason())}
               aria-describedby={describedBy("changes")}
-              onClick={() => void profiles.saveChanges()}
+              onClick={firstClick(() => void profiles.saveChanges())}
             >
               Save changes
             </Button>
@@ -151,14 +168,15 @@ export function ProfileGroup(): JSX.Element {
               busy={busy()}
               unavailable={unavailable("delete", notLoaded() ?? (builtIn() ? DEFAULT_FIXED : null))}
               aria-describedby={describedBy("delete")}
-              onClick={profiles.askDelete}
+              onClick={firstClick(profiles.askDelete)}
             >
               Delete
             </Button>
           </div>
         </Show>
       </fieldset>
-      <p id={noteId} role="status" class="text-xs text-text-muted empty:hidden">
+      {/* Its line is kept, so that the form stays where it is at the first change. */}
+      <p id={noteId} role="status" class="min-h-[1lh] text-xs text-text-muted">
         {note()}
       </p>
       <Show when={profiles.loadError() !== null}>
@@ -243,10 +261,15 @@ function NameForm(props: {
           variant="primary"
           busy={ws.config.applying()}
           disabled={props.unfinished}
+          // A second click would submit the form.
+          onClick={firstClick(() => {})}
         >
           Save
         </Button>
-        <Button unavailable={ws.config.applying() ? () => {} : undefined} onClick={cancel}>
+        <Button
+          unavailable={ws.config.applying() ? () => {} : undefined}
+          onClick={firstClick(cancel)}
+        >
           Cancel
         </Button>
       </div>

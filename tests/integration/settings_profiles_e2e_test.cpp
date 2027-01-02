@@ -457,3 +457,41 @@ TEST_CASE("scoped works on when nobody reads its output", "[e2e][log]") {
   daemon.signal(SIGTERM);
   CHECK(daemon.wait() == 0);
 }
+
+TEST_CASE("The status says what needs a restart and that profiles were lost",
+          "[e2e][profiles][restart]") {
+  const InstalledConfig installed;
+  std::filesystem::create_directories(installed.root() / "var");
+  std::ofstream(installed.root() / "var/settings_profiles.json") << "broken";
+  Daemon daemon(installed);
+  const auto status = [&daemon]() {
+    auto reply = http(daemon, "GET", "/api/v1/status").ok();
+    check_schema(reply, "StatusResponse");
+    return reply;
+  };
+  const auto at_start = status();
+  CHECK(at_start.at("restart_required") == json::array());
+  CHECK(at_start.at("settings_profiles_unread")
+            .at("message")
+            .get<std::string>()
+            .contains("settings_profiles.json.broken-1"));
+
+  Listener browser(daemon);
+  const auto write_user = [&installed](std::string_view text) {
+    std::ofstream(installed.config_dir() / "user.config.json") << text;
+  };
+  const auto next_list = [&browser]() {
+    const auto event = browser.next("config.requires_restart");
+    check_schema(event, "WsConfigRequiresRestartEvent",
+                 "ws_events.schema.json");
+    return event.at("payload").at("fields");
+  };
+  const auto list = json::array({"transport.http_port"});
+  write_user(R"({"transport": {"http_port": 20999}})");
+  CHECK(next_list() == list);
+  CHECK(status().at("restart_required") == list);
+  write_user("{}");
+  CHECK(next_list() == json::array());
+  CHECK(status().at("restart_required") == json::array());
+  CHECK(daemon.stop() == 0);
+}

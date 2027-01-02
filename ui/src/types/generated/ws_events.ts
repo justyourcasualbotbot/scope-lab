@@ -548,6 +548,8 @@ export interface WsConfigRequiresRestartEvent {
   payload: WsConfigRequiresRestartPayload;
 }
 /**
+ * Sent when the list of settings that need a restart changes. fields is the whole list; empty means that none does any more.
+ *
  * This interface was referenced by `WsWireCatalog`'s JSON-Schema
  * via the `definition` "WsConfigRequiresRestartPayload".
  */

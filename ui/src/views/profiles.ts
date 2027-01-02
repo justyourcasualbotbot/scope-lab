@@ -12,7 +12,9 @@ export interface ProfileQuestion {
 }
 
 export const NOT_LOADED = "The profiles are not loaded yet.";
-export const DEFAULT_FIXED = "The default profile cannot be changed. Use “Save as new”.";
+/** Without advice, for when “Save as new” is off. */
+export const DEFAULT_KEPT = "Default cannot be changed.";
+export const DEFAULT_FIXED = `${DEFAULT_KEPT} Use “Save as new”.`;
 const NAME_MAX = 64;
 const TAKEN = "There is already a profile with this name.";
 
@@ -68,17 +70,23 @@ export function createProfiles(options: {
     return draft.applying() ? "Still working" : null;
   }
 
-  function fail(error: ClientError, did: "load" | "save" | "delete"): void {
+  function fail(error: ClientError, did: "load" | "save" | "delete", name: string): void {
     // The bar of the unsaved changes says it already.
     if (error.kind === "aborted" || (draft.failure() !== null && draft.dirty())) return;
     const dismiss = (): void => setFailure(null);
     const problem = { ...problemFromError(`profile-${error.code}`, error), dismiss };
     if (error.code === "SettingsProfileNotSaved") {
-      setFailure({
-        ...problem,
-        title: did === "delete" ? "Not deleted." : "Applied, but not saved.",
-        text: "scoped could not write the profiles to disk. Check the disk space and the folder permissions.",
-      });
+      const check = "Check the disk space and the folder permissions.";
+      const title = {
+        load: "Loaded, but not remembered.",
+        save: "Applied, but not saved.",
+        delete: "Not deleted.",
+      }[did];
+      const text =
+        did === "load"
+          ? `“${name}” is loaded, but scoped will not remember it after a restart, because it could not write to disk. ${check}`
+          : `scoped could not write the profiles to disk. ${check}`;
+      setFailure({ ...problem, title, text });
     } else if (error.kind !== "api" || error.code === "RequestTimeout") {
       const { action } = describeError(error);
       setFailure({ ...problem, text: `It is not clear whether it was done. ${action}` });
@@ -91,14 +99,14 @@ export function createProfiles(options: {
     setFailure(null);
     const result = await draft.load(name);
     if (result?.ok) notify(`“${name}” loaded`);
-    else if (result) fail(result.error, "load");
+    else if (result) fail(result.error, "load", name);
   }
 
   async function remove(name: string): Promise<void> {
     setFailure(null);
     const result = await draft.remove(name);
     if (result?.ok) notify(`“${name}” deleted`);
-    else if (result) fail(result.error, "delete");
+    else if (result) fail(result.error, "delete", name);
   }
 
   /**
@@ -120,7 +128,7 @@ export function createProfiles(options: {
       const { explanation, action } = describeError(result.error);
       return { done: false, problem: `${explanation} ${action}` };
     }
-    if (result) fail(result.error, "save");
+    if (result) fail(result.error, "save", name);
     return { done: false, problem: null };
   }
 

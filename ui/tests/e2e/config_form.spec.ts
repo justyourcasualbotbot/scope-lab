@@ -338,7 +338,7 @@ test("a bad combination is shown before Apply", async ({ page, daemon }) => {
   await expect(rate).toHaveAccessibleDescription(/Too fast/);
   await apply(page).click();
   await expect(bar(page)).toContainText("Not applied.");
-  await expect(page.locator(".scope-banners")).toBeEmpty();
+  await expect(page.locator(".scope-banners")).toHaveText("");
   await bar(page).getByRole("button", { name: "Discard" }).click();
   await expect(rate).toHaveValue(String(initial.sample_rate_hz));
 });

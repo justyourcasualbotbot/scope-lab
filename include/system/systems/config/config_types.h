@@ -119,14 +119,37 @@ struct ConfigRejected {
   [[nodiscard]] bool operator==(const ConfigRejected&) const = default;
 };
 
-// Event published when a reload modifies one or more requires_restart fields.
+// Event published when the list of settings that need a restart changes. It
+// holds the whole list: every requires_restart field for which the files differ
+// from what runs. Empty: nothing needs a restart any more.
 struct ConfigRequiresRestart {
   ConfigTarget target = ConfigTarget::System;
-  std::string system;
-  std::vector<std::string> fields;
-  std::vector<ConfigFieldDiff> diffs;
+  std::vector<std::string> fields;     // "system.field"
+  std::vector<ConfigFieldDiff> diffs;  // From the running value to the file's.
 
   [[nodiscard]] bool operator==(const ConfigRequiresRestart&) const = default;
+};
+
+// The settings profile file could not be read at the start, so only Default is
+// left. Gone after the next change of the profiles.
+struct SettingsProfileFileProblem {
+  std::string message;
+  std::uint64_t read_at_ns = 0;  // Tells one start of the daemon from another.
+
+  [[nodiscard]] bool operator==(const SettingsProfileFileProblem&) const =
+      default;
+};
+
+struct ConfigStateSnapshot {
+  std::vector<std::string> restart_required;  // As in ConfigRequiresRestart.
+  std::optional<SettingsProfileFileProblem> profile_file_problem;
+
+  [[nodiscard]] bool operator==(const ConfigStateSnapshot&) const = default;
+};
+
+// Request accepted by ConfigSystem returning the active ConfigStateSnapshot.
+struct GetConfigState {
+  [[nodiscard]] bool operator==(const GetConfigState&) const = default;
 };
 
 // Event published when config/ui.json reloads with one or more field changes,

@@ -451,7 +451,7 @@ HttpResponse ApiDispatcher::handle_get_status(std::string_view corr_id,
                                     ? config_.app_status_json_provider()
                                     : std::string{};
 
-  const StatusResponseInput input{
+  StatusResponseInput input{
       .node_id = resolved_node_id_,
       .version = config_.version,
       .uptime_s = uptime_s,
@@ -460,7 +460,15 @@ HttpResponse ApiDispatcher::handle_get_status(std::string_view corr_id,
       .auth_required = auth_.auth_required(),
       .active_ws_clients = active_ws,
       .app_status_json = std::move(app_status_json),
+      .config_state = std::nullopt,
   };
+  // The status is worth having without it.
+  if (auto state = bus_.send_request<ws::systems::config::ConfigStateSnapshot>(
+          ws::systems::config::GetConfigState{}, make_cmd_options(bus_corr),
+          config_.metadata_timeout);
+      state.has_value()) {
+    input.config_state = *std::move(state);
+  }
   return json_ok(build_status_response_json(input), corr_id);
 }
 

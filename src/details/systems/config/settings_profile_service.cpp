@@ -61,6 +61,7 @@ void SettingsProfileService::load(const std::filesystem::path& file) {
   {
     std::scoped_lock view_lock(view_mutex_);
     problem_.reset();
+    file_problem_.reset();
   }
   std::string text;
   for (const auto& problem : store_.load(file)) {
@@ -69,6 +70,16 @@ void SettingsProfileService::load(const std::filesystem::path& file) {
   if (!text.empty()) {
     report("Problem with the settings profiles in " + file.string() + ": " +
            text);
+    // With some profiles left, not all of it was lost.
+    if (store_.list().profiles.size() == 1U) {
+      const auto now = std::chrono::system_clock::now().time_since_epoch();
+      std::scoped_lock view_lock(view_mutex_);
+      file_problem_ = SettingsProfileFileProblem{
+          .message = problem_.value_or(""),
+          .read_at_ns = static_cast<std::uint64_t>(
+              std::chrono::duration_cast<std::chrono::nanoseconds>(now)
+                  .count())};
+    }
   }
   publish_list();
 }
@@ -170,6 +181,12 @@ void SettingsProfileService::restore_active() {
 std::optional<std::string> SettingsProfileService::problem() const {
   std::scoped_lock lock(view_mutex_);
   return problem_;
+}
+
+std::optional<SettingsProfileFileProblem> SettingsProfileService::file_problem()
+    const {
+  std::scoped_lock lock(view_mutex_);
+  return file_problem_;
 }
 
 SettingsProfileResult SettingsProfileService::use(
@@ -325,6 +342,7 @@ SettingsProfileResult SettingsProfileService::finish(
   {
     std::scoped_lock lock(view_mutex_);
     problem_.reset();
+    file_problem_.reset();
   }
   (void)bus_
       .publish(SettingsProfilesChanged{.active = store_.list().active},

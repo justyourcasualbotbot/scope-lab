@@ -57,10 +57,17 @@ const FROZEN_BECAUSE: Readonly<Record<string, string>> = {
   HardwareReleased: "USB was released",
 };
 
+const because = (reason: ClientError): string => {
+  const cause = FROZEN_BECAUSE[reason.code];
+  return cause === undefined ? `. Reason: ${describeError(reason).title}` : `, because ${cause}`;
+};
+
 /** Why Stop shows a frozen picture that cannot be zoomed or measured. */
 export function describeFrozen(reason: ClientError): string {
-  const cause = FROZEN_BECAUSE[reason.code];
-  const because =
-    cause === undefined ? `. Reason: ${describeError(reason).title}` : `, because ${cause}`;
-  return `This is the last live picture, not a capture${because}.`;
+  return `This is the last live picture, not a capture${because(reason)}.`;
+}
+
+/** Why Stop came before the first picture. */
+export function describeNoPicture(reason: ClientError): string {
+  return `No picture came${because(reason)}.`;
 }

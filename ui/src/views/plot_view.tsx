@@ -2,7 +2,7 @@ import { type Component, createMemo, type JSX, Match, onCleanup, Show, Switch } 
 import { describeError } from "../state/index";
 import { Button, type ButtonProps, DetailsDisclosure, StateMessage } from "../ui-kit/index";
 import { levelKeyStep, OscilloscopePlot, type PlotEngine } from "../ui-kit/plot/index";
-import { errorDetails } from "./problems";
+import { describeNoPicture, errorDetails } from "./problems";
 import { createTriggerMarker } from "./trigger_marker";
 import { useWorkspace } from "./workspace_model";
 
@@ -156,6 +156,7 @@ export function PlotView(): JSX.Element {
   function loadingText(): string {
     if (!ws.online()) return "Connecting to the daemon";
     if (awaitsTrigger()) return "Waiting for trigger";
+    if (ws.source().kind === "stopping") return "Taking the capture";
     return ws.source().kind === "live" ? "Waiting for the signal" : "Loading the capture";
   }
 
@@ -189,6 +190,12 @@ function FirstStart(props: { readonly action: Component<ButtonProps> }): JSX.Ele
   const Action = props.action;
   const connecting = (): boolean => ws.app.connection.state().phase === "connecting";
   const off = (): boolean => !ws.online() || ws.usbMissing();
+  const why = (): string => {
+    const source = ws.source();
+    return source.kind === "none" && source.reason !== null
+      ? `${describeNoPicture(source.reason)} `
+      : "";
+  };
   return (
     <Show when={!connecting()} fallback={<StateMessage title="Connecting to the daemon" />}>
       <Show
@@ -211,7 +218,7 @@ function FirstStart(props: { readonly action: Component<ButtonProps> }): JSX.Ele
         }
       >
         <StateMessage
-          title={ws.picture.seen() ? "No picture" : "No signal yet"}
+          title={ws.picture.seen() && why() === "" ? "No picture" : "No signal yet"}
           actions={
             <>
               <Action disabled={off()} onClick={ws.toggleRun}>
@@ -228,7 +235,7 @@ function FirstStart(props: { readonly action: Component<ButtonProps> }): JSX.Ele
             </>
           }
         >
-          Run shows the live signal. Single takes one capture and opens it.
+          {why()}Run shows the live signal. Single takes one capture and opens it.
         </StateMessage>
       </Show>
     </Show>

@@ -6,6 +6,8 @@ import {
   For,
   type JSX,
   on,
+  onCleanup,
+  onMount,
   Show,
 } from "solid-js";
 import { type AppState, describeError, type Notice, type RejectedSetting } from "../state/index";
@@ -51,6 +53,16 @@ function noticeProblem(app: AppState, notice: Notice): Problem {
     return {
       ...problem,
       text: `The capture of ${formatClock(capturedAtNs)} is in memory but was not written to disk. ${action}`,
+    };
+  }
+  if (notice.kind === "profiles_unread") {
+    return {
+      id: notice.id,
+      tone: "warning",
+      title: "Saved profiles not read.",
+      text: "scoped could not read the saved profiles and works with Default. The old file was kept.",
+      details: notice.detail,
+      dismiss,
     };
   }
   return {
@@ -187,23 +199,42 @@ export function ProblemBanners(): JSX.Element {
   });
   const limit = (): number => (ws.displayClass() === "4" || ws.displayClass() === "5" ? 1 : 2);
   const visibleIds = (): readonly string[] => (showAll() ? ids() : ids().slice(0, limit()));
+  /** An upright phone has no height to spare. */
+  const phone = (): boolean => ws.displayClass() === "4";
+  /** Where the button for the others is. On a phone it stays at the top, with the list below. */
+  const moreAt = (): string | undefined => (phone() ? visibleIds()[0] : visibleIds().at(-1));
   // The next flood starts folded again.
   createEffect(() => {
     if (ids().length <= limit()) setShowAll(false);
   });
 
-  // The button for the others sits in the last open banner. It is made anew when that is another
-  // one, and the focus goes along: looked at before the page changes, given back after. The
-  // display class changes which one is last, too.
+  // A short phone cuts the list off, and a mark says so.
   let region: HTMLDivElement | undefined;
+  let list: HTMLDivElement | undefined;
+  const [moreBelow, setMoreBelow] = createSignal(false);
+  const measure = (): void => {
+    if (region === undefined) return;
+    setMoreBelow(region.scrollHeight - region.clientHeight - region.scrollTop > 1);
+  };
+  onMount(() => {
+    if (typeof ResizeObserver === "undefined" || !region || !list) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(region);
+    observer.observe(list);
+    onCleanup(() => observer.disconnect());
+  });
+
+  // The button for the others sits in one of the open banners. It is made anew when that is another
+  // one, and the focus goes along: looked at before the page changes, given back after. The
+  // display class changes which one that is, too.
   let focused = false;
   createComputed(
-    on([ids, showAll, limit], () => {
+    on([ids, showAll, limit, phone], () => {
       focused = document.activeElement?.hasAttribute("data-more") ?? false;
     }),
   );
   createEffect(
-    on([ids, showAll, limit], () => {
+    on([ids, showAll, limit, phone], () => {
       if (focused) region?.querySelector<HTMLElement>("[data-more]")?.focus();
     }),
   );
@@ -214,55 +245,62 @@ export function ProblemBanners(): JSX.Element {
       aria-live="polite"
       aria-relevant="additions"
       class="scope-banners max-h-[35dvh] overflow-y-auto overscroll-contain"
+      data-more-below={moreBelow() ? "" : undefined}
+      onScroll={measure}
     >
-      <For each={visibleIds()}>
-        {(id) => {
-          const problem = createMemo<Problem | undefined>(
-            (before) => problems().find((candidate) => candidate.id === id) ?? before,
-          );
-          return (
-            <Show when={problem()}>
-              {(current) => (
-                <Banner
-                  tone={current().tone}
-                  title={current().title}
-                  details={current().details}
-                  actions={
-                    <>
-                      <ProblemAction problem={current()} />
-                      <Show when={ids().length > limit() && id === visibleIds().at(-1)}>
-                        <Button
-                          data-more=""
-                          aria-expanded={showAll()}
-                          onClick={() => setShowAll(!showAll())}
-                        >
-                          {showAll() ? "Show fewer" : `${ids().length - limit()} more`}
-                        </Button>
-                      </Show>
-                    </>
-                  }
-                  onDismiss={
-                    id === "settings"
-                      ? () => setDismissedSettings(settingsKey(ws.app))
-                      : current().dismiss
-                  }
-                >
-                  {current().text}
-                  <Show when={id === "locked"}>
-                    {" "}
-                    <span aria-hidden="true">
-                      Time left:{" "}
-                      <span class="font-mono">
-                        {formatCountdown(ws.app.control.lease().remainingS)}
+      <div ref={list} data-list="">
+        <For each={visibleIds()}>
+          {(id) => {
+            const problem = createMemo<Problem | undefined>(
+              (before) => problems().find((candidate) => candidate.id === id) ?? before,
+            );
+            const hasMore = (): boolean => ids().length > limit() && id === moreAt();
+            return (
+              <Show when={problem()}>
+                {(current) => (
+                  <Banner
+                    // Without a button the text has the whole width, and the banner stays low.
+                    buttonsFirst={phone() && (current().action !== undefined || hasMore())}
+                    tone={current().tone}
+                    title={current().title}
+                    details={current().details}
+                    actions={
+                      <>
+                        <ProblemAction problem={current()} />
+                        <Show when={hasMore()}>
+                          <Button
+                            data-more=""
+                            aria-expanded={showAll()}
+                            onClick={() => setShowAll(!showAll())}
+                          >
+                            {showAll() ? "Show fewer" : `${ids().length - limit()} more`}
+                          </Button>
+                        </Show>
+                      </>
+                    }
+                    onDismiss={
+                      id === "settings"
+                        ? () => setDismissedSettings(settingsKey(ws.app))
+                        : current().dismiss
+                    }
+                  >
+                    {current().text}
+                    <Show when={id === "locked"}>
+                      {" "}
+                      <span aria-hidden="true">
+                        Time left:{" "}
+                        <span class="font-mono">
+                          {formatCountdown(ws.app.control.lease().remainingS)}
+                        </span>
                       </span>
-                    </span>
-                  </Show>
-                </Banner>
-              )}
-            </Show>
-          );
-        }}
-      </For>
+                    </Show>
+                  </Banner>
+                )}
+              </Show>
+            );
+          }}
+        </For>
+      </div>
     </div>
   );
 }

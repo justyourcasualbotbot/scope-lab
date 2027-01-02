@@ -122,6 +122,13 @@ export function createAppState(deps: AppStateDeps = {}) {
     },
     lease: lease.view,
     online,
+    // Without an oscilloscope the capture says what is wrong.
+    awaitsTrigger: () => {
+      const hardware = projections.status()?.hardware_state;
+      const missing =
+        hardware === "released" || hardware === "disconnected" || hardware === "error";
+      return !missing && watch.quiet() === "trigger";
+    },
   });
   const captures = createCaptures({
     http,

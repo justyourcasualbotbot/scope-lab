@@ -200,10 +200,10 @@ describe("saving", () => {
 
   it("changes the active profile only when something differs, and never Default", async () => {
     await openProfiles();
-    expect(note()).toBe("The default profile cannot be changed. Use “Save as new”.");
+    expect(note()).toBe("Default cannot be changed. Use “Save as new”.");
     expect([off("Save changes"), off("Delete")]).toEqual([true, true]);
     await choose("Channel A coupling", "AC");
-    expect(note()).toBe("Differs from Default, which cannot be changed. Use “Save as new”.");
+    expect(note()).toBe("Differs from Default. Use “Save as new”.");
     await press("Save changes");
     await press("Delete");
     expect(sent(SAVE)).toHaveLength(0);
@@ -219,6 +219,31 @@ describe("saving", () => {
     expect(sent(SAVE)[0]?.body).toMatchObject({ name: "Bench", create: false });
     expect(note()).toBe("");
     expect(barShown()).toBe(false);
+  });
+
+  it("does not advise a button that is off while watching", async () => {
+    await openProfiles(false);
+    expect(note()).toBe("Default cannot be changed.");
+    // The stored Default, which the page compares with, is another one than the active settings.
+    (store.profiles[0]?.config.channels[0] as { range_mv: number }).range_mv = 5000;
+    lab.page.sockets.current.event("settings_profiles.changed", { active: "Default" });
+    await settle();
+    expect(note()).toBe("Differs from Default.");
+  });
+
+  it("says that a loaded profile is not remembered when the disk fails", async () => {
+    await openProfiles();
+    lab.page.daemon.routes[USE] = (call) => {
+      load(call.body?.["name"] as string);
+      return apiError("SettingsProfileNotSaved", 500);
+    };
+    await choose("Profile", "Bench");
+    await wait(100);
+    expect(banners()).toContain("Loaded, but not remembered.");
+    expect(banners()).toContain(
+      "“Bench” is loaded, but scoped will not remember it after a restart",
+    );
+    expect(banners()).not.toContain("not saved");
   });
 
   it("is off with a wrong entry, and says why", async () => {

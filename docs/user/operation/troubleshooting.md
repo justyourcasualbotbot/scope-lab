@@ -52,7 +52,7 @@ The **log of `scoped`** is what it prints in the terminal where it runs. For a s
 | Banner `Change dropped.` | Someone else's change removed what you were changing | Look at the form and set it again if needed |
 | `The oscilloscope does not take this combination of settings.` | For example a high sample rate with 16 bit or many channels | Lower the sample rate or resolution, or switch channels off |
 | `Not applied.` | The daemon refused a value; the named field says which | Correct it, then **Apply** |
-| Banner `Restart needed.` | A daemon setting was changed that needs a restart | Restart `scoped` when convenient |
+| Banner `Restart needed.` | A daemon setting was changed that needs a restart | Restart `scoped` when convenient. The banner goes by itself if the old value comes back |
 | Banner `Setting rejected.` | `ui.json` or `user.config.json` has a value that is not allowed | Correct the file; the old value stays in use |
 | Banner `Some display settings were not used.` | Unknown or wrong keys in the page settings (`ui.json`) | Correct the keys named there |
 

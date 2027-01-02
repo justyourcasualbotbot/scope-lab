@@ -14,6 +14,8 @@ export interface BannerProps {
   /** Technical text for a bug report: code, correlation ID, message. */
   readonly details?: string | null | undefined;
   readonly onDismiss?: (() => void) | undefined;
+  /** For a phone: the buttons share the first line with the title, and the text follows. */
+  readonly buttonsFirst?: boolean | undefined;
 }
 
 const EDGE: Record<BannerTone, string> = {
@@ -23,28 +25,55 @@ const EDGE: Record<BannerTone, string> = {
 };
 
 export function Banner(props: BannerProps): JSX.Element {
+  const frame = (): string =>
+    `border-b border-l-4 border-b-border-subtle bg-bg-surface ${EDGE[props.tone]}`;
+  const title = (): JSX.Element => (
+    <strong class="font-semibold text-text-primary">{props.title}</strong>
+  );
+  const details = (): JSX.Element => (
+    <Show when={props.details}>{(text) => <DetailsDisclosure text={text()} />}</Show>
+  );
+  const actions = (): JSX.Element => (
+    <div class="flex flex-none items-center gap-control-gap empty:hidden">{props.actions}</div>
+  );
+  const dismiss = (): JSX.Element => (
+    <Show when={props.onDismiss}>
+      {(act) => (
+        <IconButton variant="ghost" label="Dismiss" onClick={() => act()()}>
+          <CloseIcon />
+        </IconButton>
+      )}
+    </Show>
+  );
   return (
-    // Dismiss stays at the top right, in sight when a long banner has to scroll.
-    <div
-      class={`flex items-start gap-x-3 border-b border-l-4 border-b-border-subtle bg-bg-surface py-1.5 pr-2 pl-3 ${EDGE[props.tone]}`}
-    >
-      <div class="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1.5">
-        <div class="min-h-(--scope-control-size) min-w-0 flex-[1_1_220px] content-center text-text-secondary">
-          <p>
-            <strong class="font-semibold text-text-primary">{props.title}</strong> {props.children}
-          </p>
-          <Show when={props.details}>{(details) => <DetailsDisclosure text={details()} />}</Show>
+    <Show
+      when={props.buttonsFirst}
+      fallback={
+        // Dismiss stays at the top right, in sight when a long banner has to scroll.
+        <div class={`flex items-start gap-x-3 py-1.5 pr-2 pl-3 ${frame()}`}>
+          <div class="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1.5">
+            <div class="min-h-(--scope-control-size) min-w-0 flex-[1_1_220px] content-center text-text-secondary">
+              <p>
+                {title()} {props.children}
+              </p>
+              {details()}
+            </div>
+            {actions()}
+          </div>
+          {dismiss()}
         </div>
-        <div class="flex flex-none items-center gap-control-gap empty:hidden">{props.actions}</div>
+      }
+    >
+      <div class={`py-1 pr-2 pl-3 text-text-secondary ${frame()}`}>
+        <div class="flex items-start gap-x-2">
+          <p class="min-h-(--scope-control-size) min-w-0 flex-1 content-center">{title()}</p>
+          {actions()}
+          {dismiss()}
+        </div>
+        <p class="empty:hidden">{props.children}</p>
+        {details()}
       </div>
-      <Show when={props.onDismiss}>
-        {(dismiss) => (
-          <IconButton variant="ghost" label="Dismiss" onClick={() => dismiss()()}>
-            <CloseIcon />
-          </IconButton>
-        )}
-      </Show>
-    </div>
+    </Show>
   );
 }
 

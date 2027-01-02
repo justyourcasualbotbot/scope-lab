@@ -19,6 +19,15 @@ export async function releaseManual(daemon: Daemon): Promise<void> {
   }
 }
 
+/** Until then every page says "Restart needed", also those of later tests. */
+async function restartIfNeeded(daemon: Daemon): Promise<void> {
+  const status = (await daemon.api("GET", "/api/v1/status")) as { restart_required?: string[] };
+  if (status.restart_required?.length) {
+    await daemon.stop();
+    await daemon.start();
+  }
+}
+
 /**
  * `test` with a real daemon. One per worker, started when a test first asks for it and disposed
  * also after a failure.
@@ -30,6 +39,7 @@ export const test = base.extend<object, { daemon: Daemon }>({
     await use(page);
     await page.close();
     await releaseManual(daemon);
+    await restartIfNeeded(daemon);
   },
   daemon: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads fixture names from the pattern.

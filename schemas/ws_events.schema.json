@@ -407,6 +407,7 @@
     },
     "WsConfigRequiresRestartPayload": {
       "title": "WsConfigRequiresRestartPayload",
+      "description": "Sent when the list of settings that need a restart changes. fields is the whole list; empty means that none does any more.",
       "type": "object",
       "additionalProperties": false,
       "required": ["target", "fields"],

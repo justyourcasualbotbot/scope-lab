@@ -41,7 +41,7 @@ There is one workspace. It shows either the **live view** or **one capture**; `/
 | 4 | A in two rows; C, then B, then C1; D below, 40 % high. Release USB, Copy, and theme move to a `…` menu. A button fills the screen with C and C1 |
 | 5 | one-row A, then only C. B and C1 are hidden; zoom, cursors, Release USB, and theme are in the `…` menu; D is a drawer |
 
-**Banners** (lead decision, `2027-01-02`) stand directly above the plot, below the readings where those are on top. Only the plot gets smaller, so a button never moves away from a pointer that is pressing it. An open drawer does not cover them: they end where it begins.
+**Banners** (lead decision, `2027-01-02`) stand directly above the plot, below the readings where those are on top. Only the plot gets smaller, so a button never moves away from a pointer that is pressing it. An open drawer does not cover them: they end where it begins. Below 640 px width there is no room for both, so the drawer covers them until it is closed. On an upright phone the buttons of a banner are always in view; its text scrolls if it must.
 
 `320 px` wide must work without sideways scrolling. Resizing or rotating keeps the capture, zoom, cursors, open tab, unsaved changes, and focus.
 

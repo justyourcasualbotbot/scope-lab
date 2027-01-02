@@ -101,7 +101,7 @@ scope-cli capture --set trigger.mode=normal --set trigger.threshold_v=1.5
 
 The answer holds the `capture_id`, the lowest, highest and mean voltage per channel, and whether the signal was clipped. If `clipped` is `true`, choose a larger range and capture again.
 
-Trigger modes: `normal` and `single` wait for the trigger until `--timeout-ms`, then fail with `CaptureTimeout`. `auto` waits `trigger.auto_trigger_ms` (default 1000) and then captures without one; if that is not shorter than the wait, or is `0`, it fails like `normal`. `none` captures at once. `trigger_fired` in the reply says whether the trigger happened.
+Trigger modes: `normal` and `single` wait for the trigger until `--timeout-ms`, then fail with `CaptureTimeout`. `auto` waits `trigger.auto_trigger_ms` (default 1000) and then captures without one; if that is not shorter than the wait, or is `0`, it fails like `normal`. `none` captures at once. `metadata.trigger_fired` in the reply says whether the trigger happened.
 
 In the simulator a level outside the signal never triggers. The source `EXT` is refused, because the PicoScope 5444D MSO has no such input.
 

@@ -1,4 +1,4 @@
-import { type JSX, Match, Show, Switch } from "solid-js";
+import { createUniqueId, type JSX, Show } from "solid-js";
 import { Button, FourState, StateMessage } from "../../ui-kit/index";
 import { leaveBar } from "../unsaved_bar";
 import { useWorkspace } from "../workspace_model";
@@ -62,24 +62,30 @@ const holderName = (id: string | null): string => {
   return id.startsWith("ui-") ? "another browser tab" : `“${id}”`;
 };
 
-/** Why the form cannot be changed, and what helps. */
+/**
+ * Why the form cannot be changed, and what helps. Both cases are equally high, so that the form
+ * stays where it is when someone else takes or gives back Manual.
+ */
 function ReadOnlyReason(): JSX.Element {
   const ws = useWorkspace();
+  const noteId = createUniqueId();
+  const note = (): string =>
+    ws.lockedByOther()
+      ? `Read only: ${holderName(ws.app.control.lease().holderId)} holds Manual control. Wait until it is released.`
+      : "You are watching. Switch to Manual to change the settings.";
   return (
     <Show when={ws.online() && ws.controlOwner() !== "mine"}>
-      <div class="mb-3 flex flex-wrap items-center justify-between gap-control-gap text-text-secondary">
-        <Switch>
-          <Match when={ws.lockedByOther()}>
-            <p>
-              Read only: {holderName(ws.app.control.lease().holderId)} holds Manual control. It has
-              to be released first.
-            </p>
-          </Match>
-          <Match when={true}>
-            <p>You are watching. Switch to Manual to change the settings.</p>
-            <Button onClick={() => void ws.setManual(true)}>Switch to Manual</Button>
-          </Match>
-        </Switch>
+      <div class="mb-3 flex flex-col items-start gap-control-gap text-text-secondary">
+        <p id={noteId} class="line-clamp-2 min-h-[2lh] [overflow-wrap:anywhere]" title={note()}>
+          {note()}
+        </p>
+        <Button
+          disabled={ws.lockedByOther()}
+          aria-describedby={noteId}
+          onClick={() => void ws.setManual(true)}
+        >
+          Switch to Manual
+        </Button>
       </div>
     </Show>
   );

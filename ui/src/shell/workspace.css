@@ -98,7 +98,7 @@
   margin: 0 14px;
 }
 
-.scope-banners:has(> *) {
+.scope-banners:has(> :where([data-list]) > *) {
   min-height: calc(var(--scope-control-size) + 8px);
   margin-top: 12px;
 }
@@ -106,7 +106,7 @@
 /* The pill of the readings hangs below their edge; folded away, its touch area reaches further. */
 .scope-main
   > :where([aria-label="Readings"]:has([aria-expanded="false"]))
-  + .scope-banners:has(> *) {
+  + .scope-banners:has(> :where([data-list]) > *) {
   margin-top: calc(var(--scope-control-size) - 9px);
 }
 
@@ -192,15 +192,31 @@
   margin-inline: 8px;
 }
 
-.scope-workspace[data-class="4"] .scope-banners:has(> *) {
-  margin-top: 6px;
+.scope-workspace[data-class="4"] .scope-banners:has(> :where([data-list]) > *) {
+  /*
+   * The first line with its buttons, and below it the sign that more follows. It starts at the top
+   * bar, so that the plot keeps its room.
+   */
+  min-height: calc(var(--scope-control-size) + 14px);
+  margin-top: 0;
+}
+
+.scope-workspace[data-class="4"] .scope-banners[data-more-below]::after {
+  position: sticky;
+  bottom: 0;
+  display: block;
+  height: 10px;
+  margin-top: -10px;
+  content: "";
+  background: linear-gradient(transparent, var(--scope-bg-canvas));
+  pointer-events: none;
 }
 
 .scope-workspace[data-class="5"] .scope-banners {
   margin-inline: 0;
 }
 
-.scope-workspace[data-class="5"] .scope-banners:has(> *) {
+.scope-workspace[data-class="5"] .scope-banners:has(> :where([data-list]) > *) {
   margin-top: 0;
 }
 
@@ -226,4 +242,53 @@
   .scope-main:has(+ .scope-seam[data-collapsed="true"])
   > [aria-label="View"] {
   padding-bottom: var(--scope-control-size);
+}
+
+/*
+ * The list of profiles, where the browser can draw it as part of the page: then only Enter or a
+ * click chooses, and Escape and Tab only close it.
+ */
+@supports (appearance: base-select) {
+  .scope-profile-list,
+  .scope-profile-list::picker(select) {
+    appearance: base-select;
+  }
+
+  .scope-profile-list {
+    align-items: center;
+    min-width: 0;
+    min-height: 0;
+    padding-block: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .scope-profile-list::picker(select) {
+    max-width: calc(100vw - 16px);
+    max-height: min(50dvh, 24rem);
+    padding: 2px;
+    overflow-y: auto;
+    background: var(--scope-bg-surface);
+    border: 1px solid var(--scope-border-control);
+    border-radius: var(--scope-radius-control);
+    color: var(--scope-text-primary);
+  }
+
+  .scope-profile-list option {
+    flex: none;
+    min-height: var(--scope-control-size);
+    padding: 4px 8px;
+    border-radius: var(--scope-radius-control);
+    font-size: var(--scope-input-text);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .scope-profile-list option:is(:hover, :focus) {
+    background: color-mix(in srgb, var(--scope-text-muted) 25%, transparent);
+  }
+
+  .scope-profile-list option:checked {
+    font-weight: 600;
+  }
 }

@@ -242,7 +242,7 @@ nlohmann::json build_status_response_json(const StatusResponseInput& input) {
   merge_app_status_overlay(input.app_status_json, default_hw_health, version,
                            uptime_s, daemon_health, systems);
 
-  return nlohmann::json{
+  nlohmann::json out{
       {"node_id",
        input.node_id.empty() ? std::string("scoped-node") : input.node_id},
       {"version", std::move(version)},
@@ -261,6 +261,15 @@ nlohmann::json build_status_response_json(const StatusResponseInput& input) {
       {"active_ws_clients", input.active_ws_clients},
       {"uptime_s", uptime_s},
   };
+  if (input.config_state.has_value()) {
+    out["restart_required"] = input.config_state->restart_required;
+    if (const auto& problem = input.config_state->profile_file_problem;
+        problem.has_value()) {
+      out["settings_profiles_unread"] = {{"message", problem->message},
+                                         {"read_at_ns", problem->read_at_ns}};
+    }
+  }
+  return out;
 }
 
 nlohmann::json build_capabilities_response_json(

@@ -106,6 +106,46 @@ test("the live view waits calmly, and the picture is back with the level", async
   await expect(plot(page)).not.toContainText("A picture appears");
 });
 
+test("Stop before the first picture says why there is none", async ({ page, daemon }) => {
+  await page.goto(daemon.url);
+  await topButton(page, "Run").click();
+  await expect(status(page)).toHaveAttribute("title", "Waiting for trigger", { timeout: 10_000 });
+  await topButton(page, "Stop").click();
+  await expect(plot(page)).toContainText("No signal yet");
+  await expect(plot(page)).toContainText("the trigger did not happen in time");
+  await expect(page.locator("main")).not.toContainText(/Loading|last live picture/);
+  await expect(status(page)).toHaveAttribute("title", "Stopped");
+});
+
+test("the capture of Stop never looks like waiting, and Single takes over without an error", async ({
+  page,
+  daemon,
+}) => {
+  await page.goto(daemon.url);
+  await topButton(page, "Run").click();
+  // At once, before the page can know that the trigger does not come.
+  await topButton(page, "Stop").click();
+  const states = await page.evaluate(async () => {
+    const seen = new Set<string>();
+    const end = performance.now() + 1500;
+    while (performance.now() < end) {
+      const header = document.querySelector("header");
+      const buttons = [...(header?.querySelectorAll("button") ?? [])].map((b) => b.textContent);
+      seen.add(header?.querySelector("[role=status]")?.getAttribute("title") ?? "");
+      if (buttons.includes("Cancel")) seen.add("Cancel");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return [...seen];
+  });
+  expect(states).toEqual(["Stopped"]);
+  await topButton(page, "Single").click();
+  await expect(status(page)).toHaveAttribute("title", "Waiting for trigger");
+  await expect(cancel(page)).toBeVisible();
+  await expect(banners(page)).toHaveText("");
+  await cancel(page).click();
+  await expect(status(page)).toHaveAttribute("title", "Stopped");
+});
+
 test("after a drag of the marker the signal crosses the new level at time zero", async ({
   page,
   daemon,

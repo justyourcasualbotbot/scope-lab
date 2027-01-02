@@ -70,7 +70,7 @@ API responses and errors are sent with `Cache-Control: no-store`. `.woff2` files
 
 | Method & Path | Auth | Idempotent | Request Schema | Response Schema | Primary Bus Command / Action | Expected WS Events |
 |---|---|---|---|---|---|---|
-| `GET /api/v1/status` | Per mode | Yes | — | `StatusResponse` | Aggregated `AppStatus` + `GetHardwareStatus` | — |
+| `GET /api/v1/status` | Per mode | Yes | — | `StatusResponse` | Aggregated `AppStatus` + `GetHardwareStatus` + `GetConfigState` | — |
 | `GET /api/v1/capabilities` | Per mode | Yes | — | `CapabilitiesResponse` | `GetCapabilities` + `GetAcquisitionLimits` + `ListPlugins` | — |
 | `GET /api/v1/config` | Per mode | Yes | — | `HardwareConfigResponse` | `GetHardwareStatus` / active config | — |
 | `PUT /api/v1/config` (`?dry_run=true`) | Per mode | With `expected_config_revision` | `UpdateHardwareConfigRequest` | `UpdateHardwareConfigResponse` | `ValidateHardwareConfig` / `ApplyHardwareConfig` | `hardware.config_applied` (when `!dry_run`) |
@@ -170,7 +170,7 @@ A settings profile is a named `AcquisitionConfig` that `scoped` keeps on disk fo
 - All three answer with the new list and the active `config` and `config_revision`. Errors of the oscilloscope come back unchanged, with `field_path`.
 - **`PUT /api/v1/config` changes no profile and not the active name.** Compare the `config` of the active profile with `GET /api/v1/config` to see whether they still match.
 - **Names:** 1 to 64 characters, without control characters, line breaks or characters that change the text direction (`U+2028`–`U+202E`, `U+2066`–`U+2069`); blanks around them are cut off. Names that differ only in the case of ASCII letters are the same. At most 100 profiles besides `Default` can be created; a file that already holds more is loaded in full.
-- **Start:** `scoped` applies the profile that was active last before it accepts requests. If the oscilloscope refuses it, `Default` is active and `GET /api/v1/status` reports `config` as `degraded` with the reason, until a change of the profiles is saved. The stored profiles stay.
+- **Start:** `scoped` applies the profile that was active last before it accepts requests. If the oscilloscope refuses it, `Default` is active and `GET /api/v1/status` reports `config` as `degraded` with the reason, until a change of the profiles is saved. The stored profiles stay. If nothing of the profile file could be used, the status also has `settings_profiles_unread` (`message`, and `read_at_ns` to tell one start from another) until the next change of the profiles.
 - **File:** `settings_profiles_path` in `config/systems/config.json` (default `var/settings_profiles.json`), or `settings/settings_profiles.json` below `SCOPED_DATA_DIR`; mode `0600`. A damaged file, or one from a newer `scoped`, is renamed to `settings_profiles.json.broken-1` (then `-2`, ...) and reported in the same way; the profiles in it that can be read are kept.
 
 ---
@@ -179,6 +179,7 @@ A settings profile is a named `AcquisitionConfig` that `scoped` keeps on disk fo
 
 ### 4.1 Connection Lifecycle & Backpressure
 - **Snapshot-then-stream:** Clients fetch `/api/v1/ui-config`, `/api/v1/status`, `/api/v1/capabilities`, and `/api/v1/config` on initial load and after every reconnect, then apply `/ws/stream` updates.
+- **Restart needed:** `restart_required` in the status and `fields` of `config.requires_restart` are the same list: every setting (`system.field`) that needs a restart and differs between the files and what runs. The event is sent when the list changes; empty means that no restart is needed any more. A refused file leaves its part of the list as it was. The status leaves the list out only if the config system did not answer; clients then keep what they had.
 - **Heartbeats:** Server sends RFC 6455 Ping frames at least every `ws_heartbeat_interval_s` (`15 s`, CI `2 s`) and disconnects silent peers after `ws_heartbeat_timeout_s` (`30 s`, CI `5 s`), emitting `TransportClientDisconnected` on the internal bus.
 - **Preview subscription:** Preview is off after connecting. Send `{"type":"subscribe","preview_enabled":true}` to receive binary preview frames and `false` to stop them. The oscilloscope previews only while at least one client is subscribed, at `acquisition.preview_target_fps` (default `30`). With trigger mode `auto` and `auto_trigger_ms` above `0`, a picture comes without a trigger after `auto_trigger_ms`. Otherwise a picture that waits for its trigger gives up after `5 s`, and the next one starts. When the last client unsubscribes, a waiting picture ends at once and `hardware_state` goes back to `idle`.
 - **Preview mailbox:** Each WS client owns a strict **1-slot drop-oldest** binary preview mailbox so slow SSH/LAN clients never back-pressure `HardwareSystem` or `AcquisitionSystem`.

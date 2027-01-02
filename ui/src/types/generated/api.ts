@@ -110,6 +110,11 @@ export interface StatusResponse {
   auth_required: boolean;
   active_ws_clients: number;
   uptime_s: number;
+  /**
+   * Settings ("system.field") that need a restart, as the files differ from what runs; empty when none does. Left out when the config system did not answer.
+   */
+  restart_required?: string[];
+  settings_profiles_unread?: SettingsProfilesUnread;
 }
 /**
  * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
@@ -139,6 +144,19 @@ export interface LeaseStatus {
    */
   expires_at_ns?: number;
   remaining_s?: number;
+}
+/**
+ * The settings profile file could not be read at the start, so scoped has only Default. Left out otherwise, and after the next change of the profiles.
+ *
+ * This interface was referenced by `ApiWireCatalog`'s JSON-Schema
+ * via the `definition` "SettingsProfilesUnread".
+ */
+export interface SettingsProfilesUnread {
+  message: string;
+  /**
+   * When the file was read; tells one start of scoped from another.
+   */
+  read_at_ns: number;
 }
 /**
  * Response payload for GET /api/v1/capabilities.

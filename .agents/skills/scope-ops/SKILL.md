@@ -41,7 +41,7 @@ jq '.analog_stats' capture.json
 - `clipped: true`: the voltages are wrong. Raise `range_mv` and repeat.
 - Duration is `samples / sample_rate_hz`. Cover at least two periods of the signal, with 20 or more samples per period. For an unknown signal start as above (20000 samples at 10 MS/s are 2 ms); if `frequency_hz` is `null`, capture longer.
 - Set `trigger.threshold_v` near the middle of the signal; 1.6 V suits 3.3 V logic.
-- `trigger.mode`: `auto` captures without a trigger after `trigger.auto_trigger_ms` (check `trigger_fired`), if that is shorter than the wait; `normal` or `single` fail with `CaptureTimeout` when nothing triggers.
+- `trigger.mode`: `auto` captures without a trigger after `trigger.auto_trigger_ms` (check `metadata.trigger_fired`), if that is shorter than the wait; `normal` or `single` fail with `CaptureTimeout` when nothing triggers.
 - Settings and allowed values: `scope-cli config`, `scope-cli capabilities`.
 
 ### 3. Measure

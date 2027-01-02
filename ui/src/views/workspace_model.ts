@@ -84,8 +84,8 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     if (live.mode === "running") return { kind: "live" };
     if (live.mode === "stopping") return { kind: "stopping" };
     if (live.captureId !== null) return { kind: "capture", captureId: live.captureId };
-    if (live.reason !== null) return { kind: "frozen", reason: live.reason };
-    return { kind: "none" };
+    if (live.reason !== null && live.pictured) return { kind: "frozen", reason: live.reason };
+    return { kind: "none", reason: live.reason };
   });
   const picture = createPicture(app, source);
   const lanes = createMemo(() => {
@@ -118,7 +118,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
   );
 
   // A memo: a press on Cancel changes the capture, and must not start the wait anew.
-  const capturing = createMemo(() => app.capture.active() !== null);
+  const capturing = createMemo(() => app.capture.active()?.background === false);
   createEffect(
     on(capturing, (active) => {
       setWaiting(false);
@@ -276,7 +276,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     doublePress = setTimeout(() => {
       doublePress = undefined;
     }, DOUBLE_PRESS_MS);
-    if (app.capture.active() !== null) {
+    if (app.capture.active()?.background === false) {
       if (waiting()) {
         await attempt(() => app.capture.cancel());
       }

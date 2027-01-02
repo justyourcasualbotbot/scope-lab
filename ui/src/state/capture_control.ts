@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import { err, ok } from "ws-error-typescript";
-import { clientError, type HttpClient, randomId, TIMEOUT_MS } from "../client/index";
+import { abortedError, clientError, type HttpClient, randomId, TIMEOUT_MS } from "../client/index";
 import type { ApiWire } from "../types/index";
 import type { LeaseView } from "./lease";
 import type { CommandResult, PendingCommands } from "./pending_commands";
@@ -13,11 +13,17 @@ export interface TakeCaptureOptions {
   readonly timeoutMs?: number | null;
   /** Same ID as an earlier try returns that capture instead of a new one. */
   readonly requestId?: string;
+  /**
+   * The user did not ask to wait for it: it never shows as waiting, and the next capture takes
+   * its place.
+   */
+  readonly background?: boolean;
 }
 
 export interface ActiveCapture {
   readonly requestId: string;
   readonly cancelling: boolean;
+  readonly background: boolean;
 }
 
 const CANCEL_RETRY_MS = 200;
@@ -36,9 +42,25 @@ export function createCaptureControl(options: {
   const { http, pending, projections, holderId } = options;
   const [active, setActive] = createSignal<ActiveCapture | null>(null);
 
+  /** Settles when the running capture is over, which frees the daemon for the next one. */
+  let over: Promise<unknown> = Promise.resolve();
+  let replacing = false;
+
+  const busy = () => err(clientError("api", "CommandBusy", "A capture is already waiting."));
+
   async function take(request: TakeCaptureOptions = {}): CommandResult<ApiWire.CaptureResponse> {
+    if (active()?.background) {
+      // A second press while the first one still makes room.
+      if (replacing) {
+        return err(abortedError());
+      }
+      replacing = true;
+      void cancel();
+      await over;
+      replacing = false;
+    }
     if (active() !== null) {
-      return err(clientError("api", "CommandBusy", "A capture is already waiting."));
+      return busy();
     }
     const requestId = request.requestId ?? randomId("cap-req");
     const wanted = request.timeoutMs === undefined ? options.defaultTimeoutMs() : request.timeoutMs;
@@ -49,14 +71,17 @@ export function createCaptureControl(options: {
       ...(request.persist === undefined ? {} : { persist: request.persist }),
       ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
     };
-    setActive({ requestId, cancelling: false });
-    const result = await pending.run(
+    const background = request.background ?? false;
+    setActive({ requestId, cancelling: false, background });
+    const running = pending.run(
       "capture",
       requestId,
       (timeoutMs ?? TIMEOUT_MS.captureDefault) + TIMEOUT_MS.captureMargin,
       (signal) => http.capture(body, { signal, correlationId: requestId }),
     );
-    setActive(null);
+    over = running.then(() => setActive(null));
+    await over;
+    const result = await running;
     if (result.ok) {
       projections.rememberMetadata(result.value.metadata);
       if (options.lease.view().owner === "mine") {
@@ -73,7 +98,7 @@ export function createCaptureControl(options: {
       return ok();
     }
     const { requestId } = current;
-    setActive({ requestId, cancelling: true });
+    setActive({ ...current, cancelling: true });
     const send = () => {
       const id = http.nextCorrelationId();
       return pending.run("capture_cancel", id, TIMEOUT_MS.fast, (signal) =>
@@ -96,7 +121,7 @@ export function createCaptureControl(options: {
       return ok();
     }
     if (active()?.requestId === requestId) {
-      setActive({ requestId, cancelling: false });
+      setActive({ ...current, cancelling: false });
     }
     return result;
   }

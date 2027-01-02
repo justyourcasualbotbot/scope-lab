@@ -9,7 +9,12 @@ export type CaptureEntry = ApiWire.CaptureListItem;
 
 export interface Notice {
   readonly id: string;
-  readonly kind: "stream_error" | "restart_required" | "config_rejected" | "not_saved";
+  readonly kind:
+    | "stream_error"
+    | "restart_required"
+    | "config_rejected"
+    | "not_saved"
+    | "profiles_unread";
   readonly detail: string;
   readonly error: CommonWire.ApiError | null;
   /** `not_saved`: when the capture was taken, if known. */
@@ -29,6 +34,9 @@ export interface RejectedSetting {
 /** One banner for each file, however often it is rejected. */
 const rejectionId = (file: string): string => `config:${file}`;
 
+const RESTART_ID = "restart";
+const UNREAD_ID = "profiles-unread";
+
 export const MAX_CAPTURES = 2000;
 const MAX_METADATA = 200;
 const MAX_NOTICES = 20;
@@ -45,6 +53,9 @@ export function createProjectionStore() {
   const [notices, setNotices] = createSignal<readonly Notice[]>([]);
   const metadata = new Map<string, CommonWire.SampleMetadata>();
   let noticeSequence = 0;
+  // What was last said, so that a dismissed banner stays away while it is the same.
+  let restartFields = "";
+  let unreadSince: number | null = null;
 
   function patchStatus(change: Partial<DaemonStatus>): void {
     setStatus((current) => (current === null ? null : { ...current, ...change }));
@@ -100,6 +111,29 @@ export function createProjectionStore() {
 
   function removeNotices(gone: (notice: Notice) => boolean): void {
     setNotices((current) => current.filter((notice) => !gone(notice)));
+  }
+
+  function noteRestartList(fields: readonly string[]): void {
+    const detail = fields.join(", ");
+    if (detail === restartFields) {
+      return;
+    }
+    restartFields = detail;
+    if (detail === "") {
+      removeNotices((notice) => notice.id === RESTART_ID);
+    } else {
+      addNotice({ id: RESTART_ID, kind: "restart_required", detail });
+    }
+  }
+
+  /** From a status in which the config system answered. */
+  function noteUnreadProfiles(problem: ApiWire.SettingsProfilesUnread | undefined): void {
+    if (problem === undefined) {
+      removeNotices((notice) => notice.id === UNREAD_ID);
+    } else if (problem.read_at_ns !== unreadSince) {
+      unreadSince = problem.read_at_ns;
+      addNotice({ id: UNREAD_ID, kind: "profiles_unread", detail: problem.message });
+    }
   }
 
   function applyCaptureReady(payload: {
@@ -181,6 +215,14 @@ export function createProjectionStore() {
           });
         }
         break;
+      case "config.requires_restart":
+        patchStatus({ restart_required: event.payload.fields });
+        noteRestartList(event.payload.fields);
+        break;
+      case "settings_profiles.changed":
+        // Any change means that the profiles are in order again.
+        removeNotices((notice) => notice.id === UNREAD_ID);
+        break;
       default:
         break;
     }
@@ -199,9 +241,7 @@ export function createProjectionStore() {
 
   /** Call once per received event; replays must not reach it. */
   function recordNotice(event: StreamEvent): void {
-    if (event.type === "config.requires_restart") {
-      addNotice({ kind: "restart_required", detail: event.payload.fields.join(", ") });
-    } else if (event.type === "config.rejected") {
+    if (event.type === "config.rejected") {
       const { target, field_path, reason } = event.payload;
       addRejection(target, field_path, reason);
     } else if (event.type === "config.changed") {
@@ -250,6 +290,11 @@ export function createProjectionStore() {
     applyStatus(response: ApiWire.StatusResponse): void {
       const { lease: _lease, control_mode: _mode, ...rest } = response;
       setStatus(rest);
+      // Without the list, the config system did not answer: what was said stays.
+      if (rest.restart_required !== undefined) {
+        noteRestartList(rest.restart_required);
+        noteUnreadProfiles(rest.settings_profiles_unread);
+      }
     },
     patchStatus,
     setCapabilities,

@@ -29,7 +29,7 @@ A page that asks for an **access token** is protected. The token is the value of
 ## First Signal
 
 1. Press **Run**. The live signal appears and the state says `Live`.
-2. Press **Stop**. The last picture stays, as a capture that you can zoom and measure. It is kept in memory only.
+2. Press **Stop**. The last picture stays, as a capture that you can zoom and measure. It is kept in memory only. If the trigger has not happened by then, there is no capture: the last live picture stays, if there was one, and cannot be zoomed.
 3. Press **Single** to take one capture. It is saved and gets its own address (`/captures/…`), which you can reload, bookmark, or send to someone who can reach this page.
 
 **Back** in the browser returns to where you came from; a live view runs again. **Run** always returns to the live view.
@@ -98,7 +98,7 @@ When `scoped` restarts, it loads the profile that was in use, as it was saved. C
 A **profile** is a set of channel, trigger and time settings under a name. `scoped` keeps the profiles on its own machine, so every browser, `scope-cli` and agents see the same ones. **Profile** is the first part of **HW Config**; changing anything there needs **Manual**.
 
 - **Load:** choose it in the list. It is applied at once. With unsaved changes in the form, the page asks first.
-- **Save as new:** type a name and press `Enter`. The settings in the form are applied and saved, also changes that still wait for **Apply**.
+- **Save as new:** type a name and press `Enter`. The settings in the form are applied and saved, also changes that still wait for **Apply**. Names that differ only in capital letters A–Z count as the same.
 - **Save changes:** stores the settings in the form in the profile in use, and applies them.
 - **Delete:** removes the profile in use and loads `Default`.
 

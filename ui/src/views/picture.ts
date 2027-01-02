@@ -22,7 +22,8 @@ import { type ChannelReading, readChannels } from "./readings_data";
 
 /** Where the picture comes from. */
 export type PictureSource =
-  | { readonly kind: "none" }
+  /** With a `reason`: Stop came before the first live picture. */
+  | { readonly kind: "none"; readonly reason: ClientError | null }
   | { readonly kind: "live" }
   /** Stop was pressed and its capture is on the way: the last frame stays. */
   | { readonly kind: "stopping" }

@@ -588,6 +588,8 @@
 | `4.0.6` | Review of `4.0.1`–`4.0.2`: an abort is never lost, and the memory of a capture stays taken until the driver is done | `hardware`, `acquisition` |
 | `4.0.7` | Review of `4.0.4`: one correlation ID per request, a log without a reader, profiles and the disk | `config`, `transport`, `app`, `cli/` |
 | `4.0.8` | Review of `4.0.5` and `4.0.7`: late answers, lost messages, old marks, focus | `ui/` |
+| `4.0.9` | User test: **Stop** without a picture, buttons of banners on phones, the profile list and `Escape`, a form that stays in place | `ui/` |
+| `4.0.10` | User test: "Restart needed" and a broken profile file are shown while they are true | `config`, `transport`, `schemas/`, `cli/`, `ui/` |
 
 ## Stage 4.1 — Opt-In `PicoDriver`, Hardware Setup Guide & Host-Native HIL
 
@@ -832,3 +834,4 @@ Line savings are estimates from reading the code.
 34. ~~**A banner can swallow a click**~~ — **Resolved (`2027-01-02`):** Banners stand directly above the plot, and only the plot gives way.
 35. **Three ways to write a file safely** — `capture_store.cpp` has two atomic writers of its own; `src/details/common/atomic_file.h` is the third. Use the shared one. **Trigger:** The next change to `capture_store.cpp`.
 36. **The raw download serves files that are not captures** — `GET /api/v1/captures/{id}/raw?part=json` sends any `<id>.json` in the capture folder, whether the daemon knows that capture or not. Serve known captures only. **Trigger:** With item 35.
+37. **A trigger level outside the range is accepted without a word** — `PUT /api/v1/config` takes `threshold_v: 99` at ±10 V; only the page corrects such a level. Add a warning or refuse it. **Trigger:** Stage `4.1`, when the limits of the real oscilloscope are known.

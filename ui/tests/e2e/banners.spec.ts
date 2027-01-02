@@ -244,3 +244,90 @@ test("on a phone the others open and fold, also by keyboard, and above the full-
     await restore();
   }
 });
+
+/** What hides a part of the first banner's buttons, in words. */
+const hiddenButtons = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const found: string[] = [];
+    const banner = document.querySelector(".scope-banners [data-list] > *");
+    const buttons = [...(banner?.querySelectorAll("button") ?? [])].filter(
+      (button) => button.closest("details") === null,
+    );
+    if (buttons.length === 0) found.push("no button");
+    for (const button of buttons) {
+      const name = button.getAttribute("aria-label") ?? button.textContent;
+      const box = button.getBoundingClientRect();
+      let [top, bottom, left, right] = [0, window.innerHeight, 0, window.innerWidth];
+      for (let part = button.parentElement; part; part = part.parentElement) {
+        if (getComputedStyle(part).overflowY === "visible") continue;
+        const clip = part.getBoundingClientRect();
+        [top, bottom] = [Math.max(top, clip.top), Math.min(bottom, clip.bottom)];
+        [left, right] = [Math.max(left, clip.left), Math.min(right, clip.right)];
+      }
+      if (box.top < top - 0.5 || box.bottom > bottom + 0.5) found.push(`${name} cut in height`);
+      if (box.left < left - 0.5 || box.right > right + 0.5) found.push(`${name} cut in width`);
+      // Nothing lies over it either.
+      for (const y of [box.top + 2, box.bottom - 2]) {
+        if (!button.contains(document.elementFromPoint(box.x + box.width / 2, y))) {
+          found.push(`${name} covered`);
+          break;
+        }
+      }
+    }
+    return found;
+  });
+
+const PHONES = [
+  [320, 640],
+  [360, 640],
+  [360, 740],
+  [390, 844],
+  [430, 932],
+] as const;
+
+test("on an upright phone the buttons of the first banner are whole", async ({ page, daemon }) => {
+  await appPage(daemon).openLive(page);
+  await daemon.api("POST", "/api/v1/hardware/release", { holder_id: "test" });
+  let restore = async (): Promise<void> => {};
+  try {
+    const banners = page.locator(".scope-banners");
+    await expect(banners.getByRole("button", { name: "Acquire USB" })).toBeVisible();
+    const faults: string[] = [];
+    const check = async (state: string): Promise<void> => {
+      for (const [width, height] of PHONES) {
+        await page.setViewportSize({ width, height });
+        await banners.evaluate((region) => region.scrollTo(0, 0));
+        const found = await hiddenButtons(page);
+        faults.push(...found.map((fault) => `${width} x ${height}, ${state}: ${fault}`));
+        // More text than fits is marked.
+        const marked = () =>
+          banners.evaluate(
+            (region) =>
+              region.scrollHeight - region.clientHeight <= 1 ||
+              region.hasAttribute("data-more-below"),
+          );
+        await expect.poll(marked, { message: `${width} x ${height}, ${state}` }).toBe(true);
+      }
+    };
+    await check("one banner");
+    restore = await showSettingsBanner(page, daemon, ["colour", "zoom_steps"]);
+    await daemon.needRestart();
+    await expect(banners.getByRole("button", { name: "2 more" })).toBeVisible();
+    await check("three banners");
+    for (const [width, height] of PHONES) {
+      await page.setViewportSize({ width, height });
+      await banners.getByRole("button", { name: "2 more" }).click();
+      await expect(banners.getByRole("button", { name: "Show fewer" })).toBeFocused();
+      // The top of the list is in view, with the button that folds it again.
+      const scrolled = await banners.evaluate((region) => region.scrollTop);
+      if (scrolled > 0) faults.push(`${width} x ${height}, open: scrolled by ${scrolled} px`);
+      const found = await hiddenButtons(page);
+      faults.push(...found.map((fault) => `${width} x ${height}, open: ${fault}`));
+      await banners.getByRole("button", { name: "Show fewer" }).click();
+    }
+    expect(faults).toEqual([]);
+  } finally {
+    await restore();
+    await daemon.api("POST", "/api/v1/hardware/acquire", { holder_id: "test" });
+  }
+});

@@ -314,3 +314,203 @@ test("the live view goes on while profiles change", async ({ page, daemon }) => 
   await saveAs(page, "Running");
   await expect(page.locator("header [role=status]")).toHaveAttribute("title", "Live");
 });
+
+const loads = (page: Page): unknown[] => {
+  const loaded: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/settings-profiles/use")) loaded.push(request.postDataJSON().name);
+  });
+  return loaded;
+};
+
+/** Makes the profiles through the API, without the page. */
+async function store(daemon: Daemon, wanted: readonly string[]): Promise<void> {
+  const config = (await stored(daemon)).profiles[0]?.config;
+  for (const name of wanted) {
+    await daemon.api("POST", "/api/v1/settings-profiles/save", { name, create: true, config });
+  }
+  await daemon.api("POST", "/api/v1/settings-profiles/use", { name: "Default" });
+}
+
+test("in the open list only Enter or a click loads", async ({ page, daemon, browserName }) => {
+  // Playwright's keys do not reach an open list in Firefox.
+  test.skip(browserName === "firefox");
+  await store(daemon, ["Beta", "Gamma"]);
+  // A drawer, which Escape in the list must not close.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(daemon.url);
+  await page.getByRole("button", { name: "Inspector", exact: true }).click();
+  await page.getByRole("button", { name: "Switch to Manual" }).click();
+  await expect(coupling(page)).toBeEnabled();
+  const loaded = loads(page);
+  const open = () => list(page).evaluate((element) => element.matches(":open"));
+  for (const [opener, closer] of [
+    ["ArrowDown", "Escape"],
+    ["ArrowDown", "Tab"],
+    ["Space", "Escape"],
+    ["Enter", "Tab"],
+  ] as const) {
+    await list(page).focus();
+    await page.keyboard.press(opener);
+    await expect.poll(open, { message: opener }).toBe(true);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press(closer);
+    await expect.poll(open, { message: closer }).toBe(false);
+    await page.waitForTimeout(200);
+    expect(loaded, `${opener}, ${closer}`).toEqual([]);
+    await expect(list(page)).toBeVisible();
+    await expect(list(page)).toHaveValue("Default");
+  }
+  await list(page).focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(list(page)).toHaveValue("Beta");
+  await expect(toast(page)).toHaveText("“Beta” loaded");
+  await list(page).click();
+  await page.getByRole("option", { name: "Gamma" }).click();
+  await expect(list(page)).toHaveValue("Gamma");
+  expect(loaded).toEqual(["Beta", "Gamma"]);
+});
+
+test("the list of 100 profiles scrolls on a small phone, with targets for fingers", async ({
+  page,
+  daemon,
+  browserName,
+}) => {
+  test.slow();
+  const names = Array.from({ length: 98 }, (_, index) => `Bench ${index + 1}`);
+  await store(daemon, [...names, NAME]);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openPage(page, daemon);
+  await list(page).click();
+  if (browserName === "chromium") {
+    const option = page.getByRole("option", { name: "Bench 1", exact: true });
+    const box = await option.boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+    await expect(option).toBeInViewport({ ratio: 1 });
+    const last = page.getByRole("option", { name: NAME });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await last.click();
+    await expect(list(page)).toHaveValue(NAME);
+  } else {
+    await page.keyboard.press("Escape");
+    await list(page).selectOption(NAME);
+  }
+  const wider = await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll("main, aside, fieldset")]
+      .filter((part) => part.scrollWidth > part.clientWidth + 1)
+      .map((part) => part.tagName),
+  );
+  expect(wider).toEqual([]);
+});
+
+/** Where the parts of the settings are, within the inspector. */
+const formPlaces = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const inspector = document.querySelector('[aria-label="Inspector"]');
+    const from = inspector?.getBoundingClientRect().y ?? 0;
+    return [...(inspector?.querySelectorAll(".scope-group") ?? [])].map((group) => {
+      const { y, height } = group.getBoundingClientRect();
+      return `${Math.round(y - from)} ${Math.round(height)}`;
+    });
+  });
+
+const SETTINGS_SIZES = [
+  ["2", 1280, 800],
+  ["3a", 900, 700],
+  ["3b", 640, 900],
+  ["5", 640, 360],
+  ["4", 390, 844],
+  ["4", 360, 800],
+  ["4", 320, 640],
+] as const;
+
+test("the settings stay where they are when another takes or gives back Manual", async ({
+  page,
+  daemon,
+}) => {
+  await page.goto(daemon.url);
+  const faults: string[] = [];
+  const watching = page.getByRole("button", { name: "Switch to Manual" });
+  for (const [displayClass, width, height] of SETTINGS_SIZES) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator(".scope-workspace")).toHaveAttribute("data-class", displayClass);
+    const drawer = page.getByRole("button", { name: "Inspector", exact: true });
+    if ((await drawer.isVisible()) && (await drawer.getAttribute("aria-expanded")) !== "true") {
+      await drawer.click();
+    }
+    await expect(watching).toBeEnabled();
+    const before = await formPlaces(page);
+    for (const holder_id of ["ui-1234", "claude"]) {
+      await daemon.api("POST", "/api/v1/lock", { action: "acquire", holder_id });
+      await expect(watching).toBeDisabled();
+      const during = await formPlaces(page);
+      if (during.join() !== before.join()) {
+        faults.push(`${width} x ${height}, ${holder_id}: ${before} became ${during}`);
+      }
+      await releaseManual(daemon);
+      await expect(watching).toBeEnabled();
+    }
+  }
+  expect(faults).toEqual([]);
+});
+
+for (const [width, height] of [
+  [1280, 800],
+  [390, 844],
+  [360, 800],
+] as const) {
+  test(`the form does not jump at the first change at ${width} x ${height}`, async ({
+    page,
+    daemon,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await openManual(page, daemon);
+    const analog = page.getByRole("group", { name: "Analog channels" });
+    const top = async (): Promise<number> => {
+      const box = await analog.boundingBox();
+      const form = await page.locator(".scope-form").boundingBox();
+      return Math.round((box?.y ?? 0) - (form?.y ?? 0));
+    };
+    const check = async (): Promise<void> => {
+      const before = await top();
+      await page.getByRole("checkbox", { name: "Channel B" }).click();
+      await expect(group(page)).toContainText("Differs");
+      expect(await top()).toBe(before);
+      await page.getByRole("button", { name: "Discard" }).click();
+    };
+    // With Default, then with a saved profile.
+    await check();
+    await saveAs(page, "Bench");
+    await check();
+  });
+}
+
+test("a double click on Save does not press what appears under the pointer", async ({
+  page,
+  daemon,
+}) => {
+  await openManual(page, daemon);
+  await action(page, "Save as new").click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Twice");
+  const save = await group(page).getByRole("button", { name: "Save", exact: true }).boundingBox();
+  if (save === null) throw new Error("no Save button");
+  const [x, y] = [save.x + save.width / 2, save.y + save.height / 2];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(list(page)).toHaveValue("Twice");
+  // The second click of the double click, when Delete is already there.
+  const below = await action(page, "Delete").boundingBox();
+  expect(below && x >= below.x && x <= below.x + below.width).toBe(true);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // A single click still asks.
+  await action(page, "Delete").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+});

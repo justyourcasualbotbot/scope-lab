@@ -88,7 +88,28 @@
         "transport_mode": { "$ref": "./common.schema.json#/definitions/TransportMode" },
         "auth_required": { "type": "boolean" },
         "active_ws_clients": { "type": "integer", "minimum": 0 },
-        "uptime_s": { "type": "number", "minimum": 0 }
+        "uptime_s": { "type": "number", "minimum": 0 },
+        "restart_required": {
+          "description": "Settings (\"system.field\") that need a restart, as the files differ from what runs; empty when none does. Left out when the config system did not answer.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "settings_profiles_unread": { "$ref": "#/definitions/SettingsProfilesUnread" }
+      }
+    },
+    "SettingsProfilesUnread": {
+      "title": "SettingsProfilesUnread",
+      "description": "The settings profile file could not be read at the start, so scoped has only Default. Left out otherwise, and after the next change of the profiles.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message", "read_at_ns"],
+      "properties": {
+        "message": { "type": "string" },
+        "read_at_ns": {
+          "description": "When the file was read; tells one start of scoped from another.",
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "DigitalPortDescriptor": {

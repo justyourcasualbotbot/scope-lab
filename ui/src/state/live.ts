@@ -11,6 +11,8 @@ export interface LiveState {
   readonly captureId: string | null;
   /** Why Stop only froze the last frame. */
   readonly reason: ClientError | null;
+  /** With a `reason`: whether a live picture came since Run, which then stays on screen. */
+  readonly pictured: boolean;
 }
 
 export type StopOutcome =
@@ -28,7 +30,7 @@ export interface FrameLayout {
   readonly digitalMask: number;
 }
 
-const STOPPED: LiveState = { mode: "stopped", captureId: null, reason: null };
+const STOPPED: LiveState = { mode: "stopped", captureId: null, reason: null, pictured: false };
 
 /** Compares without building anything, because this runs for every frame. */
 function hasLayout(layout: FrameLayout | null, frame: PlotFrame): boolean {
@@ -56,17 +58,22 @@ export function createLiveControl(options: {
   readonly setPreview: (enabled: boolean) => void;
   readonly lease: () => LeaseView;
   readonly online: () => boolean;
+  /** The preview stands still because the trigger does not happen. */
+  readonly awaitsTrigger: () => boolean;
 }) {
   const { mailbox, capture } = options;
   const [state, setState] = createSignal<LiveState>(STOPPED);
   const [layout, setLayout] = createSignal<FrameLayout | null>(null);
   let generation = 0;
+  /** A picture came since Run. */
+  let pictured = false;
 
   function onFrame(frame: PlotFrame): void {
     // Frames still on the way after Stop must not move the frozen picture.
     if (state().mode !== "running") {
       return;
     }
+    pictured = true;
     if (!hasLayout(layout(), frame)) {
       setLayout({
         analog: frame.analog.map(({ channel, probeAttenuation }) => ({
@@ -80,7 +87,7 @@ export function createLiveControl(options: {
   }
 
   function freeze(reason: ClientError): StopOutcome {
-    setState({ mode: "stopped", captureId: null, reason });
+    setState({ mode: "stopped", captureId: null, reason, pictured });
     return { kind: "frozen", reason };
   }
 
@@ -108,7 +115,8 @@ export function createLiveControl(options: {
       if (state().mode === "stopping") {
         void capture.cancel();
       }
-      setState({ mode: "running", captureId: null, reason: null });
+      pictured = false;
+      setState({ ...STOPPED, mode: "running" });
       options.setPreview(true);
     },
     /** Blueprint §1: unsubscribe, then one capture that is not saved. */
@@ -118,8 +126,10 @@ export function createLiveControl(options: {
       }
       generation += 1;
       const current = generation;
+      // Before the preview ends, which forgets it.
+      const awaitsTrigger = options.awaitsTrigger();
       options.setPreview(false);
-      setState({ mode: "stopping", captureId: null, reason: null });
+      setState({ ...STOPPED, mode: "stopping" });
       if (!options.online()) {
         return freeze(
           clientError("network", "NetworkError", "Not connected.", { severity: "degraded" }),
@@ -128,7 +138,11 @@ export function createLiveControl(options: {
       if (options.lease().owner === "other") {
         return freeze(clientError("api", "ManualLockActive", "Someone else holds Manual control."));
       }
-      const result = await capture.take({ persist: false, timeoutMs: null });
+      // A capture would wait for the same trigger.
+      if (awaitsTrigger) {
+        return freeze(clientError("api", "CaptureTimeout", "The trigger did not happen."));
+      }
+      const result = await capture.take({ persist: false, timeoutMs: null, background: true });
       if (current !== generation) {
         return { kind: "superseded" };
       }
@@ -136,7 +150,7 @@ export function createLiveControl(options: {
         return freeze(result.error);
       }
       const captureId = result.value.capture_id;
-      setState({ mode: "stopped", captureId, reason: null });
+      setState({ ...STOPPED, captureId });
       return { kind: "captured", captureId };
     },
   };

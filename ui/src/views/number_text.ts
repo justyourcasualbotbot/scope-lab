@@ -71,8 +71,10 @@ export function parseNumber(text: string, rule: NumberRule): ParsedNumber {
   const plain = text.trim().replace("−", "-").replace(",", ".");
   if (plain === "") return rule.optional ? { value: null } : { error: "Enter a number." };
   if (rule.exact) return parseExact(plain, rule);
-  // In a whole number a separator would mean thousands to some and decimals to others.
-  if (rule.integer && !/^\d+$/.test(plain)) {
+  // In a whole number a separator would mean thousands to some and decimals to others. A number
+  // below the limits is told the limits.
+  const below = /^-\d+$/.test(plain) && limitProblem(Number(plain), rule) !== null;
+  if (rule.integer && !below && !/^\d+$/.test(plain)) {
     return { error: "Type a whole number without separators." };
   }
   if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(plain)) return { error: "Enter a number." };

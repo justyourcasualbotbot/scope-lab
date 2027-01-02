@@ -131,7 +131,7 @@ export function TopBar(): JSX.Element {
           class="min-w-[70px]"
           disabled={!ws.waiting() && (blocked() ?? locked()) !== undefined}
           title={blocked() ?? locked()}
-          busy={app.capture.active()?.cancelling ?? false}
+          busy={ws.waiting() && (app.capture.active()?.cancelling ?? false)}
           onClick={() => void ws.single()}
         >
           {ws.waiting() ? "Cancel" : "Single"}

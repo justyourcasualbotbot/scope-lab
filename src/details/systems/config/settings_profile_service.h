@@ -39,6 +39,8 @@ class SettingsProfileService {
 
   // Why the profiles are not as the user left them, until the next change.
   [[nodiscard]] std::optional<std::string> problem() const;
+  // Set when load() could keep nothing of the file, until the next change.
+  [[nodiscard]] std::optional<SettingsProfileFileProblem> file_problem() const;
 
  private:
   using Deadline = std::chrono::steady_clock::time_point;
@@ -76,6 +78,7 @@ class SettingsProfileService {
   mutable std::mutex view_mutex_;  // Never held while waiting.
   SettingsProfileList view_;
   std::optional<std::string> problem_;
+  std::optional<SettingsProfileFileProblem> file_problem_;
 };
 
 }  // namespace ws::systems::config::detail

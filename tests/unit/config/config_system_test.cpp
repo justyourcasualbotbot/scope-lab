@@ -30,6 +30,7 @@ using ws::systems::config::ConfigFieldDiff;
 using ws::systems::config::ConfigLoaded;
 using ws::systems::config::ConfigRejected;
 using ws::systems::config::ConfigRequiresRestart;
+namespace cfg_ns = ws::systems::config;
 using ws::systems::config::ConfigSystem;
 using ws::systems::config::ConfigTarget;
 using ws::systems::config::GetUiConfig;
@@ -598,7 +599,6 @@ TEST_CASE("ConfigSystem escalates requires_restart when ui_config_path changes",
   const auto events = observer.restart_required.snapshot();
   REQUIRE(events.size() == 1U);
   REQUIRE(events[0].target == ConfigTarget::System);
-  REQUIRE(events[0].system == "config");
   REQUIRE(events[0].fields ==
           std::vector<std::string>{"config.ui_config_path"});
   REQUIRE(events[0].diffs.size() == 1U);
@@ -1259,6 +1259,91 @@ TEST_CASE(
   REQUIRE(observer.rejected.wait_for_count(7, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().system == "nonexistent");
   REQUIRE(observer.rejected.snapshot().back().field_path == "nonexistent");
+
+  REQUIRE(sys.stop().has_value());
+}
+
+TEST_CASE("ConfigSystem always knows which settings need a restart",
+          "[config]") {
+  TempDir tmp;
+  std::string self_json(kDefaultConfigSystemJson);
+  const auto watch = self_json.find("\"watch_enabled\": true");
+  REQUIRE(watch != std::string::npos);
+  self_json.replace(watch, 21, "\"watch_enabled\": false");
+  const auto cfg_path = tmp.write_file("config/systems/config.json", self_json);
+  (void)tmp.write_file("config/ui.json", kDefaultUiJson);
+  const auto hw_path = tmp.write_file("config/systems/hardware.json",
+                                      kDefaultHardwareSystemJson);
+  const auto user_path = tmp.write_file("config/user.config.json", "{}");
+
+  ws::Bus bus;
+  TestBusObserver observer(bus);
+  ConfigSystem sys(bus);
+  REQUIRE(sys.set_user_config_path(user_path).has_value());
+  REQUIRE(sys.register_system_config("hardware", hw_path).has_value());
+  REQUIRE(sys.initialize(cfg_path, "{}").has_value());
+  REQUIRE(sys.start().has_value());
+
+  using Fields = std::vector<std::string>;
+  const auto listed = [&bus]() {
+    const auto state = bus.send_request<cfg_ns::ConfigStateSnapshot>(
+        cfg_ns::GetConfigState{}, {}, std::chrono::milliseconds{1000});
+    REQUIRE(state.has_value());
+    return state->restart_required;
+  };
+  // The list after `file` was written; `events` so many were sent by then.
+  const auto after = [&](const char* file, std::string_view text,
+                         std::size_t events) {
+    (void)tmp.write_file(file, text);
+    (void)sys.poll_watched_files();
+    if (events > 0U) {
+      REQUIRE(observer.restart_required.wait_for_count(
+          events, std::chrono::milliseconds{1000}));
+      CHECK(observer.restart_required.snapshot().back().fields == listed());
+      CHECK(observer.restart_required.count() == events);
+    }
+    return listed();
+  };
+  const auto with = [](std::string_view base, std::string_view from,
+                       std::string_view to) {
+    std::string out(base);
+    const auto at = out.find(from);
+    REQUIRE(at != std::string::npos);
+    return out.replace(at, from.size(), to);
+  };
+  constexpr const char* kUser = "config/user.config.json";
+  constexpr const char* kSelf = "config/systems/config.json";
+  constexpr const char* kHardware = "config/systems/hardware.json";
+
+  CHECK(listed().empty());
+  // One field, then a second one of another system.
+  CHECK(after(kUser, R"({"hardware": {"driver": "pico"}})", 1) ==
+        Fields{"hardware.driver"});
+  const auto other_path =
+      with(self_json, R"("ui_config_path": "config/ui.json")",
+           R"("ui_config_path": "config/other.json")");
+  CHECK(after(kSelf, other_path, 2) ==
+        Fields{"config.ui_config_path", "hardware.driver"});
+  // A hot change sends nothing new.
+  const auto slower =
+      with(kDefaultHardwareSystemJson, R"("capture_timeout_max_ms": 60000)",
+           R"("capture_timeout_max_ms": 50000)");
+  CHECK(after(kHardware, slower, 0).size() == 2U);
+  // A second field of the same system, in the system's own file.
+  const auto two_fields = with(slower, R"("profiles_dir": "config/profiles")",
+                               R"("profiles_dir": "config/other")");
+  CHECK(after(kHardware, two_fields, 3) == Fields{"config.ui_config_path",
+                                                  "hardware.driver",
+                                                  "hardware.profiles_dir"});
+  // A refused file leaves the list as it was.
+  CHECK(after(kUser, "{ broken", 0).size() == 3U);
+  CHECK(after(kHardware, "{ broken", 0).size() == 3U);
+  REQUIRE(observer.rejected.wait_for_count(2, std::chrono::milliseconds{1000}));
+  // One back, then all back.
+  CHECK(after(kHardware, slower, 4) ==
+        Fields{"config.ui_config_path", "hardware.driver"});
+  CHECK(after(kUser, "{}", 5) == Fields{"config.ui_config_path"});
+  CHECK(after(kSelf, self_json, 6).empty());
 
   REQUIRE(sys.stop().has_value());
 }
