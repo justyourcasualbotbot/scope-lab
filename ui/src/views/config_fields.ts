@@ -200,6 +200,14 @@ const REFUSED: Readonly<Record<string, string>> = {
   "trigger.auto_trigger_ms": "Too long for the oscilloscope. Enter a shorter time.",
 };
 
+/** Fields that the form shows only for some trigger settings. */
+function shown(trigger: CommonWire.TriggerConfig, path: string): boolean {
+  if (path === "trigger.auto_trigger_ms") return trigger.mode === "auto";
+  if (path === "trigger.digital_pin") return firstPin(trigger.source) !== null;
+  if (path === "trigger.threshold_v") return firstPin(trigger.source) === null;
+  return true;
+}
+
 /**
  * The problem of the field that the daemon named, for example `channels[1].range_mv` of the sent
  * configuration. Empty without a name, or for a field that the form does not show.
@@ -215,6 +223,6 @@ export function refusedField(config: AcquisitionConfig, named: string | undefine
       return `${list}.${entry}`;
     },
   );
-  if (!MARKABLE.test(path)) return {};
+  if (!MARKABLE.test(path) || !shown(config.trigger, path)) return {};
   return { [path]: REFUSED[path] ?? "The oscilloscope does not take this value." };
 }

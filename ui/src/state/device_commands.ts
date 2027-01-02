@@ -28,7 +28,8 @@ export function createDeviceCommands(options: {
   readonly onWrite: () => void;
   /** Reads the settings profiles again. */
   readonly refreshProfiles: () => void;
-  readonly applyProfiles: (list: ApiWire.SettingsProfileListResponse) => void;
+  /** See `changing` of the profile list. */
+  readonly changingProfiles: () => (list: ApiWire.SettingsProfileListResponse) => Promise<void>;
 }) {
   const { http, pending, projections, holderId } = options;
 
@@ -48,10 +49,11 @@ export function createDeviceCommands(options: {
       correlationId: string,
     ) => CommandResult<ApiWire.SettingsProfileChangeResponse>,
   ): CommandResult<ApiWire.SettingsProfileChangeResponse> {
+    const takeList = options.changingProfiles();
     const result = await run("profile", TIMEOUT_MS.profile, send);
     if (result.ok) {
       const { active, profiles, config, config_revision } = result.value;
-      options.applyProfiles({ active, profiles });
+      await takeList({ active, profiles });
       projections.applyConfig({ config, config_revision });
       options.onWrite();
     } else {

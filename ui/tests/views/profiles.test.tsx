@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it, vi } from "vitest";
-import { apiError, deferred, type Route } from "../contract/fakes";
+import { apiError, deferred, type Reply, type Route } from "../contract/fakes";
 import { button, press, settle, text, wait } from "./app_page";
 import {
   barShown,
@@ -98,7 +98,9 @@ const dialog = (): string => (document.querySelector("dialog[open]") ? text("dia
 const picked = (): string => control<HTMLSelectElement>("Profile").value;
 const group = (): HTMLFieldSetElement =>
   control("Profile").closest("fieldset") as HTMLFieldSetElement;
-const note = (): string => group().querySelector('[role="status"]')?.textContent ?? "";
+/** The whole group; `group` is the part that is off while watching. */
+const panel = (): Element => control("Profile").closest(".scope-group") as Element;
+const note = (): string => panel().querySelector('[role="status"]')?.textContent ?? "";
 const off = (name: string): boolean => button(name).getAttribute("aria-disabled") === "true";
 
 async function saveAs(name: string): Promise<void> {
@@ -355,6 +357,213 @@ describe("what others do", () => {
     slow.resolve(old);
     await settle();
     expect(picked()).toBe("Bench");
+  });
+});
+
+const otherProfile = async (name: string): Promise<void> => {
+  store.profiles.push({ name, built_in: false, config: structuredClone(lab.server.config) });
+  store.active = name;
+  lab.page.sockets.current.event("settings_profiles.changed", { active: name });
+  await settle();
+};
+/** Holds the answer of `route` back; `release` sends what the daemon would have sent then. */
+function hold(route: string): { release(reply?: Reply): Promise<void> } {
+  const held = deferred();
+  const answer = lab.page.daemon.routes[route] as Route;
+  let body: Reply | Promise<Reply> | undefined;
+  lab.page.daemon.routes[route] = (call) => {
+    body = answer(call);
+    return held.promise;
+  };
+  return {
+    async release(reply) {
+      held.resolve(reply ?? ((await body) as Reply));
+      await settle();
+    },
+  };
+}
+const tabTo = async (name: string): Promise<void> => {
+  const tab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+    (candidate) => candidate.textContent === name,
+  ) as HTMLElement;
+  tab.focus();
+  tab.click();
+  await settle();
+};
+const described = (element: HTMLElement): string =>
+  (element.getAttribute("aria-describedby")?.split(" ") ?? [])
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join("");
+
+describe("a late answer", () => {
+  it("does not overwrite a list that was read after the request began", async () => {
+    await openProfiles();
+    const answer = hold(USE);
+    await choose("Profile", "Bench");
+    await otherProfile("Theirs");
+    await answer.release();
+    expect(picked()).toBe("Theirs");
+  });
+});
+
+describe("the name form while saving", () => {
+  async function startSave(): Promise<ReturnType<typeof hold>> {
+    await openProfiles();
+    const answer = hold(SAVE);
+    await press("Save as new");
+    await type("Name", "Mine");
+    await press("Save");
+    return answer;
+  }
+
+  it("is not closed by Cancel or Escape", async () => {
+    const answer = await startSave();
+    await press("Cancel");
+    await key(control("Name"), "Escape");
+    expect(control("Name").value).toBe("Mine");
+    await answer.release(apiError("SettingsProfileNameInvalid", 400));
+    expect(errorOf("Name")).toContain("A profile name has");
+  });
+
+  it("says a refusal in a banner once it is gone, and leaves the focus", async () => {
+    const answer = await startSave();
+    await tabTo("Measure");
+    const focused = document.activeElement;
+    await answer.release(apiError("SettingsProfileNameInvalid", 400));
+    expect(banners()).toContain("Name not allowed.");
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("closes when Manual ends, also after the save that ran then", async () => {
+    await openProfiles();
+    await press("Save as new");
+    await lease("claude");
+    expect(document.querySelector('[aria-label="Name"]')).toBeNull();
+    await lease(null);
+    await press("Manual", "header");
+    const answer = hold(SAVE);
+    await press("Save as new");
+    await type("Name", "Mine");
+    await press("Save");
+    lab.page.sockets.current.drop();
+    await settle();
+    expect(control("Name").value).toBe("Mine");
+    await answer.release(apiError("SettingsProfileNameInvalid", 400));
+    expect(document.querySelector('[aria-label="Name"]')).toBeNull();
+    expect(banners()).toContain("Name not allowed.");
+  });
+
+  it("closes when the connection is lost", async () => {
+    await openProfiles();
+    await press("Save as new");
+    lab.page.sockets.current.drop();
+    await settle();
+    expect(document.querySelector('[aria-label="Name"]')).toBeNull();
+  });
+});
+
+describe("a list that is not there", () => {
+  it("is said by every button, and can be read again", async () => {
+    let fails = true;
+    await open({
+      prepare({ daemon }) {
+        daemon.routes[LIST] = () =>
+          fails
+            ? apiError("IoError", 500)
+            : {
+                body: {
+                  active: "Default",
+                  profiles: [{ name: "Default", built_in: true, config: lab.server.config }],
+                },
+              };
+      },
+    });
+    await wait(20_000);
+    for (const name of ["Save as new", "Save changes", "Delete"]) {
+      expect(off(name), name).toBe(true);
+      await press(name);
+      expect(note(), name).toBe("The profiles are not loaded yet.");
+    }
+    expect(document.querySelector("form")).toBeNull();
+    fails = false;
+    await press("Try again");
+    expect(picked()).toBe("Default");
+    expect(off("Save as new")).toBe(false);
+    expect(panel().textContent).not.toContain("Try again");
+  });
+});
+
+describe("keys in the closed list", () => {
+  it("keep their own behaviour when the list cannot be opened", async () => {
+    await openProfiles();
+    const select = control<HTMLSelectElement>("Profile");
+    vi.stubGlobal("CSS", { supports: () => true });
+    Object.assign(select, {
+      matches: () => false,
+      showPicker: () => {
+        throw new DOMException("no", "NotAllowedError");
+      },
+    });
+    const event = new KeyboardEvent("keydown", {
+      key: "ArrowDown",
+      bubbles: true,
+      cancelable: true,
+    });
+    select.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("a change that no longer fits", () => {
+  it("is not blamed on someone else after deleting the profile", async () => {
+    await openProfiles();
+    const bench = store.profiles[1] as Profile;
+    Object.assign(bench.config.trigger, { source: "PORT0", digital_pin: 0 });
+    await choose("Profile", "Bench");
+    await choose("Pin", 3);
+    await press("Delete");
+    await press("Delete", "dialog");
+    expect(banners()).toContain("Change dropped.");
+    expect(banners()).toContain("“Trigger pin”");
+    expect(banners()).not.toContain("Someone else");
+  });
+});
+
+describe("a failure", () => {
+  it("is also said in the group, until the next action", async () => {
+    await openProfiles();
+    lab.page.daemon.routes[USE] = () => apiError("HardwareReleased", 409);
+    await choose("Profile", "Bench");
+    expect(note()).toBe("USB released.");
+    lab.page.daemon.routes[USE] = () => {
+      load("Bench");
+      return changed();
+    };
+    await choose("Profile", "Bench");
+    expect(note()).toBe("");
+  });
+
+  it("says that a delete that could not be written did not happen", async () => {
+    await openProfiles();
+    await choose("Profile", "Bench");
+    lab.page.daemon.routes[DELETE] = () => apiError("SettingsProfileNotSaved", 500);
+    await press("Delete");
+    await press("Delete", "dialog");
+    expect(banners()).toContain("Not deleted.");
+    expect(note()).toBe("Not deleted.");
+  });
+});
+
+describe("why a button is off", () => {
+  it("describes that button only", async () => {
+    await openProfiles();
+    await choose("Profile", "Bench");
+    await press("Save changes");
+    expect(described(button("Save changes"))).toBe("There is nothing to save.");
+    for (const other of [button("Save as new"), button("Delete"), control("Profile")]) {
+      expect(described(other)).toBe("");
+    }
   });
 });
 

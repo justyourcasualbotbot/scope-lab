@@ -36,7 +36,9 @@ export function UnsavedBar(): JSX.Element {
     if (failure === null) return null;
     const not = failure.action === "save" ? "Not saved." : "Not applied.";
     if (failure.kind === "refused") {
-      const [place] = Object.keys(draft.problems()) as ProblemPlace[];
+      // What the daemon named comes before what else is marked.
+      const named = Object.keys(failure.problems);
+      const [place] = (named.length > 0 ? named : Object.keys(draft.problems())) as ProblemPlace[];
       if (place === undefined) return `${not} ${BAD_COMBINATION}`;
       return place === "inputs"
         ? `${not} ${draft.problems().inputs}`

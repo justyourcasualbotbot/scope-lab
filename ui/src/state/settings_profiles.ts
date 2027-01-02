@@ -46,9 +46,21 @@ export function createSettingsProfiles(options: {
     }
   }
 
+  /**
+   * For a change whose answer brings a list: call when the request starts. What it returns takes
+   * that list, or reads it again if a newer one may have arrived meanwhile.
+   */
+  function changing(): (value: ApiWire.SettingsProfileListResponse) => Promise<void> {
+    const began = sequence;
+    return async (value) => {
+      if (began === sequence) apply(value);
+      else if (!disposed) await refresh();
+    };
+  }
+
   return {
     list,
-    apply,
+    changing,
     refresh: (): Promise<void> => refresh(),
     dispose(): void {
       disposed = true;

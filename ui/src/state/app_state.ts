@@ -211,7 +211,7 @@ export function createAppState(deps: AppStateDeps = {}) {
     holderId,
     resync: connection.resync,
     refreshProfiles: () => void profiles.refresh(),
-    applyProfiles: profiles.apply,
+    changingProfiles: profiles.changing,
     onWrite: () => {
       if (lease.view().owner === "mine") {
         void lease.refresh();
@@ -267,6 +267,7 @@ export function createAppState(deps: AppStateDeps = {}) {
       notices: projections.notices,
       /** The settings profiles that `scoped` keeps. */
       profiles: profiles.list,
+      refreshProfiles: profiles.refresh,
       dismissNotice: projections.dismissNotice,
       ...device,
     },

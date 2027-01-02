@@ -148,7 +148,10 @@ test("keys in the closed list load nothing until Enter", async ({ page, daemon, 
   }
   expect(loaded).toEqual([]);
   // Playwright's keys do not reach an open list in Firefox.
-  if (browserName === "firefox") return;
+  if (browserName === "firefox") {
+    expect(await list(page).evaluate((element) => element.matches(":open"))).toBe(true);
+    return;
+  }
   await page.keyboard.press("Enter");
   await expect(list(page)).toHaveValue("Bench 2");
   expect(loaded).toEqual(["Bench 2"]);

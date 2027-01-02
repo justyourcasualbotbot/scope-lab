@@ -1,4 +1,4 @@
-import { For, type JSX, Show } from "solid-js";
+import { createUniqueId, For, type JSX, Show } from "solid-js";
 import type { ApiWire } from "../../../types/index";
 import { formatVoltSetting } from "../../format";
 import { roundTo } from "../../number_text";
@@ -24,6 +24,8 @@ export function DigitalGroup(props: { readonly disabled: boolean }): JSX.Element
 
 function Port(props: { readonly name: ApiWire.DigitalPortId }): JSX.Element {
   const ws = useWorkspace();
+  const problemId = createUniqueId();
+  const switched = () => ws.config.problems()[`digital_ports.${props.name}.enabled`];
   const port = () => ws.config.config()?.digital_ports.find((entry) => entry.port === props.name);
   const threshold = () => `digital_ports.${props.name}.threshold_v` as const;
   /** The limits of the oscilloscope; without them there is no slider. */
@@ -40,6 +42,7 @@ function Port(props: { readonly name: ApiWire.DigitalPortId }): JSX.Element {
           <Check
             label={`${props.name} ${pinRange(props.name)}`}
             checked={current().enabled}
+            problemId={switched() === undefined ? undefined : problemId}
             onChange={(on) => ws.config.set({ [`digital_ports.${props.name}.enabled`]: on })}
           >
             {props.name} <span class="text-text-muted">{pinRange(props.name)}</span>
@@ -59,10 +62,7 @@ function Port(props: { readonly name: ApiWire.DigitalPortId }): JSX.Element {
             />
           </div>
           <div class="w-full empty:hidden">
-            <Problem
-              id={`digital-${props.name}-problem`}
-              text={ws.config.problems()[`digital_ports.${props.name}.enabled`]}
-            />
+            <Problem id={problemId} text={switched()} />
           </div>
           <Show when={limits()}>
             {(range) => (

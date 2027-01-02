@@ -151,6 +151,12 @@ export function findSlowness(report: FrameReport, limits: FrameLimits): string[]
       `frame interval p95 ${report.intervalP95.toFixed(1)} ms > ${limits.intervalP95} ms`,
     );
   }
+  return [...problems, ...findMissingPictures(report, limits)];
+}
+
+/** The limits about how many pictures were drawn that the report breaks. */
+export function findMissingPictures(report: FrameReport, limits: FrameLimits): string[] {
+  const problems: string[] = [];
   if (limits.minDrawnPerSecond !== undefined && report.drawnPerSecond < limits.minDrawnPerSecond) {
     problems.push(
       `only ${report.drawnPerSecond.toFixed(1)} pictures drawn per second, ` +

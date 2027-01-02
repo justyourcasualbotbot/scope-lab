@@ -1,6 +1,6 @@
 import { appPage } from "./support/app_plot_page";
 import { expect, test } from "./support/app_test";
-import { findSlowness, recordFrames } from "./support/frame_times";
+import { describeReport, findMissingPictures, recordFrames } from "./support/frame_times";
 import { check, DURATION_MS, LIVE_LIMITS, SEAM_LIMITS } from "./support/limits";
 import { cursorHandle, dragCursor, dragTrigger, watchLive, zoomAndPan } from "./support/scenarios";
 
@@ -58,8 +58,11 @@ for (const deviceScaleFactor of [1, 2]) {
       await plot.openLive(page);
       const record = () => recordFrames(page, () => plot.resizeContinuously(page, DURATION_MS));
       let report = await record();
-      // A healthy page is now and then slow in one recording, a broken one in all.
-      if (findSlowness(report, SEAM_LIMITS).length > 0) report = await record();
+      console.log(describeReport(`seam drag, first recording @${deviceScaleFactor}x`, report));
+      // A healthy page now and then misses pictures in one recording, a broken one in all. Slow
+      // drawing is not that, and is not tried again.
+      const missed = findMissingPictures(report, SEAM_LIMITS).length > 0;
+      if (missed && report.drawP95 <= SEAM_LIMITS.drawP95) report = await record();
       check("seam drag, live", deviceScaleFactor, report, SEAM_LIMITS);
       expect(report.redraws.grid).toBeGreaterThan(10);
       // A new frame and a new size in the same display frame are drawn together.

@@ -505,8 +505,8 @@ TEST_CASE("The hardware gets time to answer after the deadline of a change",
   });
   CHECK(!timed_out(rig.send(use("Default"))));
 
-  // A slow driver that had already started. The gate never opens when the
-  // machine is too slow to get there before the deadline.
+  // A slow driver that had already started. The deadline leaves a slow machine
+  // the time to get there.
   std::atomic<bool> started{false};
   rig.hardware.set_gate(
       [&started](const auto& req) -> std::optional<hw::HardwareError> {
@@ -514,6 +514,8 @@ TEST_CASE("The hardware gets time to answer after the deadline of a change",
         std::this_thread::sleep_until(*req.not_after + milliseconds(400));
         return std::nullopt;
       });
-  const auto slow = rig.send(use("Default"), deadline());
-  CHECK(slow.has_value() == started.load());
+  const auto slow =
+      rig.send(use("Default"), steady_clock::now() + milliseconds(2000));
+  CHECK(started.load());
+  CHECK(slow.has_value());
 }

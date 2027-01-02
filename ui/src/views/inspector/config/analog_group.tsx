@@ -47,6 +47,7 @@ function Channel(props: { readonly name: ApiWire.AnalogChannelId }): JSX.Element
           <Check
             label={`Channel ${props.name}`}
             checked={current().enabled}
+            problemId={invalid("enabled") ? `${id}-problem` : undefined}
             onChange={(on) => ws.config.set({ [path("enabled")]: on })}
           >
             <i class={`h-4 w-1 rounded-sm ${CHANNEL_MARK[props.name]}`} />

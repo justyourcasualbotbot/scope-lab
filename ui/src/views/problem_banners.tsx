@@ -193,16 +193,17 @@ export function ProblemBanners(): JSX.Element {
   });
 
   // The button for the others sits in the last open banner. It is made anew when that is another
-  // one, and the focus goes along: looked at before the page changes, given back after.
+  // one, and the focus goes along: looked at before the page changes, given back after. The
+  // display class changes which one is last, too.
   let region: HTMLDivElement | undefined;
   let focused = false;
   createComputed(
-    on([ids, showAll], () => {
+    on([ids, showAll, limit], () => {
       focused = document.activeElement?.hasAttribute("data-more") ?? false;
     }),
   );
   createEffect(
-    on([ids, showAll], () => {
+    on([ids, showAll, limit], () => {
       if (focused) region?.querySelector<HTMLElement>("[data-more]")?.focus();
     }),
   );

@@ -1,7 +1,13 @@
 import { type Accessor, createEffect, createSignal, on, onCleanup } from "solid-js";
 import type { AppState } from "../state/index";
 import type { ClientError } from "../types/index";
-import { type AcquisitionConfig, type FieldProblems, refusedField } from "./config_fields";
+import {
+  type AcquisitionConfig,
+  type FieldPath,
+  type FieldProblems,
+  readField,
+  refusedField,
+} from "./config_fields";
 
 export const CHECK_DELAY_MS = 300;
 
@@ -32,6 +38,20 @@ export function refusal(config: AcquisitionConfig, error: ClientError): CheckRes
  */
 export function createConfigCheck(app: AppState, draft: Accessor<AcquisitionConfig | null>) {
   const [result, setResult] = createSignal(FINE);
+  /** What the result is about. */
+  let checked: AcquisitionConfig | null = null;
+
+  /** A mark belongs to the value it was made for, and goes as soon as that is another one. */
+  function problems(): FieldProblems {
+    const [found, current] = [result().problems, draft()];
+    if (checked === null || current === null) return found;
+    const asked = checked;
+    return Object.fromEntries(
+      Object.entries(found).filter(
+        ([path]) => readField(asked, path as FieldPath) === readField(current, path as FieldPath),
+      ),
+    );
+  }
 
   createEffect(
     on(draft, (config) => {
@@ -44,6 +64,7 @@ export function createConfigCheck(app: AppState, draft: Accessor<AcquisitionConf
         const answer = await app.device.dryRunConfig(config);
         if (!wanted) return;
         const refused = !answer.ok && isRefusal(answer.error);
+        checked = config;
         setResult(refused ? refusal(config, answer.error) : FINE);
       }, CHECK_DELAY_MS);
       onCleanup(() => {
@@ -54,7 +75,7 @@ export function createConfigCheck(app: AppState, draft: Accessor<AcquisitionConf
   );
 
   return {
-    problems: (): FieldProblems => result().problems,
+    problems,
     unexplained: (): boolean => result().unexplained,
   };
 }

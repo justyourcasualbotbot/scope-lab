@@ -929,3 +929,12 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Browser speed test:** dragging the inspector's edge in Firefox gives 34 to 56 pictures per second, the version from Phase 3 as well (30 recordings each). The limit was 45 for a single recording; now it is 40, and a slow recording is repeated once.
 - **Known limits:** a driver that ignores aborts for good keeps `scoped` from stopping. After a single capture that waited longer than 135 s the live view can need up to a minute.
 - **Checks:** 280 tests in `debug`, `dev-asan` and `dev-tsan`, 276 in `minimal`; 504 UI unit tests; browser tests in Chromium and Firefox, 2 skipped (touch in Firefox); JS bundle 106 of 250 KB.
+
+---
+
+## Task `4.0.8` — Review Findings in the Page (`2027-01-02`)
+
+- **Independent review** (Neon) of `4.0.5` and `4.0.7`: no blocker, 5 major and 10 minor points. All fixed except `-h` as the value of an option of `scope-cli`.
+- **Fixed, the main ones:** a late answer no longer brings back an old list of profiles; a refused name is shown also when the name field was closed meanwhile; **Try again** when the profiles could not be read; a mark goes as soon as its field changes; a failed load, save or delete is said beside the profile, because an open drawer can cover the banner on small phones.
+- **Checks:** 523 UI unit tests; 216 browser tests, 2 skipped (touch in Firefox); 280 C++ tests in `debug`; both linters.
+- **Not tested:** real phones, screen readers, a real oscilloscope.

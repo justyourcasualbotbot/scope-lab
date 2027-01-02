@@ -141,9 +141,10 @@ export function createConfigDraft(options: DraftOptions) {
   const problems = createMemo((): FieldProblems => {
     const current = config();
     if (current === null || !dirty()) return {};
+    // What Apply itself was told counts before an older check.
+    const refusal = failure()?.kind === "refused" ? failure()?.problems : undefined;
     return {
-      ...check.problems(),
-      ...failure()?.problems,
+      ...(refusal ?? check.problems()),
       ...localProblems(current),
       ...Object.fromEntries(numberProblems()),
     };

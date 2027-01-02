@@ -102,6 +102,8 @@ A **profile** is a set of channel, trigger and time settings under a name. `scop
 - **Save changes:** stores the settings in the form in the profile in use, and applies them.
 - **Delete:** removes the profile in use and loads `Default`.
 
+While a profile is being saved, **Cancel** and `Esc` do nothing. If a load, save or delete fails, the **Profile** part says so in a few words; the banner above the plot has the details. If the list of profiles cannot be read, press **Try again**.
+
 `Default` is built in: channel A on, ±10 V, triggering by itself. It cannot be changed or deleted. **Differs from the saved profile** means that the settings were changed since they were loaded or saved. The command list (`Ctrl+K`) also loads profiles. In a terminal, see [`scope-cli settings`](cli-guide.md#settings-save-settings-under-a-name).
 
 ## Trigger Marker T

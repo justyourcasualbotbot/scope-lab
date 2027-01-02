@@ -149,7 +149,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
         id: "config-dropped",
         tone: "warning",
         title: "Change dropped.",
-        text: `Someone else changed the settings. Your change to ${names.map((name) => `“${name}”`).join(", ")} no longer applies.`,
+        text: `Your change to ${names.map((name) => `“${name}”`).join(", ")} no longer fits the active settings.`,
         dismiss: () => setFailure(null),
       }),
     onApplied(warnings) {

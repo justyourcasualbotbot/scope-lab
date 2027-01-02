@@ -3,7 +3,7 @@ import { type AppState, describeError } from "../state/index";
 import type { ApiWire, ClientError } from "../types/index";
 import type { ConfigDraft } from "./config_draft";
 import { differences } from "./config_fields";
-import { errorDetails, type Problem, problemFromError } from "./problems";
+import { type Problem, problemFromError } from "./problems";
 
 /** What a dialog asks before it happens. */
 export interface ProfileQuestion {
@@ -11,6 +11,7 @@ export interface ProfileQuestion {
   readonly name: string;
 }
 
+export const NOT_LOADED = "The profiles are not loaded yet.";
 export const DEFAULT_FIXED = "The default profile cannot be changed. Use “Save as new”.";
 const NAME_MAX = 64;
 const TAKEN = "There is already a profile with this name.";
@@ -61,7 +62,7 @@ export function createProfiles(options: {
     if (app.connection.state().phase !== "live") return "Not connected";
     if (owner() === "other") return "Someone else is in control";
     if (owner() === "none") return "Switch to Manual first";
-    if (active() === null) return "The profiles are not loaded yet";
+    if (active() === null) return NOT_LOADED.slice(0, -1);
     return draft.applying() ? "Still working" : null;
   }
 
@@ -70,12 +71,11 @@ export function createProfiles(options: {
     if (error.kind === "aborted" || (draft.failure() !== null && draft.dirty())) return;
     const dismiss = (): void => setFailure(null);
     const problem = { ...problemFromError(`profile-${error.code}`, error), dismiss };
-    if (error.code === "SettingsProfileNotSaved" && did !== "delete") {
+    if (error.code === "SettingsProfileNotSaved") {
       setFailure({
         ...problem,
-        title: "Applied, but not saved.",
+        title: did === "delete" ? "Not deleted." : "Applied, but not saved.",
         text: "scoped could not write the profiles to disk. Check the disk space and the folder permissions.",
-        details: errorDetails(error),
       });
     } else if (error.kind !== "api" || error.code === "RequestTimeout") {
       const { action } = describeError(error);
@@ -101,11 +101,12 @@ export function createProfiles(options: {
 
   /**
    * Stores the form under `name`. `done` false: it did not work, and `problem` says what is wrong
-   * with the name, if that is why.
+   * with the name, if that is why and `nameShown` can still show it there.
    */
   async function save(
     name: string,
     create: boolean,
+    nameShown: () => boolean = () => false,
   ): Promise<{ done: boolean; problem: string | null }> {
     setFailure(null);
     const result = await draft.save(name, create);
@@ -113,7 +114,7 @@ export function createProfiles(options: {
       notify(`Saved as “${name}”`);
       return { done: true, problem: null };
     }
-    if (result && create && ABOUT_NAME.has(result.error.code)) {
+    if (result && create && nameShown() && ABOUT_NAME.has(result.error.code)) {
       const { explanation, action } = describeError(result.error);
       return { done: false, problem: `${explanation} ${action}` };
     }
@@ -149,11 +150,16 @@ export function createProfiles(options: {
       if (question === null) return;
       void (question.kind === "load" ? load(question.name) : remove(question.name));
     },
-    saveAs(typed: string): Promise<{ done: boolean; problem: string | null }> {
+    saveAs(
+      typed: string,
+      nameShown: () => boolean,
+    ): Promise<{ done: boolean; problem: string | null }> {
       const name = typed.trim();
       const taken = list().map((profile) => profile.name);
       const problem = nameProblem(name, taken);
-      return problem === null ? save(name, true) : Promise.resolve({ done: false, problem });
+      return problem === null
+        ? save(name, true, nameShown)
+        : Promise.resolve({ done: false, problem });
     },
     async saveChanges(): Promise<void> {
       const profile = active();

@@ -34,20 +34,22 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
     if (root === undefined) return;
     let frame = 0;
     // In the next frame: a change made inside the observer would make the browser report a loop.
-    const observer = new ResizeObserver(() => {
+    const later = (): void => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
-    });
-    observer.observe(root);
-    // Margins change with the display class, and not every such change resizes a part.
-    const classes = new MutationObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    });
-    classes.observe(root, { attributeFilter: ["data-class"] });
+    };
+    const observer = new ResizeObserver(later);
+    // The border box, so that a change of padding alone counts.
+    const watch = (part: Element): void => observer.observe(part, { box: "border-box" });
+    watch(root);
+    // Margins change with the display class, and not every such change resizes a part. Parts go
+    // and come, for example around a full-screen plot.
+    const changes = new MutationObserver(later);
+    changes.observe(root, { attributeFilter: ["data-class"], childList: true });
+    const main = root.querySelector("main");
+    if (main) changes.observe(main, { childList: true });
 
     function measure(): void {
-      const main = root?.querySelector("main");
       if (!root || !main || root.clientHeight === 0) return;
       let free = root.clientHeight;
       let around = 0;
@@ -55,7 +57,7 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
       for (const part of root.querySelectorAll<HTMLElement>(
         ".scope-top, .scope-seam, .scope-unsaved",
       )) {
-        observer.observe(part);
+        watch(part);
         free -= part.offsetHeight;
       }
       for (const part of main.children as HTMLCollectionOf<HTMLElement>) {
@@ -65,7 +67,7 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
         around += parseFloat(style.marginTop) + parseFloat(style.marginBottom);
         // Of the plot only the margins count: it takes what is left, on every step of the seam.
         if (part.classList.contains("scope-plot-box")) continue;
-        observer.observe(part);
+        watch(part);
         around += part.offsetHeight;
       }
       setRoom({ free, around });
@@ -75,7 +77,7 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
     onCleanup(() => {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      classes.disconnect();
+      changes.disconnect();
     });
   });
   return room;

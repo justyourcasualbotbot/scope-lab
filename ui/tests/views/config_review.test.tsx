@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it, vi } from "vitest";
+import type { AcquisitionConfig } from "../../src/views/config_fields";
 import { apiError } from "../contract/fakes";
-import { press, settle, text, wait } from "./app_page";
+import { hardwareConfig, press, settle, text, wait } from "./app_page";
 import {
   APPLY,
   applied,
@@ -213,5 +214,67 @@ describe("An Apply with a broken answer", () => {
     expect(barShown()).toBe(false);
     expect(text()).toContain("The settings did arrive and are active.");
     expect(bar().hidden).toBe(true);
+  });
+});
+
+describe("A mark of the check", () => {
+  const RANGE = "Channel A range";
+
+  async function marked(field = "channels[0].range_mv"): Promise<void> {
+    await open();
+    lab.refuse = (config) =>
+      config.channels[0]?.range_mv === 20000 ? ["ConfigInvalid", field] : null;
+    await choose(RANGE, 20000);
+    await wait(2000);
+  }
+
+  it("stays while another field changes, and goes with its own value", async () => {
+    await marked();
+    await type("Samples", "200");
+    expect(errorOf(RANGE)).toContain("does not take this value");
+    await choose(RANGE, 5000);
+    expect(errorOf(RANGE)).toBe("");
+  });
+
+  it("gives way to what Apply was told", async () => {
+    await marked();
+    lab.refuse = () => ["ConfigInvalid", "sample_rate_hz"];
+    await press("Apply", BAR);
+    expect(barText()).toContain("Not applied. Correct “Sample rate”.");
+    expect(errorOf(RANGE)).toBe("");
+  });
+});
+
+describe("A refused field that is not on screen", () => {
+  it.each([
+    ["trigger.auto_trigger_ms", { mode: "normal" }],
+    ["trigger.digital_pin", { source: "A" }],
+    ["trigger.threshold_v", { source: "PORT0" }],
+  ] as const)("is not marked: %s", async (path, trigger) => {
+    // Loaded here: at the top it would pull in the plot before its stand-in is ready.
+    const { refusedField } = await import("../../src/views/config_fields");
+    const { config } = hardwareConfig();
+    Object.assign(config.trigger, trigger);
+    expect(refusedField(config as unknown as AcquisitionConfig, path)).toEqual({});
+  });
+});
+
+describe("A refused channel or port", () => {
+  it("is said by its checkbox too, with an ID of its own", async () => {
+    await open();
+    for (const [field, name] of [
+      ["channels[1].enabled", "Channel B"],
+      ["digital_ports[0].enabled", "PORT0 D0–D7"],
+    ] as const) {
+      lab.refuse = () => ["ConfigInvalid", field];
+      await toggle(name);
+      await wait(2000);
+      expect(control(name).getAttribute("aria-invalid"), name).toBe("true");
+      expect(errorOf(name), name).toContain("does not take this value");
+      await press("Discard", BAR);
+      expect(control(name).getAttribute("aria-invalid"), name).toBe("false");
+    }
+    const id = control("PORT0 D0–D7").closest("fieldset")?.querySelector("p[id]")?.id;
+    expect(id).not.toBe("digital-PORT0-problem");
   });
 });

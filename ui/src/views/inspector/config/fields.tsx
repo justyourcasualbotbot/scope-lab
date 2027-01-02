@@ -110,6 +110,8 @@ export function Check(props: {
   readonly onChange: (checked: boolean) => void;
   readonly label?: string;
   readonly disabled?: boolean;
+  /** The ID of the text that says what is wrong with it, if something is. */
+  readonly problemId?: string | undefined;
   readonly children: JSX.Element;
 }): JSX.Element {
   return (
@@ -118,6 +120,8 @@ export function Check(props: {
         type="checkbox"
         class="size-4 flex-none accent-(--scope-accent)"
         aria-label={props.label}
+        aria-invalid={props.problemId !== undefined}
+        aria-describedby={props.problemId}
         checked={props.checked}
         disabled={props.disabled}
         onChange={(event) => props.onChange(event.currentTarget.checked)}

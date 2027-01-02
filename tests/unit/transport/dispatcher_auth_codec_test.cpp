@@ -1822,8 +1822,13 @@ TEST_CASE("A settings change that the hardware drops as too late is a timeout",
         reply.status,
         nlohmann::json::parse(reply.body).at("code").get<std::string>());
   };
-  CHECK(put(std::chrono::milliseconds(1000)) ==
+  // The bus giving up gives the same answer, but only after the whole time: the
+  // late change has to be here before that.
+  const std::chrono::milliseconds timeout{3000};
+  const auto asked = std::chrono::steady_clock::now();
+  CHECK(put(timeout) ==
         std::pair(std::uint16_t{504}, std::string("RequestTimeout")));
+  CHECK(std::chrono::steady_clock::now() - asked < timeout);
   queue_full = true;
   CHECK(put(std::chrono::seconds(20)) ==
         std::pair(std::uint16_t{503}, std::string("QueueFull")));

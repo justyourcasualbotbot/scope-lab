@@ -587,6 +587,7 @@
 | `4.0.5` | Profiles in HW Config; the page uses the new limits and `field_path` | `ui/` |
 | `4.0.6` | Review of `4.0.1`–`4.0.2`: an abort is never lost, and the memory of a capture stays taken until the driver is done | `hardware`, `acquisition` |
 | `4.0.7` | Review of `4.0.4`: one correlation ID per request, a log without a reader, profiles and the disk | `config`, `transport`, `app`, `cli/` |
+| `4.0.8` | Review of `4.0.5` and `4.0.7`: late answers, lost messages, old marks, focus | `ui/` |
 
 ## Stage 4.1 — Opt-In `PicoDriver`, Hardware Setup Guide & Host-Native HIL
 
