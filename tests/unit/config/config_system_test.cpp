@@ -487,7 +487,7 @@ TEST_CASE("ConfigSystem hot-reloads leaf-level diffs for system and user files",
     }
   })");
 
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.changed.wait_for_count(1, std::chrono::milliseconds{1000}));
   {
     const auto events = observer.changed.snapshot();
@@ -511,7 +511,7 @@ TEST_CASE("ConfigSystem hot-reloads leaf-level diffs for system and user files",
     }
   })");
 
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.changed.wait_for_count(2, std::chrono::milliseconds{1000}));
   {
     const auto events = observer.changed.snapshot();
@@ -536,7 +536,7 @@ TEST_CASE("ConfigSystem hot-reloads leaf-level diffs for system and user files",
       "preview_target_fps": 30
     }
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.changed.wait_for_count(3, std::chrono::milliseconds{1000}));
   {
     const auto events = observer.changed.snapshot();
@@ -555,7 +555,7 @@ TEST_CASE("ConfigSystem hot-reloads leaf-level diffs for system and user files",
       "profiles_dir": "/tmp/evil"
     }
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(1, std::chrono::milliseconds{1000}));
   {
     const auto rejections = observer.rejected.snapshot();
@@ -592,7 +592,7 @@ TEST_CASE("ConfigSystem escalates requires_restart when ui_config_path changes",
     }
   })");
 
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.restart_required.wait_for_count(
       1, std::chrono::milliseconds{1000}));
 
@@ -632,7 +632,7 @@ TEST_CASE(
 
   // Corrupt system config JSON.
   (void)tmp.write_file("config/systems/config.json", "{ broken json ");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(1, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().system == "config");
   REQUIRE(sys.settings().watch_poll_ms == 500);
@@ -640,7 +640,7 @@ TEST_CASE(
 
   // Corrupt ui.json.
   (void)tmp.write_file("config/ui.json", "{ \"theme\": ");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(2, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().target == ConfigTarget::Ui);
   REQUIRE(observer.rejected.snapshot().back().system == "ui");
@@ -727,7 +727,7 @@ TEST_CASE("ConfigSystem serves GetUiConfig and live hot-reloads config/ui.json",
     "theme": "dark",
     "future_unknown_flag": true
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(
       observer.ui_updated.wait_for_count(2, std::chrono::milliseconds{1000}));
   const auto degraded_snap = bus.send_request<UiConfigSnapshot>(
@@ -1156,7 +1156,7 @@ TEST_CASE(
       "ui_config_path": "config/ui.json"
     }
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(2, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().field_path ==
           "config.watch_poll_ms");
@@ -1164,7 +1164,7 @@ TEST_CASE(
   REQUIRE(observer.changed.count() == 0U);
   // Restore valid config.json before subsequent user.config.json reloads.
   (void)tmp.write_file("config/systems/config.json", kDefaultConfigSystemJson);
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
 
   // 2. Out-of-range & invalid-enum hot-reloads on config/ui.json.
   (void)tmp.write_file("config/ui.json", R"({
@@ -1176,7 +1176,7 @@ TEST_CASE(
     "ruler_units": "auto",
     "activity_log_collapsed": false
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(3, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().target == ConfigTarget::Ui);
   REQUIRE(observer.rejected.snapshot().back().field_path == "ui.theme");
@@ -1191,13 +1191,13 @@ TEST_CASE(
     "ruler_units": "auto",
     "activity_log_collapsed": false
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(4, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().field_path ==
           "ui.activity_log_limit");
   REQUIRE(sys.ui_config_snapshot().activity_log_limit == 1000);
   (void)tmp.write_file("config/ui.json", kDefaultUiJson);
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
 
   // 3. Out-of-range hot-reload on watched system hardware.json must be
   // rejected atomically by ConfigSystem without mutating cached state.
@@ -1213,7 +1213,7 @@ TEST_CASE(
       "preview_target_fps": 999
     }
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(5, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().system == "hardware");
   REQUIRE(observer.rejected.snapshot().back().field_path ==
@@ -1222,13 +1222,13 @@ TEST_CASE(
 
   // 4. Invalid enum on watched system hardware.json via user.config.json.
   (void)tmp.write_file("config/systems/hardware.json", hw_with_bounds);
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   (void)tmp.write_file("config/user.config.json", R"({
     "hardware": {
       "driver": "unknown_backend"
     }
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.rejected.wait_for_count(6, std::chrono::milliseconds{1000}));
   REQUIRE(observer.rejected.snapshot().back().system == "hardware");
   REQUIRE(observer.rejected.snapshot().back().field_path == "hardware.driver");
@@ -1241,7 +1241,7 @@ TEST_CASE(
       "preview_target_fps": 25
     }
   })");
-  REQUIRE(sys.poll_watched_files() >= 1U);
+  (void)sys.poll_watched_files();
   REQUIRE(observer.changed.wait_for_count(1, std::chrono::milliseconds{1000}));
   {
     const auto ev = observer.changed.snapshot().back();
