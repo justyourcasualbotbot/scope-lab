@@ -195,6 +195,16 @@ describe("rules of the fields", () => {
     }
   });
 
+  it("tell a negative whole number the limits, also where the value is sent as typed", () => {
+    for (const exact of [true, false]) {
+      const rule = { min: 1, max: 9, integer: true, exact };
+      expect(parseNumber("-5", rule)).toEqual({ error: "Between 1 and 9." });
+      expect(parseNumber("1,5", rule)).toEqual({
+        error: "Type a whole number without separators.",
+      });
+    }
+  });
+
   it("name every field as the form does", () => {
     const names = (
       ["channels.A.range_mv", "digital_ports.PORT0.threshold_v", PIN, "channels.B.enabled"] as const

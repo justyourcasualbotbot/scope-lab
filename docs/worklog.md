@@ -947,3 +947,14 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Fixed (3):** the page refuses the same characters in a profile name as `scoped`; the schema has the limit of 64 characters for the name; the installation guide names the right folder for the profiles below `SCOPED_DATA_DIR`.
 - **Not changed (4):** a lock taken in the instant in which an inactive profile is deleted (systems answer over the bus, a short gap always remains); more than 100 profiles in a file are loaded (cutting them off would lose profiles; the API document says so now); a link as profile file (useful, and planting one needs the rights of `scoped`); rights of a new folder (the file itself is `0600`).
 - **New:** `scripts/demo.sh` runs the built page with a simulated oscilloscope on port 20710, `scripts/guarded.sh` gives heavy commands a memory limit, and `t3.json` offers both, the tests and the linters as actions in T3 Code.
+
+---
+
+## Gate 4A and Tasks `4.0.9`–`4.0.10` — Stage 4.0 (`2027-01-02`)
+
+- **Gate 4A:** Opus `high` and Opus `medium` tested the same package side by side, both **pass with findings**. Together 1 major and 9 minor problems; 4 of them (with the major one) found by both, 4 only by `high`, 2 only by `medium`, of which 1 was intended.
+- **Fixed in the page:** **Stop** before the first picture no longer says "Loading the capture" for ever; after **Stop** the state stays `Stopped`; on upright phones the buttons of banners are always in view; `Escape` and `Tab` in the open profile list load nothing (Chromium); the form stays in place when Manual changes hands and at the first change; a double-click on **Save** no longer opens the question about deleting.
+- **Fixed in `scoped`:** "Restart needed" is shown on every page while it is true, and goes when the old value comes back (`restart_required` in the status, the whole list in `config.requires_restart`). The page says when the saved profiles could not be read.
+- **Review** (Neon) of both tasks: 3 major and 4 minor points, mainly quick presses of **Stop**, **Single** and **Run** in a row. All fixed except one: a "Restart needed" that is dismissed in the instant in which the page loads can come back once.
+- **Not changed:** names of profiles that differ only in the case of letters such as `ä` stay different (the guide says so). A trigger level outside the range is item 37 of the backlog.
+- **Protected paths:** no change in `hardware` or `acquisition`.

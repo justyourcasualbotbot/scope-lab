@@ -126,7 +126,22 @@ describe("Stop before the first picture", () => {
     expect(text("main")).toContain("the trigger did not happen in time");
   });
 
-  it("names a lost connection and someone else in control", async () => {
+  it("names a lost connection", async () => {
+    await open();
+    await press("Run", "header");
+    page.sockets.current.drop();
+    await settle();
+    await press("Stop", "header");
+    // Back again, the page says what happened to the last Stop.
+    await wait(500);
+    page.sockets.current.hello("ws-2");
+    await settle();
+    expect(status()).toBe("Stopped");
+    expect(text("main")).toContain("the connection was lost");
+    expect(page.daemon.count("POST /api/v1/capture")).toBe(0);
+  });
+
+  it("names someone else in control", async () => {
     await open();
     await press("Run", "header");
     page.sockets.current.event("lease.changed", lease("someone"));
@@ -153,8 +168,11 @@ describe("Stop while the trigger does not come", () => {
     );
   });
 
-  /** Stop takes its capture because the page has not noticed the wait yet. */
-  async function stopDuringCapture() {
+  /**
+   * Stop takes its capture because the page has not noticed the wait yet. With
+   * `aborted` the daemon ends it, some time after the cancel.
+   */
+  async function stopDuringCapture(cancelled?: () => ReturnType<typeof apiError>) {
     await open(waitsForTrigger());
     const first = deferred();
     let captures = 0;
@@ -163,30 +181,73 @@ describe("Stop while the trigger does not come", () => {
       captures += 1;
       return captures === 1 ? first.promise : { body: captureResponse("cap-2") };
     };
-    page.daemon.routes["POST /api/v1/capture/cancel"] = () => {
-      first.resolve(apiError("CaptureAborted", 499));
-      return { body: { request_id: "r", accepted: true } };
-    };
+    if (cancelled) page.daemon.routes["POST /api/v1/capture/cancel"] = cancelled;
     await run();
     await press("Stop", "header");
     await wait(1000);
     expect(status()).toBe("Stopped");
     expect(hasButton("Cancel")).toBe(false);
     expect(button("Single", "header").getAttribute("aria-busy")).toBeNull();
+    return {
+      aborted: async (): Promise<void> => {
+        first.resolve(apiError("CaptureAborted", 499));
+        await settle();
+      },
+    };
   }
+  const captures = (): number => page.daemon.count("POST /api/v1/capture");
 
-  it("never looks like waiting, and Single takes over at once", async () => {
-    await stopDuringCapture();
+  it("never looks like waiting, and Single takes over", async () => {
+    const { aborted } = await stopDuringCapture();
     await press("Single", "header");
-    await settle();
+    expect(captures()).toBe(1);
+    await aborted();
+    expect(captures()).toBe(2);
     expect(page.daemon.count("POST /api/v1/capture/cancel")).toBe(1);
     expect(location.pathname).toBe("/captures/cap-2");
     expect(text(".scope-banners")).toBe("");
   });
 
+  it("says what became of its picture when Single fails as well", async () => {
+    const { aborted } = await stopDuringCapture();
+    page.daemon.routes["POST /api/v1/capture"] = () => apiError("CaptureTimeout", 504);
+    await press("Single", "header");
+    await aborted();
+    expect(text("main")).toContain(
+      "the last live picture, not a capture, because Single was pressed.",
+    );
+  });
+
+  it("says at once when Single cannot take over", async () => {
+    await stopDuringCapture(() => apiError("Internal", 500));
+    await press("Single", "header");
+    await wait(300);
+    expect(text(".scope-banners")).not.toBe("");
+    expect(captures()).toBe(1);
+  });
+
+  it("takes no capture that Run has overtaken", async () => {
+    const { aborted } = await stopDuringCapture();
+    for (const name of ["Run", "Stop", "Run"]) await press(name, "header");
+    await aborted();
+    sendFrame();
+    await settle();
+    expect(captures()).toBe(1);
+    expect(status()).toBe("Live");
+  });
+
+  it("lets Single win over a second Stop", async () => {
+    const { aborted } = await stopDuringCapture();
+    for (const name of ["Run", "Stop", "Single"]) await press(name, "header");
+    await aborted();
+    expect(captures()).toBe(2);
+    expect(location.pathname).toBe("/captures/cap-2");
+  });
+
   it("gives way to Run, and Stop again takes a new capture", async () => {
-    await stopDuringCapture();
+    const { aborted } = await stopDuringCapture();
     await press("Run", "header");
+    await aborted();
     sendFrame();
     await settle();
     expect(status()).toBe("Live");

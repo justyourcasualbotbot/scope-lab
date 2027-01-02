@@ -245,6 +245,32 @@ test("on a phone the others open and fold, also by keyboard, and above the full-
   }
 });
 
+test("on the smallest phone a long word in a title stays clear of the buttons", async ({
+  page,
+  daemon,
+}) => {
+  await appPage(daemon).openLive(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await daemon.api("POST", "/api/v1/hardware/release", { holder_id: "test" });
+  const restore = await showSettingsBanner(page, daemon, ["colour"]);
+  try {
+    const banners = page.locator(".scope-banners");
+    await banners.getByRole("button", { name: "1 more" }).click();
+    await expect(banners.getByRole("button", { name: "Show fewer" })).toBeVisible();
+    // The simulator cannot lose its oscilloscope, so the title of that banner is put in by hand.
+    await banners
+      .locator("strong")
+      .first()
+      .evaluate((title) => {
+        title.textContent = "Oscilloscope not ready.";
+      });
+    expect(await hiddenButtons(page)).toEqual([]);
+  } finally {
+    await restore();
+    await daemon.api("POST", "/api/v1/hardware/acquire", { holder_id: "test" });
+  }
+});
+
 /** What hides a part of the first banner's buttons, in words. */
 const hiddenButtons = (page: Page): Promise<string[]> =>
   page.evaluate(() => {
@@ -273,6 +299,10 @@ const hiddenButtons = (page: Page): Promise<string[]> =>
           break;
         }
       }
+      // The text beside it, which would not take the press, does not run into it.
+      const title = document.createRange();
+      title.selectNodeContents(banner?.querySelector("strong") as Element);
+      if (title.getBoundingClientRect().right > box.left) found.push(`${name} under the title`);
     }
     return found;
   });
@@ -316,7 +346,12 @@ test("on an upright phone the buttons of the first banner are whole", async ({ p
     await check("three banners");
     for (const [width, height] of PHONES) {
       await page.setViewportSize({ width, height });
+      const rows = () => banners.evaluate((region) => region.clientHeight);
+      const folded = await rows();
       await banners.getByRole("button", { name: "2 more" }).click();
+      // The next banner comes into view, not only a word on the button.
+      const message = `${width} x ${height}, open`;
+      await expect.poll(rows, { message }).toBeGreaterThan(folded + 44);
       await expect(banners.getByRole("button", { name: "Show fewer" })).toBeFocused();
       // The top of the list is in view, with the button that folds it again.
       const scrolled = await banners.evaluate((region) => region.scrollTop);

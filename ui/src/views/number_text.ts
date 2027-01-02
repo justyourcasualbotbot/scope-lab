@@ -52,9 +52,15 @@ const TOO_LARGE = "This number is too large.";
 const isUsable = (value: number, rule: NumberRule): boolean =>
   rule.integer ? Number.isSafeInteger(value) : Number.isFinite(value);
 
+/**
+ * In a whole number a separator would mean thousands to some and decimals to others. A negative
+ * number passes, to be told the limits.
+ */
+const isWhole = (plain: string, rule: NumberRule): boolean =>
+  (rule.min === undefined || rule.min < 0 ? /^[+-]?\d+$/ : /^-?\d+$/).test(plain);
+
 function parseExact(plain: string, rule: NumberRule): ParsedNumber {
-  const signed = rule.min === undefined || rule.min < 0;
-  if (rule.integer && !(signed ? /^[+-]?\d+$/ : /^\d+$/).test(plain)) {
+  if (rule.integer && !isWhole(plain, rule)) {
     return { error: "Type a whole number without separators." };
   }
   if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(plain)) {
@@ -71,10 +77,7 @@ export function parseNumber(text: string, rule: NumberRule): ParsedNumber {
   const plain = text.trim().replace("−", "-").replace(",", ".");
   if (plain === "") return rule.optional ? { value: null } : { error: "Enter a number." };
   if (rule.exact) return parseExact(plain, rule);
-  // In a whole number a separator would mean thousands to some and decimals to others. A number
-  // below the limits is told the limits.
-  const below = /^-\d+$/.test(plain) && limitProblem(Number(plain), rule) !== null;
-  if (rule.integer && !below && !/^\d+$/.test(plain)) {
+  if (rule.integer && !isWhole(plain, rule)) {
     return { error: "Type a whole number without separators." };
   }
   if (!/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(plain)) return { error: "Enter a number." };

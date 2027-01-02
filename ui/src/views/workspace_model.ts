@@ -283,6 +283,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
       return;
     }
     setFailure(null);
+    app.live.supersedeStop();
     const result = await app.capture.take();
     if (result.ok) {
       // Back leads to where Single was pressed: a live view runs again, a stopped one does not.

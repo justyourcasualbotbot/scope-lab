@@ -292,6 +292,7 @@ export function createAppState(deps: AppStateDeps = {}) {
       run: live.run,
       stop: live.stop,
       pause: live.pause,
+      supersedeStop: live.supersedeStop,
       /** Why the running preview stands still, if it does. */
       quiet: watch.quiet,
       frames,

@@ -119,6 +119,14 @@ export function createLiveControl(options: {
       setState({ ...STOPPED, mode: "running" });
       options.setPreview(true);
     },
+    /** The user takes another capture while the one of Stop is on the way, which then ends. */
+    supersedeStop(): void {
+      if (state().mode === "stopping") {
+        generation += 1;
+        const reason = clientError("aborted", "Superseded", "Another capture was taken.");
+        setState({ ...STOPPED, reason: pictured ? reason : null, pictured });
+      }
+    },
     /** Blueprint §1: unsubscribe, then one capture that is not saved. */
     async stop(): Promise<StopOutcome> {
       if (state().mode !== "running") {

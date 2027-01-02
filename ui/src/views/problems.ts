@@ -55,6 +55,7 @@ const FROZEN_BECAUSE: Readonly<Record<string, string>> = {
   CaptureTimeout: "the trigger did not happen in time",
   CaptureAborted: "it was cancelled",
   HardwareReleased: "USB was released",
+  Superseded: "Single was pressed",
 };
 
 const because = (reason: ClientError): string => {

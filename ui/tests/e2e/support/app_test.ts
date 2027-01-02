@@ -21,8 +21,8 @@ export async function releaseManual(daemon: Daemon): Promise<void> {
 
 /** Until then every page says "Restart needed", also those of later tests. */
 async function restartIfNeeded(daemon: Daemon): Promise<void> {
-  const status = (await daemon.api("GET", "/api/v1/status")) as { restart_required?: string[] };
-  if (status.restart_required?.length) {
+  const status = (await daemon.api("GET", "/api/v1/status")) as { restart_required: string[] };
+  if (status.restart_required.length > 0) {
     await daemon.stop();
     await daemon.start();
   }

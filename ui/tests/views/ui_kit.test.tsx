@@ -59,6 +59,31 @@ describe("Banner", () => {
     expect(details?.open).toBe(false);
     expect(details?.querySelector("pre")?.textContent).toBe("Correlation ID: c-1");
   });
+
+  it("keeps the focus, open details and the reading order when its layout changes", () => {
+    const [first, setFirst] = createSignal(false);
+    const root = show(() => (
+      <Banner
+        tone="problem"
+        title="Lost."
+        details="c-1"
+        buttonsFirst={first()}
+        actions={<button type="button">Try now</button>}
+        onDismiss={() => {}}
+      >
+        Text
+      </Banner>
+    ));
+    const details = root.querySelector("details") as HTMLDetailsElement;
+    details.open = true;
+    const dismiss = root.querySelector<HTMLElement>('[aria-label="Dismiss"]');
+    dismiss?.focus();
+    setFirst(true);
+    expect(document.activeElement).toBe(dismiss);
+    expect(root.querySelector("details")).toBe(details);
+    expect(details.open).toBe(true);
+    expect(root.textContent).toMatch(/^Lost\.\s+Text.*Try now$/);
+  });
 });
 
 describe("Dialog", () => {

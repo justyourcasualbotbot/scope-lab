@@ -24,56 +24,64 @@ const EDGE: Record<BannerTone, string> = {
   problem: "border-l-problem",
 };
 
+/**
+ * One set of elements for both layouts, in reading order: a change of the layout keeps the focus
+ * and open details, and is not read out as a new message.
+ */
 export function Banner(props: BannerProps): JSX.Element {
-  const frame = (): string =>
-    `border-b border-l-4 border-b-border-subtle bg-bg-surface ${EDGE[props.tone]}`;
-  const title = (): JSX.Element => (
-    <strong class="font-semibold text-text-primary">{props.title}</strong>
-  );
-  const details = (): JSX.Element => (
-    <Show when={props.details}>{(text) => <DetailsDisclosure text={text()} />}</Show>
-  );
-  const actions = (): JSX.Element => (
-    <div class="flex flex-none items-center gap-control-gap empty:hidden">{props.actions}</div>
-  );
-  const dismiss = (): JSX.Element => (
-    <Show when={props.onDismiss}>
-      {(act) => (
-        <IconButton variant="ghost" label="Dismiss" onClick={() => act()()}>
-          <CloseIcon />
-        </IconButton>
-      )}
-    </Show>
-  );
+  const pick = (beside: string, first: string): string => (props.buttonsFirst ? first : beside);
   return (
-    <Show
-      when={props.buttonsFirst}
-      fallback={
-        // Dismiss stays at the top right, in sight when a long banner has to scroll.
-        <div class={`flex items-start gap-x-3 py-1.5 pr-2 pl-3 ${frame()}`}>
-          <div class="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1.5">
-            <div class="min-h-(--scope-control-size) min-w-0 flex-[1_1_220px] content-center text-text-secondary">
-              <p>
-                {title()} {props.children}
-              </p>
-              {details()}
-            </div>
-            {actions()}
-          </div>
-          {dismiss()}
-        </div>
-      }
+    // Dismiss stays at the top right, in sight when a long banner has to scroll.
+    <div
+      class={`border-b border-l-4 border-b-border-subtle bg-bg-surface pr-2 pl-3 ${EDGE[props.tone]} ${pick(
+        "flex items-start gap-x-3 py-1.5",
+        "grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-2 py-1",
+      )}`}
     >
-      <div class={`py-1 pr-2 pl-3 text-text-secondary ${frame()}`}>
-        <div class="flex items-start gap-x-2">
-          <p class="min-h-(--scope-control-size) min-w-0 flex-1 content-center">{title()}</p>
-          {actions()}
-          {dismiss()}
+      <div class={pick("flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-1.5", "contents")}>
+        <div
+          class={pick(
+            "min-h-(--scope-control-size) min-w-0 flex-[1_1_220px] content-center text-text-secondary",
+            "contents",
+          )}
+        >
+          <p class={pick("", "contents")}>
+            <strong
+              class={`font-semibold text-text-primary ${pick(
+                "",
+                "row-start-1 min-h-(--scope-control-size) content-center [overflow-wrap:anywhere]",
+              )}`}
+            >
+              {props.title}
+            </strong>{" "}
+            <span class={pick("", "col-span-full row-start-2 text-text-secondary empty:hidden")}>
+              {props.children}
+            </span>
+          </p>
+          <Show when={props.details}>
+            {(text) => (
+              <div class={pick("", "col-span-full row-start-3 min-w-0")}>
+                <DetailsDisclosure text={text()} />
+              </div>
+            )}
+          </Show>
         </div>
-        <p class="empty:hidden">{props.children}</p>
-        {details()}
+        <div
+          class={`flex flex-none items-center gap-control-gap empty:hidden ${pick("", "col-start-2 row-start-1")}`}
+        >
+          {props.actions}
+        </div>
       </div>
-    </Show>
+      <Show when={props.onDismiss}>
+        {(act) => (
+          <div class={pick("flex-none", "col-start-3 row-start-1")}>
+            <IconButton variant="ghost" label="Dismiss" onClick={() => act()()}>
+              <CloseIcon />
+            </IconButton>
+          </div>
+        )}
+      </Show>
+    </div>
   );
 }
 

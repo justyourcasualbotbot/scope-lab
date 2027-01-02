@@ -151,6 +151,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     // Never back to 2, the value that runs: that would need no restart. The range ends at 8.
     const count = values.preview_slab_count;
     await edit("acquisition", { preview_slab_count: count >= 8 ? 3 : count + 1 });
+    // The daemon looks at its files twice a second. Before it has seen this one, the clean-up of
+    // a failed test would leave the banner to the next one.
+    for (let tries = 0; tries < 50; tries += 1) {
+      const status = (await api("GET", "/api/v1/status")) as { restart_required: string[] };
+      if (status.restart_required.length > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error("The daemon did not notice the changed file.");
   }
 
   try {

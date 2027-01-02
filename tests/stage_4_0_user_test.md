@@ -103,11 +103,12 @@ stop; rm -rf "$T"
 ## 7. Gate 4B (Lead)
 
 - [ ] `[Human]` Save the setup of your bench as a profile and come back to it after a restart.
-- [ ] `[Human]` The new place of the banners feels right.
+- [ ] `[Human]` The new place of the banners feels right, also on your phone.
+- [ ] `[Human]` In Firefox: open the profile list with the arrow keys, choose with `Enter`, and leave it with `Escape`. The testers could not press keys there.
 - [ ] `[Human]` The changes in the protected systems `hardware` and `acquisition` are fine; the worklog lists them.
 
 | Gate | Result | Date | Notes |
 |---|---|---|---|
-| 4A — Opus `high` | | | |
-| 4A — Opus `medium` | | | |
+| 4A — Opus `high` | Pass with findings | 2027-01-02 | 1 major, 7 minor; fixed in `4.0.9`–`4.0.10` (one explained in the guide) |
+| 4A — Opus `medium` | Pass with findings | 2027-01-02 | 1 major (the same), 5 minor; fixed in `4.0.9`–`4.0.10` (one was intended) |
 | 4B — Lead | | | |
