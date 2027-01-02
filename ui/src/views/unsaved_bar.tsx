@@ -34,20 +34,21 @@ export function UnsavedBar(): JSX.Element {
   function failureText(): string | null {
     const failure = draft.failure();
     if (failure === null) return null;
+    const not = failure.action === "save" ? "Not saved." : "Not applied.";
     if (failure.kind === "refused") {
       const [place] = Object.keys(draft.problems()) as ProblemPlace[];
-      if (place === undefined) return `Not applied. ${BAD_COMBINATION}`;
+      if (place === undefined) return `${not} ${BAD_COMBINATION}`;
       return place === "inputs"
-        ? `Not applied. ${draft.problems().inputs}`
-        : `Not applied. Correct “${fieldName(place)}”.`;
+        ? `${not} ${draft.problems().inputs}`
+        : `${not} Correct “${fieldName(place)}”.`;
     }
     const { title, action } = describeError(failure.error);
     if (failure.kind === "unknown") {
       return `${title}. It is not clear whether the settings arrived. ${action}`;
     }
     // What changed is said below.
-    if (failure.error.code === "ConfigRevisionMismatch") return "Not applied.";
-    return `Not applied. ${title}. ${action}`;
+    if (failure.error.code === "ConfigRevisionMismatch") return not;
+    return `${not} ${title}. ${action}`;
   }
 
   /** One reason at a time, the one that has to go first: on a phone the form needs the room. */

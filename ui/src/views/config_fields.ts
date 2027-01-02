@@ -122,7 +122,7 @@ export const isAnalog = (source: CommonWire.TriggerSource): source is ApiWire.An
 
 /**
  * The trigger levels that the range of the source channel holds, in volts at the probe tip.
- * Null for a source without a range: EXT and the digital ports.
+ * Null for a source that is no analog channel.
  */
 export function levelLimits(config: AcquisitionConfig): LevelLimits | null {
   const channel = config.channels.find((entry) => entry.channel === config.trigger.source);
@@ -138,9 +138,6 @@ export function levelLimits(config: AcquisitionConfig): LevelLimits | null {
   };
 }
 
-/** The most that the wire format allows; an oscilloscope can allow less. */
-const AUTO_TRIGGER_MAX_MS = 60_000;
-
 /** What can be typed into a number field of the settings; null for a field that is no such one. */
 export function settingRule(
   path: FieldPath,
@@ -150,8 +147,9 @@ export function settingRule(
   if (path === "num_samples") {
     return { integer: true, min: 1, max: caps?.max_samples_per_capture };
   }
-  if (path === "trigger.auto_trigger_ms")
-    return { integer: true, min: 0, max: AUTO_TRIGGER_MAX_MS };
+  if (path === "trigger.auto_trigger_ms") {
+    return { integer: true, min: 0, max: caps?.auto_trigger_ms_max };
+  }
   if (path === "pre_trigger_ratio") {
     return { min: 0, max: 100, factor: 100, write: (percent) => `${percent} %` };
   }
@@ -179,7 +177,7 @@ export function localProblems(config: AcquisitionConfig): FieldProblems {
   if (!channels.some((entry) => entry.enabled) && !ports.some((entry) => entry.enabled)) {
     problems.inputs = "Switch on at least one channel or digital port.";
   }
-  if (trigger.mode !== "none" && trigger.source !== "EXT") {
+  if (trigger.mode !== "none") {
     const input = isAnalog(trigger.source)
       ? channels.find((entry) => entry.channel === trigger.source)
       : ports.find((entry) => entry.port === trigger.source);
@@ -191,36 +189,32 @@ export function localProblems(config: AcquisitionConfig): FieldProblems {
   return problems;
 }
 
-/** Changes of a setting that make a refused configuration fit, and what to say then. */
-export const PROBES: readonly {
-  readonly place: FieldPath;
-  readonly relax: (config: AcquisitionConfig, lowestBits: number) => AcquisitionConfig | null;
-  readonly text: string;
-}[] = [
-  {
-    place: "sample_rate_hz",
-    relax: (config) => (config.sample_rate_hz > 1000 ? { ...config, sample_rate_hz: 1000 } : null),
-    text: "Too fast for this many channels and this resolution. Choose a lower sample rate.",
-  },
-  {
-    place: "num_samples",
-    relax: (config) => (config.num_samples > 1000 ? { ...config, num_samples: 1000 } : null),
-    text: "Too many samples for the oscilloscope. Choose fewer.",
-  },
-  {
-    place: "resolution_bits",
-    relax: (config, lowestBits) =>
-      config.resolution_bits > lowestBits
-        ? { ...config, resolution_bits: lowestBits as CommonWire.FlexResBits }
-        : null,
-    text: "This resolution does not allow so many channels or ports. Choose fewer bits, or switch inputs off.",
-  },
-  {
-    place: "trigger.auto_trigger_ms",
-    relax: (config) =>
-      config.trigger.auto_trigger_ms > 0
-        ? { ...config, trigger: { ...config.trigger, auto_trigger_ms: 0 } }
-        : null,
-    text: "Too long for the oscilloscope. Enter a shorter time.",
-  },
-];
+/** Where the form can mark what the daemon refused, by the end of the path. */
+const MARKABLE =
+  /^(sample_rate_hz|num_samples|resolution_bits|pre_trigger_ratio|trigger\.(source|mode|direction|threshold_v|digital_pin|auto_trigger_ms)|channels\.[A-D]\.(enabled|range_mv|coupling|probe_attenuation)|digital_ports\.PORT[01]\.(enabled|threshold_v))$/;
+
+const REFUSED: Readonly<Record<string, string>> = {
+  sample_rate_hz:
+    "Too fast for this many channels and this resolution. Choose a lower sample rate.",
+  num_samples: "Too many samples for the oscilloscope. Choose fewer.",
+  "trigger.auto_trigger_ms": "Too long for the oscilloscope. Enter a shorter time.",
+};
+
+/**
+ * The problem of the field that the daemon named, for example `channels[1].range_mv` of the sent
+ * configuration. Empty without a name, or for a field that the form does not show.
+ */
+export function refusedField(config: AcquisitionConfig, named: string | undefined): FieldProblems {
+  const path = (named ?? "").replace(
+    /^(channels|digital_ports)\[(\d+)\]/,
+    (_, list: "channels" | "digital_ports", index: string) => {
+      const entry =
+        list === "channels"
+          ? config.channels[Number(index)]?.channel
+          : config.digital_ports[Number(index)]?.port;
+      return `${list}.${entry}`;
+    },
+  );
+  if (!MARKABLE.test(path)) return {};
+  return { [path]: REFUSED[path] ?? "The oscilloscope does not take this value." };
+}

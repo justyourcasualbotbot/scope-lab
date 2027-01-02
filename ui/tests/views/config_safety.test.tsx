@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { describe, expect, it, vi } from "vitest";
-import { apiError, deferred, type Route } from "../contract/fakes";
+import { apiError, deferred } from "../contract/fakes";
 import {
   button,
   captureResponse,
@@ -29,7 +29,6 @@ import {
   level,
   marker,
   open,
-  puts,
   slider,
   toggle,
   type,
@@ -290,7 +289,8 @@ describe("refusals", () => {
 
   it("count a request that the daemon cannot read as one", async () => {
     await open();
-    lab.refuse = (config) => (config.trigger.auto_trigger_ms > 5000 ? "BadRequest" : null);
+    lab.refuse = (config) =>
+      config.trigger.auto_trigger_ms > 5000 ? ["BadRequest", "trigger.auto_trigger_ms"] : null;
     await type("Trigger by itself after", "9000");
     await wait(400);
     expect(errorOf("Trigger by itself after")).toContain("Too long");
@@ -298,37 +298,6 @@ describe("refusals", () => {
     await wait(400);
     expect(barText()).toContain("Not applied. Correct “Trigger by itself after”.");
     expect(barText()).not.toContain("Reload");
-  });
-
-  it("unlock the form before looking for the field", async () => {
-    await open();
-    lab.refuse = (config) => (config.resolution_bits > 12 ? "ConfigInvalid" : null);
-    await choose("Resolution", 16);
-    const route = lab.page.daemon.routes[APPLY];
-    lab.page.daemon.routes[APPLY] = (call) =>
-      call.query.get("dry_run") === "true"
-        ? deferred().promise
-        : (route as NonNullable<typeof route>)(call);
-    await press("Apply", BAR);
-    await wait(400);
-    expect(control("Samples").closest("fieldset")?.disabled).toBe(false);
-  });
-
-  it("stop an outdated search", async () => {
-    await open();
-    lab.refuse = () => "ConfigInvalid";
-    await choose("Sample rate", 2e6);
-    const held = deferred();
-    const route = lab.page.daemon.routes[APPLY] as Route;
-    // The settings are refused at once; the first question about a single field hangs.
-    lab.page.daemon.routes[APPLY] = (call) => (puts(true).length > 1 ? held.promise : route(call));
-    await wait(400);
-    expect(puts(true)).toHaveLength(2);
-    await choose("Channel A range", 5000);
-    lab.page.daemon.routes[APPLY] = route;
-    held.resolve(apiError("ConfigInvalid", 400));
-    await settle();
-    expect(puts(true)).toHaveLength(2);
   });
 
   it("make room for the reason why Apply is off", async () => {

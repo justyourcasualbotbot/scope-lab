@@ -206,6 +206,21 @@ function settingCommands(ws: WorkspaceModel): Command[] {
   ];
 }
 
+function profileCommands(ws: WorkspaceModel): Command[] {
+  const { profiles } = ws;
+  const active = profiles.active()?.name;
+  return profiles
+    .list()
+    .filter((profile) => profile.name !== active)
+    .map(({ name }) => ({
+      // Safe in a selector, and the same for a name whatever else changes.
+      id: `profile-${encodeURIComponent(name)}`,
+      label: `Load profile ${name}`,
+      blocked: profiles.blocked() ?? undefined,
+      run: () => profiles.choose(name),
+    }));
+}
+
 function fileCommands(ws: WorkspaceModel): Command[] {
   const captureId = ws.picture.details()?.capture_id;
   const download = (part: Part, label: string): Command => ({
@@ -251,6 +266,7 @@ export function commands(ws: WorkspaceModel): Command[] {
       run: () => ws.showTab(tab),
     })),
     ...settingCommands(ws),
+    ...profileCommands(ws),
     ...fileCommands(ws),
     { id: "theme", label: "Light or dark theme", run: ws.toggleTheme },
     {

@@ -7,9 +7,9 @@ import {
   on,
   onCleanup,
 } from "solid-js";
-import type { AppState } from "../state/index";
+import type { AppState, CommandResult } from "../state/index";
 import type { ClientError } from "../types/index";
-import { createConfigCheck, isRefusal } from "./config_check";
+import { createConfigCheck, isRefusal, refusal } from "./config_check";
 import {
   type DraftState,
   effectiveConfig,
@@ -58,6 +58,16 @@ export interface ApplyFailure {
   readonly error: ClientError;
   /** `unknown`: no answer, so the settings may have arrived. */
   readonly kind: "refused" | "unknown" | "failed";
+  /** What was asked for: Apply, or saving the settings as a profile. */
+  readonly action: "apply" | "save";
+  /** The field that the daemon refused, if it named one. */
+  readonly problems: FieldProblems;
+}
+
+/** What was sent to the oscilloscope, and the edits that it came from. */
+interface Sent {
+  readonly config: AcquisitionConfig;
+  readonly edits: Edits;
 }
 
 /**
@@ -74,8 +84,8 @@ export function createConfigDraft(options: DraftOptions) {
   const [failure, setFailure] = createSignal<ApplyFailure | null>(null);
   /** The edit of the field that is being typed in, from before that. */
   let typing: { readonly path: FieldPath; readonly before: FieldValue } | null = null;
-  /** What an Apply without an answer sent, and the edits that it came from. */
-  let unanswered: { readonly config: AcquisitionConfig; readonly edits: Edits } | null = null;
+  /** What a request without an answer sent. */
+  let unanswered: Sent | null = null;
 
   const active = (): AcquisitionConfig | null => app.device.config()?.config ?? null;
   const effective = createMemo(() => {
@@ -133,6 +143,7 @@ export function createConfigDraft(options: DraftOptions) {
     if (current === null || !dirty()) return {};
     return {
       ...check.problems(),
+      ...failure()?.problems,
       ...localProblems(current),
       ...Object.fromEntries(numberProblems()),
     };
@@ -282,34 +293,80 @@ export function createConfigDraft(options: DraftOptions) {
     clear();
   });
 
-  async function apply(): Promise<void> {
+  /**
+   * One change of the oscilloscope at a time, and the form is off while it runs. The changes are
+   * gone after it worked, unless it did not send them and says to keep them. With `sent` and an
+   * `action` a failure is shown in the bar of the unsaved changes. Null: nothing was asked.
+   */
+  async function write<T extends { readonly config: AcquisitionConfig }>(
+    request: (revision: number) => CommandResult<T>,
+    options_: {
+      readonly sent?: Sent;
+      readonly action?: ApplyFailure["action"];
+      readonly keepsChanges?: boolean;
+    } = {},
+  ) {
     const response = app.device.config();
-    const next = config();
-    const { edits } = state();
-    const ready = !applying() && locked() === null && incorrect() === null;
-    if (response === null || next === null || !dirty() || !ready) return;
+    if (response === null || applying() || locked() !== null) return null;
+    const { sent, action, keepsChanges } = options_;
     forgetMessages();
     setApplying(true);
     unanswered = null;
-    const result = await app.device.applyConfig(next, response.config_revision);
+    const result = await request(response.config_revision);
     if (result.ok) {
       // Our own change is no foreign one.
       seen = result.value.config;
       batch(() => {
-        clear();
+        if (!keepsChanges) clear();
         setApplying(false);
       });
-      options.onApplied(result.value.warnings);
-      return;
+      return result;
     }
     const { error } = result;
     const unknown = error.kind !== "api" || error.code === "RequestTimeout";
-    if (unknown) unanswered = { config: next, edits };
-    // The form is free again at once; the background check then looks for the field.
+    if (unknown) unanswered = sent ?? null;
+    // Errors of the profiles themselves are said by whoever asked.
+    const shown = sent && action && !error.code.startsWith("SettingsProfile");
+    const refused = isRefusal(error);
+    // The form is free again at once.
     batch(() => {
       options.onStale();
-      setFailure({ error, kind: isRefusal(error) ? "refused" : unknown ? "unknown" : "failed" });
+      if (shown) {
+        setFailure({
+          error,
+          kind: refused ? "refused" : unknown ? "unknown" : "failed",
+          action,
+          problems: refused ? refusal(sent.config, error).problems : {},
+        });
+      }
       setApplying(false);
+    });
+    return result;
+  }
+
+  /** The settings as they stand in the form; null while an entry is wrong. */
+  function sending(): Sent | null {
+    const next = config();
+    return next === null || incorrect() !== null ? null : { config: next, edits: state().edits };
+  }
+
+  async function apply(): Promise<void> {
+    const sent = sending();
+    if (sent === null || !dirty()) return;
+    const result = await write((revision) => app.device.applyConfig(sent.config, revision), {
+      sent,
+      action: "apply",
+    });
+    if (result?.ok) options.onApplied(result.value.warnings);
+  }
+
+  /** Applies the form and stores it under `name`; `create` refuses a name that is taken. */
+  async function save(name: string, create: boolean) {
+    const sent = sending();
+    if (sent === null) return null;
+    return write((revision) => app.device.saveProfile(name, sent.config, create, revision), {
+      sent,
+      action: "save",
     });
   }
 
@@ -356,6 +413,11 @@ export function createConfigDraft(options: DraftOptions) {
     setLevel,
     number,
     apply,
+    save,
+    /** Loads a profile, which replaces the changes. */
+    load: (name: string) => write(() => app.device.useProfile(name)),
+    /** The changes stay on top of what is active then. */
+    remove: (name: string) => write(() => app.device.deleteProfile(name), { keepsChanges: true }),
     discard: clear,
     /** Says why, instead of leaving Manual with changes. */
     refuseLeave(): boolean {

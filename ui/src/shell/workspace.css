@@ -204,9 +204,14 @@
   margin-top: 0;
 }
 
-/* An open drawer does not cover the banners: they end where it begins. */
-.scope-workspace[data-class][data-drawer-open] .scope-banners {
-  margin-right: min(420px, 100%);
+/*
+ * An open drawer does not cover the banners: they end where it begins. A narrow window has no room
+ * for both, so there the drawer covers them until it is closed.
+ */
+@media (min-width: 640px) {
+  .scope-workspace[data-class][data-drawer-open] .scope-banners {
+    margin-right: min(420px, 100%);
+  }
 }
 
 /*

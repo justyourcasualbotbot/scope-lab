@@ -3,7 +3,7 @@ import type { ApiWire } from "../../../types/index";
 import { formatVoltSetting } from "../../format";
 import { roundTo } from "../../number_text";
 import { useWorkspace } from "../../workspace_model";
-import { Check, Group } from "./fields";
+import { Check, Group, Problem } from "./fields";
 import { NumberField } from "./number_field";
 import { Slider } from "./slider";
 
@@ -56,6 +56,12 @@ function Port(props: { readonly name: ApiWire.DigitalPortId }): JSX.Element {
               step={0.1}
               number={ws.config.number(threshold())}
               problem={ws.config.problems()[threshold()]}
+            />
+          </div>
+          <div class="w-full empty:hidden">
+            <Problem
+              id={`digital-${props.name}-problem`}
+              text={ws.config.problems()[`digital_ports.${props.name}.enabled`]}
             />
           </div>
           <Show when={limits()}>

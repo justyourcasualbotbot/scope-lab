@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { ApiWire } from "../../src/types/index";
 import {
   type DraftState,
   effectiveConfig,
@@ -180,11 +180,9 @@ describe("a change underneath", () => {
 });
 
 describe("rules of the fields", () => {
-  it("know the wire limit of the auto trigger time", () => {
-    const schema = JSON.parse(readFileSync("../schemas/common.schema.json", "utf8"));
-    const wire = schema.definitions.TriggerConfig.properties.auto_trigger_ms;
-    const rule = settingRule("trigger.auto_trigger_ms", config(), null);
-    expect([rule?.min, rule?.max]).toEqual([wire.minimum, wire.maximum]);
+  it("take the longest automatic trigger time from the oscilloscope", () => {
+    const limits = { auto_trigger_ms_max: 5000 } as ApiWire.CapabilitiesResponse;
+    expect(settingRule("trigger.auto_trigger_ms", config(), limits)?.max).toBe(5000);
   });
 
   it("take the limit itself, whatever the probe makes of it", () => {

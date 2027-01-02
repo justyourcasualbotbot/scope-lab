@@ -24,6 +24,7 @@ import {
   toggle,
   type,
   useLab,
+  withExtSource,
 } from "./config_page";
 
 vi.mock("../../src/ui-kit/plot/index", () => import("./plot_stub"));
@@ -316,7 +317,7 @@ describe("trigger", () => {
   });
 
   it("offers a pin for a port, a number for EXT, and nothing for mode None", async () => {
-    await open();
+    await open({ prepare: withExtSource });
     await choose("Source", "PORT0");
     await choose("Pin", 3);
     expect(marker()).toMatchObject({ kind: "digital", bit: 3 });
@@ -346,7 +347,8 @@ describe("trigger", () => {
 describe("checking before Apply", () => {
   it("shows a bad combination next to the field, without a banner", async () => {
     await open();
-    lab.refuse = (config) => (config.sample_rate_hz > 5e6 ? "ConfigInvalid" : null);
+    lab.refuse = (config) =>
+      config.sample_rate_hz > 5e6 ? ["ConfigInvalid", "sample_rate_hz"] : null;
     await choose("Sample rate", 1e7);
     await wait(400);
     expect(errorOf("Sample rate")).toContain("Too fast for this many channels");
@@ -360,13 +362,15 @@ describe("checking before Apply", () => {
 
   it("names the field that a refused Apply was about", async () => {
     await open();
-    lab.refuse = (config) => (config.resolution_bits > 12 ? "ConfigInvalid" : null);
-    await choose("Resolution", 16);
+    lab.refuse = (config) =>
+      config.channels[0]?.range_mv === 5000 ? ["ConfigInvalid", "channels[0].range_mv"] : null;
+    await choose("Channel A range", 5000);
     await press("Apply", ".scope-unsaved");
-    await wait(400);
-    expect(errorOf("Resolution")).toContain("This resolution does not allow");
-    expect(barText()).toContain("Not applied.");
-    expect(control<HTMLSelectElement>("Resolution").value).toBe("16");
+    expect(errorOf("Channel A range")).toContain("does not take this value");
+    expect(errorOf("Channel B range")).toBe("");
+    expect(barText()).toContain("Not applied. Correct “Channel A range”.");
+    // The draft stays.
+    expect(control<HTMLSelectElement>("Channel A range").value).toBe("5000");
   });
 
   it("asks once for quick edits and drops an older answer", async () => {

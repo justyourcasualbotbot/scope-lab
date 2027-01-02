@@ -23,6 +23,7 @@ import {
   toggle,
   type,
   useLab,
+  withExtSource,
 } from "./config_page";
 
 vi.mock("../../src/ui-kit/plot/index", () => import("./plot_stub"));
@@ -59,7 +60,7 @@ describe("An Apply that arrived without an answer", () => {
 
 describe("Numbers", () => {
   it("are refused when they are too large to be one", async () => {
-    await open();
+    await open({ prepare: withExtSource });
     await choose("Source", "EXT");
     await type(LEVEL, `1${"0".repeat(309)}`);
     expect(errorOf(LEVEL)).toContain("too large");
@@ -153,7 +154,8 @@ describe("Problems that the page knows by itself", () => {
 describe("The background check", () => {
   it("keeps what it found through a refused Apply", async () => {
     await open();
-    lab.refuse = (config) => (config.sample_rate_hz > 1000 ? "ConfigInvalid" : null);
+    lab.refuse = (config) =>
+      config.sample_rate_hz > 1000 ? ["ConfigInvalid", "sample_rate_hz"] : null;
     await choose("Channel A range", 5000);
     await wait(2000);
     const asked = puts(true).length;

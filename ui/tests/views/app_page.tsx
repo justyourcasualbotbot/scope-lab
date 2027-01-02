@@ -114,6 +114,12 @@ export async function openPage(
   page.daemon.routes["GET /api/v1/status"] = () => ({ body: fixture("status.json") });
   page.daemon.routes["GET /api/v1/capabilities"] = () => ({ body: fixture("capabilities.json") });
   page.daemon.routes["GET /api/v1/config"] = () => ({ body: hardwareConfig() });
+  page.daemon.routes["GET /api/v1/settings-profiles"] = () => ({
+    body: {
+      active: "Default",
+      profiles: [{ name: "Default", built_in: true, config: hardwareConfig().config }],
+    },
+  });
   page.daemon.routes["GET /api/v1/captures"] = () => ({
     body: { captures: [listItem("cap-1", { num_samples: 100 })] },
   });

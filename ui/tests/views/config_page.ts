@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, vi } from "vitest";
-import { apiError, type Call } from "../contract/fakes";
+import { apiError, type Call, type Reply } from "../contract/fakes";
 import { hardwareConfig, openPage, plot, press, settle, text } from "./app_page";
 
 /** The settings form on a scripted daemon. A test file that uses it mocks the plot. */
@@ -13,9 +13,25 @@ export const lab = {
   page: {} as Page,
   /** What the fake daemon has; a test changes it like another client would. */
   server: hardwareConfig(),
-  /** The code with which the daemon refuses a configuration, or null. */
-  refuse: (_config: Config): string | null => null,
+  /** With which code, and for which field, the daemon refuses a configuration; or null. */
+  refuse: (_config: Config): Refusal => null,
 };
+
+export type Refusal = string | readonly [code: string, fieldPath: string] | null;
+
+export function refused(refusal: NonNullable<Refusal>): Reply {
+  const [code, fieldPath] = typeof refusal === "string" ? [refusal] : refusal;
+  const reply = apiError(code as string, 400);
+  return { ...reply, body: { ...(reply.body as object), field_path: fieldPath } };
+}
+
+/** The 5444D MSO has no EXT input; this one has a source without a level or pin of its own. */
+export function withExtSource(prepared: Parameters<NonNullable<PageOptions["prepare"]>>[0]): void {
+  const caps = fixture("capabilities.json");
+  prepared.daemon.routes["GET /api/v1/capabilities"] = () => ({
+    body: { ...caps, trigger_sources: [...(caps["trigger_sources"] as string[]), "EXT"] },
+  });
+}
 
 export function useLab(): void {
   beforeEach(() => {
@@ -44,10 +60,9 @@ export const applied = (): Config => puts(false).at(-1)?.body?.["config"] as Con
 export const fixture = (name: string): Record<string, unknown> =>
   JSON.parse(readFileSync(`../tests/fixtures/wire/${name}`, "utf8"));
 
-export async function open(
-  options: Parameters<typeof openPage>[0] = {},
-  manual = true,
-): Promise<void> {
+type PageOptions = NonNullable<Parameters<typeof openPage>[0]>;
+
+export async function open(options: PageOptions = {}, manual = true): Promise<void> {
   lab.page = await openPage({
     ...options,
     prepare(prepared) {
@@ -61,7 +76,7 @@ export async function open(
           return apiError("ConfigRevisionMismatch", 409);
         }
         const refusal = lab.refuse(config);
-        if (refusal !== null) return apiError(refusal, 400);
+        if (refusal !== null) return refused(refusal);
         if (!dry) lab.server = { config_revision: lab.server.config_revision + 1, config };
         return {
           body: {

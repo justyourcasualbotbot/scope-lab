@@ -13,6 +13,7 @@ import {
   open,
   puts,
   useLab,
+  withExtSource,
 } from "./config_page";
 
 /**
@@ -86,6 +87,8 @@ function shownForm(): Shown {
   )) {
     const label = element.id && document.querySelector(`label[for="${element.id}"]`)?.textContent;
     const name = element.getAttribute("aria-label") ?? label ?? "";
+    // The profiles are no setting of the form.
+    if (name === "Profile") continue;
     // The fixture has no second port to switch on.
     if (name.startsWith("PORT0 D")) continue;
     form[name] =
@@ -106,7 +109,7 @@ const dismiss = (): void =>
   document.querySelector<HTMLButtonElement>('.scope-banners [aria-label="Dismiss"]')?.click();
 
 it("shows what it sends, and loses nothing without a word", async () => {
-  await open();
+  await open({ prepare: withExtSource });
   const tick = () => vi.advanceTimersByTimeAsync(0);
   let sends = 0;
   let drops = 0;

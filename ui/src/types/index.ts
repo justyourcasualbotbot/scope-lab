@@ -33,6 +33,8 @@ export interface ClientError {
   readonly source?: string;
   readonly severity: Severity;
   readonly correlationId?: string;
+  /** The refused field of a configuration, for example `channels[1].range_mv`. */
+  readonly fieldPath?: string;
   /** HTTP status, when the daemon answered over HTTP. */
   readonly status?: number;
 }

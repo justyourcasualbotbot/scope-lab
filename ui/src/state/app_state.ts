@@ -25,6 +25,7 @@ import { createLiveControl } from "./live";
 import { createPendingCommands } from "./pending_commands";
 import { createPreviewWatch } from "./preview_watch";
 import { createProjectionStore } from "./projection_store";
+import { createSettingsProfiles } from "./settings_profiles";
 import { createUiSettings } from "./ui_config";
 import { createViewSettings } from "./view_settings";
 
@@ -130,6 +131,8 @@ export function createAppState(deps: AppStateDeps = {}) {
     replayed: (load, apply, repeats) => connection.replayed(load, apply, repeats),
   });
 
+  const profiles = createSettingsProfiles({ http, timers });
+
   function applyUiSettings(): void {
     mailbox.setMaxFps(uiSettings.effective().stream_max_fps);
     agentLog.setLimit(uiSettings.effective().activity_log_limit);
@@ -184,6 +187,9 @@ export function createAppState(deps: AppStateDeps = {}) {
         if (event.type === "capture.persisted") {
           captures.refreshSoon();
         }
+        if (event.type === "settings_profiles.changed") {
+          void profiles.refresh();
+        }
       },
       applyUiConfig(config) {
         uiSettings.applyServerConfig({ ...config });
@@ -193,6 +199,7 @@ export function createAppState(deps: AppStateDeps = {}) {
       onConnected() {
         projections.forgetRejections();
         void captures.refresh();
+        void profiles.refresh();
       },
       onLive: lease.afterReconnect,
     },
@@ -203,6 +210,8 @@ export function createAppState(deps: AppStateDeps = {}) {
     projections,
     holderId,
     resync: connection.resync,
+    refreshProfiles: () => void profiles.refresh(),
+    applyProfiles: profiles.apply,
     onWrite: () => {
       if (lease.view().owner === "mine") {
         void lease.refresh();
@@ -239,6 +248,7 @@ export function createAppState(deps: AppStateDeps = {}) {
       watch.setRunning(false);
       pending.abortAll();
       captures.dispose();
+      profiles.dispose();
       lease.dispose();
       mailbox.dispose();
       view.dispose();
@@ -255,6 +265,8 @@ export function createAppState(deps: AppStateDeps = {}) {
       capabilities: projections.capabilities,
       config: projections.config,
       notices: projections.notices,
+      /** The settings profiles that `scoped` keeps. */
+      profiles: profiles.list,
       dismissNotice: projections.dismissNotice,
       ...device,
     },

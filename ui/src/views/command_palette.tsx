@@ -197,7 +197,10 @@ function Palette(): JSX.Element {
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => run(command())}
               >
-                <span class={command()?.blocked === undefined ? "" : "text-text-muted"}>
+                <span
+                  class={`min-w-0 flex-1 truncate ${command()?.blocked === undefined ? "" : "text-text-muted"}`}
+                  title={command()?.label}
+                >
                   {command()?.label}
                 </span>
                 <span class="ml-auto text-xs text-text-muted">

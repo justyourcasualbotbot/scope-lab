@@ -2,6 +2,7 @@ import { createSignal, createUniqueId, type JSX, Show } from "solid-js";
 import { describeError } from "../state/index";
 import { Button, Dialog } from "../ui-kit/index";
 import { CommandPalette } from "./command_palette";
+import type { ProfileQuestion } from "./profiles";
 import { useWorkspace } from "./workspace_model";
 
 /** Zone F, dialogs. The token dialog wins, because nothing else works without a token. */
@@ -12,6 +13,7 @@ export function WorkspaceDialogs(): JSX.Element {
       <Show when={ws.releaseAsked()}>
         <ReleaseDialog />
       </Show>
+      <Show when={ws.profiles.asked()}>{(asked) => <ProfileDialog question={asked()} />}</Show>
       <CommandPalette />
     </Show>
   );
@@ -31,6 +33,39 @@ function ReleaseDialog(): JSX.Element {
         </Button>
         <Button variant="primary" onClick={() => void ws.releaseUsb()}>
           Release USB
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+function ProfileDialog(props: { readonly question: ProfileQuestion }): JSX.Element {
+  const ws = useWorkspace();
+  const load = (): boolean => props.question.kind === "load";
+  return (
+    <Dialog title={load() ? "Load profile?" : "Delete profile?"} onClose={ws.profiles.cancel}>
+      <p class="mb-4 text-text-secondary [overflow-wrap:anywhere]">
+        <Show
+          when={load()}
+          fallback={
+            <>
+              Delete “{props.question.name}”? This cannot be undone.
+              <Show when={ws.profiles.active()?.name === props.question.name}>
+                {" "}
+                The default profile will be loaded.
+              </Show>
+            </>
+          }
+        >
+          Discard your changes and load “{props.question.name}”?
+        </Show>
+      </p>
+      <div class="flex flex-wrap justify-end gap-control-gap">
+        <Button variant="ghost" autofocus onClick={ws.profiles.cancel}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={ws.profiles.confirm}>
+          {load() ? "Discard and load" : "Delete"}
         </Button>
       </div>
     </Dialog>

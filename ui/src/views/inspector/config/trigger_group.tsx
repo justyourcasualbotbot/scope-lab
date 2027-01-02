@@ -39,20 +39,34 @@ export function TriggerGroup(props: { readonly disabled: boolean }): JSX.Element
                 onChange={(source) => ws.config.set({ "trigger.source": source })}
               />
             </Row>
-            <Row name="Mode" for={ids.mode}>
+            <Row
+              name="Mode"
+              for={ids.mode}
+              problem={ws.config.problems()["trigger.mode"]}
+              problemId={`${ids.mode}-problem`}
+            >
               <Select
                 class="w-32"
                 id={ids.mode}
+                aria-describedby={`${ids.mode}-problem`}
+                aria-invalid={ws.config.problems()["trigger.mode"] !== undefined}
                 value={current().mode}
                 options={caps()?.trigger_modes ?? [current().mode]}
                 text={(mode) => MODE[mode]}
                 onChange={(mode) => ws.config.set({ "trigger.mode": mode })}
               />
             </Row>
-            <Row name="Edge" for={ids.edge}>
+            <Row
+              name="Edge"
+              for={ids.edge}
+              problem={ws.config.problems()["trigger.direction"]}
+              problemId={`${ids.edge}-problem`}
+            >
               <Select
                 class="w-32"
                 id={ids.edge}
+                aria-describedby={`${ids.edge}-problem`}
+                aria-invalid={ws.config.problems()["trigger.direction"] !== undefined}
                 disabled={current().mode === "none"}
                 value={current().direction}
                 options={caps()?.trigger_directions ?? [current().direction]}
@@ -100,10 +114,17 @@ function Level(): JSX.Element {
     <Switch>
       <Match when={port()}>
         {(source) => (
-          <Row name="Pin" for={id}>
+          <Row
+            name="Pin"
+            for={id}
+            problem={ws.config.problems()["trigger.digital_pin"]}
+            problemId={`${id}-problem`}
+          >
             <Select
               class="w-32"
               id={id}
+              aria-describedby={`${id}-problem`}
+              aria-invalid={ws.config.problems()["trigger.digital_pin"] !== undefined}
               disabled={off()}
               value={trigger()?.digital_pin ?? firstPin(source()) ?? 0}
               options={Array.from({ length: 8 }, (_, pin) => (firstPin(source()) ?? 0) + pin)}

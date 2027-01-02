@@ -56,8 +56,13 @@ const bannerFaults = (page: Page): Promise<string[]> =>
     if (banners.bottom > plot.top + 0.5) found.push("not above the plot");
     if (banners.height < 40) found.push(`only ${banners.height} px high`);
     const drawer = box('[aria-label="Inspector"]');
-    if (document.querySelector("[data-drawer-open]") && banners.right > (drawer?.left ?? 0) + 0.5) {
-      found.push("under the drawer");
+    if (document.querySelector("[data-drawer-open]")) {
+      // A narrow window has no room for both: the drawer covers the banners, as wide as before.
+      if (window.innerWidth < 640) {
+        if (banners.width < window.innerWidth - 1) found.push(`only ${banners.width} px wide`);
+        return found;
+      }
+      if (banners.right > (drawer?.left ?? 0) + 0.5) found.push("under the drawer");
     }
     // Also in a banner that has to scroll, its button is in sight without scrolling.
     const button = document.querySelector('.scope-banners [aria-label="Dismiss"]') as HTMLElement;
@@ -94,6 +99,8 @@ const SIZES = [
   ["4", 320, 640],
   ["5", 800, 480],
   ["5", 640, 360],
+  ["5", 568, 320],
+  ["5", 480, 320],
 ] as const;
 
 /**
@@ -195,4 +202,45 @@ test("banners move nothing but the plot, in every display class", async ({ page,
     await page.locator("header").getByRole("button", { name: "Observe" }).click();
   }
   expect(problems).toEqual([]);
+});
+
+test("on a phone the others open and fold, also by keyboard, and above the full-screen plot", async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await appPage(daemon).openLive(page);
+  await showOneBanner(page, daemon);
+  let restore = await showSettingsBanner(page, daemon, ["colour"]);
+  const banners = page.locator(".scope-banners");
+  const more = banners.getByRole("button", { name: "1 more" });
+  const fewer = banners.getByRole("button", { name: "Show fewer" });
+
+  // The button moves to another banner, and the focus with it.
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(fewer).toBeFocused();
+  await expect(page.getByText("Some display settings were not used.")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(more).toBeFocused();
+  await more.click();
+  await expect(fewer).toBeFocused();
+
+  // Fewer than the limit again: the next flood starts folded.
+  await restore();
+  await expect(fewer).toHaveCount(0);
+  restore = await showSettingsBanner(page, daemon, ["colour"]);
+  try {
+    await expect(more).toBeVisible();
+    await page.getByRole("button", { name: "Fill the screen with the waveform" }).click();
+    await more.click();
+    await expect(fewer).toBeVisible();
+    const above = await banners.boundingBox();
+    const plot = await page.getByRole("region", { name: "Waveform" }).boundingBox();
+    expect(above?.height ?? 0).toBeGreaterThan(40);
+    expect((above?.y ?? 0) + (above?.height ?? 0)).toBeLessThanOrEqual((plot?.y ?? 0) + 0.5);
+    expect(plot?.height ?? 0).toBeGreaterThanOrEqual(122);
+  } finally {
+    await restore();
+  }
 });

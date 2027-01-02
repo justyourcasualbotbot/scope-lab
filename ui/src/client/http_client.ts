@@ -14,6 +14,8 @@ export const TIMEOUT_MS = {
   list: 30_000,
   /** Not in the projection: raw files can be tens of MiB on a slow link. */
   download: 300_000,
+  /** A change of a profile waits for the oscilloscope and then for the disk. */
+  profile: 15_000,
   captureDefault: 5_000,
   captureMargin: 10_000,
 } as const;
@@ -83,6 +85,13 @@ export function createHttpClient(options: HttpClientOptions = {}) {
     return build(`/api/v1/captures/${encodeURIComponent(captureId)}`);
   }
 
+  const changeProfiles = (action: "use" | "save" | "delete", body: unknown, o?: CallOptions) =>
+    json<ApiWire.SettingsProfileChangeResponse>("POST", `/api/v1/settings-profiles/${action}`, {
+      ...o,
+      body,
+      timeoutMs: TIMEOUT_MS.profile,
+    });
+
   return {
     nextCorrelationId,
 
@@ -111,6 +120,15 @@ export function createHttpClient(options: HttpClientOptions = {}) {
         o.dryRun ? "/api/v1/config?dry_run=true" : "/api/v1/config",
         { ...o, body },
       ),
+
+    listSettingsProfiles: (o?: CallOptions) =>
+      json<ApiWire.SettingsProfileListResponse>("GET", "/api/v1/settings-profiles", o),
+    useSettingsProfile: (body: ApiWire.UseSettingsProfileRequest, o?: CallOptions) =>
+      changeProfiles("use", body, o),
+    saveSettingsProfile: (body: ApiWire.SaveSettingsProfileRequest, o?: CallOptions) =>
+      changeProfiles("save", body, o),
+    deleteSettingsProfile: (body: ApiWire.DeleteSettingsProfileRequest, o?: CallOptions) =>
+      changeProfiles("delete", body, o),
 
     capture: (body: ApiWire.CaptureRequest, o?: CallOptions) =>
       json<ApiWire.CaptureResponse>("POST", "/api/v1/capture", {

@@ -1,6 +1,8 @@
 import type { ClientError, CommonWire, Severity } from "../types/index";
 
-type Extra = Partial<Pick<ClientError, "source" | "correlationId" | "status" | "severity">>;
+type Extra = Partial<
+  Pick<ClientError, "source" | "correlationId" | "status" | "severity" | "fieldPath">
+>;
 
 export function clientError(
   kind: ClientError["kind"],
@@ -68,6 +70,7 @@ export function parseApiError(
   const source = record["source"];
   const corr = record["correlation_id"];
   const severity = record["severity"];
+  const fieldPath = record["field_path"];
   const resolvedCorr = typeof corr === "string" && corr !== "" ? corr : correlationId;
   return clientError(
     "api",
@@ -76,6 +79,7 @@ export function parseApiError(
     {
       severity: isSeverity(severity) ? severity : "recoverable",
       ...(typeof source === "string" ? { source } : {}),
+      ...(typeof fieldPath === "string" ? { fieldPath } : {}),
       ...(resolvedCorr === undefined ? {} : { correlationId: resolvedCorr }),
       ...(status === undefined ? {} : { status }),
     },

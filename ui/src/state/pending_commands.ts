@@ -13,7 +13,8 @@ export type CommandKind =
   | "control_renew"
   | "usb_release"
   | "usb_acquire"
-  | "analyze";
+  | "analyze"
+  | "profile";
 
 export interface PendingCommand {
   /** Correlation ID, or the capture `request_id`. */

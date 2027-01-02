@@ -39,6 +39,12 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
       frame = requestAnimationFrame(measure);
     });
     observer.observe(root);
+    // Margins change with the display class, and not every such change resizes a part.
+    const classes = new MutationObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+    classes.observe(root, { attributeFilter: ["data-class"] });
 
     function measure(): void {
       const main = root?.querySelector("main");
@@ -55,10 +61,12 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
       for (const part of main.children as HTMLCollectionOf<HTMLElement>) {
         // The inspector's height must not depend on banners: only the plot gives way to them.
         if (part.classList.contains("scope-banners")) continue;
-        observer.observe(part);
         const style = getComputedStyle(part);
-        const margins = parseFloat(style.marginTop) + parseFloat(style.marginBottom);
-        around += margins + (part.classList.contains("scope-plot-box") ? 0 : part.offsetHeight);
+        around += parseFloat(style.marginTop) + parseFloat(style.marginBottom);
+        // Of the plot only the margins count: it takes what is left, on every step of the seam.
+        if (part.classList.contains("scope-plot-box")) continue;
+        observer.observe(part);
+        around += part.offsetHeight;
       }
       setRoom({ free, around });
     }
@@ -67,6 +75,7 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
     onCleanup(() => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      classes.disconnect();
     });
   });
   return room;

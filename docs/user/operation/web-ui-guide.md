@@ -91,13 +91,18 @@ The sliders also work with the arrow keys; `Shift` or `PageUp` / `PageDown` take
 
 **Single** waits 5 seconds for its trigger, unless you set **Wait for Single**. While it waits, the button reads **Cancel**. The live view in `Normal` or `Single` mode shows **Waiting for trigger** and keeps the last picture until the trigger happens again. A picture that stays keeps the scale and channels it was taken with: new settings show with the first new picture.
 
-Channel, trigger and time settings are **not kept** when `scoped` restarts. It starts with built-in ones: channel A on, no digital port. The configuration files do not hold these settings. To keep a setup, save it before the restart and load it afterwards:
+When `scoped` restarts, it loads the profile that was in use, as it was saved. Changes that you did not save are gone.
 
-```bash
-scope-cli config > my-setup.json
-# restart scoped
-scope-cli config --file my-setup.json
-```
+## Save Your Settings
+
+A **profile** is a set of channel, trigger and time settings under a name. `scoped` keeps the profiles on its own machine, so every browser, `scope-cli` and agents see the same ones. **Profile** is the first part of **HW Config**; changing anything there needs **Manual**.
+
+- **Load:** choose it in the list. It is applied at once. With unsaved changes in the form, the page asks first.
+- **Save as new:** type a name and press `Enter`. The settings in the form are applied and saved, also changes that still wait for **Apply**.
+- **Save changes:** stores the settings in the form in the profile in use, and applies them.
+- **Delete:** removes the profile in use and loads `Default`.
+
+`Default` is built in: channel A on, ±10 V, triggering by itself. It cannot be changed or deleted. **Differs from the saved profile** means that the settings were changed since they were loaded or saved. The command list (`Ctrl+K`) also loads profiles. In a terminal, see [`scope-cli settings`](cli-guide.md#settings-save-settings-under-a-name).
 
 ## Trigger Marker T
 

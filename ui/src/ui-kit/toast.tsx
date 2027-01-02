@@ -6,7 +6,7 @@ export function Toast(props: { readonly message: string | null }): JSX.Element {
     <div role="status" class="scope-toasts pointer-events-none z-40">
       <Show when={props.message}>
         {(message) => (
-          <p class="scope-toast rounded-control border border-l-3 border-border-control border-l-live bg-bg-surface px-3.5 py-2.5">
+          <p class="scope-toast rounded-control border border-l-3 border-border-control border-l-live bg-bg-surface px-3.5 py-2.5 [overflow-wrap:anywhere]">
             {message()}
           </p>
         )}

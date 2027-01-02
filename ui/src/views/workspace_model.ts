@@ -21,6 +21,7 @@ import { createNumber } from "./number_text";
 import { createPicture, type PictureSource } from "./picture";
 import { createPlotViewState, type ShowRequest } from "./plot_view_state";
 import { type Problem, problemFromError } from "./problems";
+import { createProfiles } from "./profiles";
 
 /** Blueprint section 2. The shell decides; views only ask. */
 export type DisplayClass = "1" | "2" | "3a" | "3b" | "4" | "5";
@@ -165,6 +166,14 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     },
   });
 
+  const profiles = createProfiles({
+    app,
+    draft: config,
+    owner: controlOwner,
+    notify,
+    setFailure,
+  });
+
   /** How long Single waits for its trigger, in seconds; null: as the daemon does. */
   const singleWait = createNumber({
     rule: { min: 0.1, max: MAX_SINGLE_WAIT_S, optional: true },
@@ -303,6 +312,7 @@ export function createWorkspaceModel(options: WorkspaceOptions) {
     controlOwner,
     lockedByOther,
     config,
+    profiles,
     singleWait,
 
     gridStepNs,

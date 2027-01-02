@@ -5,11 +5,12 @@ import { useWorkspace } from "../workspace_model";
 import { AnalogGroup } from "./config/analog_group";
 import { BrowserGroup } from "./config/browser_group";
 import { DigitalGroup } from "./config/digital_group";
+import { ProfileGroup } from "./config/profile_group";
 import { TimeGroup } from "./config/time_group";
 import { TriggerGroup } from "./config/trigger_group";
 import { TabBody } from "./tab_body";
 
-/** The settings form. Everything above "This browser only" waits for Apply. */
+/** The settings form. What is between the profile and "This browser only" waits for Apply. */
 export function ConfigTab(): JSX.Element {
   const ws = useWorkspace();
   const ready = (): boolean => ws.config.config() !== null;
@@ -43,6 +44,7 @@ export function ConfigTab(): JSX.Element {
         {/* Only catches Enter; the fields inside are what can be reached. */}
         {/* biome-ignore lint/a11y/noStaticElementInteractions: see above. */}
         <div class="scope-form" onKeyDown={onKeyDown}>
+          <ProfileGroup />
           <AnalogGroup disabled={off()} />
           <DigitalGroup disabled={off()} />
           <TriggerGroup disabled={off()} />

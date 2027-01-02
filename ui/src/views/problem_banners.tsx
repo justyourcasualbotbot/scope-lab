@@ -1,4 +1,13 @@
-import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import {
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  type JSX,
+  on,
+  Show,
+} from "solid-js";
 import { type AppState, describeError, type Notice, type RejectedSetting } from "../state/index";
 import { Banner, Button } from "../ui-kit/index";
 import { controlReason } from "./commands";
@@ -178,9 +187,29 @@ export function ProblemBanners(): JSX.Element {
   });
   const limit = (): number => (ws.displayClass() === "4" || ws.displayClass() === "5" ? 1 : 2);
   const visibleIds = (): readonly string[] => (showAll() ? ids() : ids().slice(0, limit()));
+  // The next flood starts folded again.
+  createEffect(() => {
+    if (ids().length <= limit()) setShowAll(false);
+  });
+
+  // The button for the others sits in the last open banner. It is made anew when that is another
+  // one, and the focus goes along: looked at before the page changes, given back after.
+  let region: HTMLDivElement | undefined;
+  let focused = false;
+  createComputed(
+    on([ids, showAll], () => {
+      focused = document.activeElement?.hasAttribute("data-more") ?? false;
+    }),
+  );
+  createEffect(
+    on([ids, showAll], () => {
+      if (focused) region?.querySelector<HTMLElement>("[data-more]")?.focus();
+    }),
+  );
 
   return (
     <div
+      ref={region}
       aria-live="polite"
       aria-relevant="additions"
       class="scope-banners max-h-[35dvh] overflow-y-auto overscroll-contain"
@@ -201,7 +230,11 @@ export function ProblemBanners(): JSX.Element {
                     <>
                       <ProblemAction problem={current()} />
                       <Show when={ids().length > limit() && id === visibleIds().at(-1)}>
-                        <Button aria-expanded={showAll()} onClick={() => setShowAll(!showAll())}>
+                        <Button
+                          data-more=""
+                          aria-expanded={showAll()}
+                          onClick={() => setShowAll(!showAll())}
+                        >
                           {showAll() ? "Show fewer" : `${ids().length - limit()} more`}
                         </Button>
                       </Show>

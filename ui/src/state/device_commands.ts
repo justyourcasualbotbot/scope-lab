@@ -10,6 +10,8 @@ const STALE: ReadonlySet<string> = new Set([
   "ManualLockActive",
   "LeaseNotOwned",
   "HardwareReleased",
+  // The settings may be active all the same.
+  "SettingsProfileNotSaved",
 ]);
 
 /** Stale form or lock, or the outcome is unknown: the truth has to be read again. */
@@ -24,6 +26,9 @@ export function createDeviceCommands(options: {
   readonly holderId: string;
   readonly resync: () => void;
   readonly onWrite: () => void;
+  /** Reads the settings profiles again. */
+  readonly refreshProfiles: () => void;
+  readonly applyProfiles: (list: ApiWire.SettingsProfileListResponse) => void;
 }) {
   const { http, pending, projections, holderId } = options;
 
@@ -34,6 +39,26 @@ export function createDeviceCommands(options: {
   ): CommandResult<T> {
     const id = http.nextCorrelationId();
     return pending.run(kind, id, timeoutMs, (signal) => send(signal, id));
+  }
+
+  /** A change of the settings profiles; all answer with the list and the active settings. */
+  async function profile(
+    send: (
+      signal: AbortSignal,
+      correlationId: string,
+    ) => CommandResult<ApiWire.SettingsProfileChangeResponse>,
+  ): CommandResult<ApiWire.SettingsProfileChangeResponse> {
+    const result = await run("profile", TIMEOUT_MS.profile, send);
+    if (result.ok) {
+      const { active, profiles, config, config_revision } = result.value;
+      options.applyProfiles({ active, profiles });
+      projections.applyConfig({ config, config_revision });
+      options.onWrite();
+    } else {
+      options.refreshProfiles();
+      if (isStale(result.error)) options.resync();
+    }
+    return result;
   }
 
   async function usb(action: "release" | "acquire", reason?: string): CommandResult<void> {
@@ -85,6 +110,33 @@ export function createDeviceCommands(options: {
         http.putConfig({ config, holder_id: holderId }, { signal, correlationId, dryRun: true }),
       );
     },
+    useProfile: (name: string) =>
+      profile((signal, correlationId) =>
+        http.useSettingsProfile({ name, holder_id: holderId }, { signal, correlationId }),
+      ),
+    /** Applies `config` and stores it; `create` refuses a name that is taken. */
+    saveProfile: (
+      name: string,
+      config: ApiWire.AcquisitionConfig,
+      create: boolean,
+      expectedRevision: number,
+    ) =>
+      profile((signal, correlationId) =>
+        http.saveSettingsProfile(
+          {
+            name,
+            config,
+            create,
+            expected_config_revision: expectedRevision,
+            holder_id: holderId,
+          },
+          { signal, correlationId },
+        ),
+      ),
+    deleteProfile: (name: string) =>
+      profile((signal, correlationId) =>
+        http.deleteSettingsProfile({ name, holder_id: holderId }, { signal, correlationId }),
+      ),
     releaseUsb: (reason?: string) => usb("release", reason),
     acquireUsb: () => usb("acquire"),
   };

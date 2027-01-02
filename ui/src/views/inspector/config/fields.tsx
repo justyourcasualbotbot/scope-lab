@@ -93,6 +93,8 @@ export function Select<T extends Choice>(props: SelectProps<T>): JSX.Element {
       onChange={(event) => {
         const chosen = own.options.find((option) => String(option) === event.currentTarget.value);
         if (chosen !== undefined) own.onChange(chosen);
+        // What was not taken, or is asked about first, does not stay chosen.
+        event.currentTarget.value = String(own.value);
       }}
     >
       <For each={own.options}>
