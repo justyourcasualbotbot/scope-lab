@@ -122,11 +122,14 @@ TEST_CASE("Settings profile names follow the rules", "[config][profiles]") {
   CHECK(store.check_new("  " + longest + "\t") == longest);
   for (const std::string_view bad :
        {"", "  \n", "a\nb", "a\x1b[31m", "a\x7f", "a\xc2\x85z", "\xff",
-        "\xc0\xaf", "\xed\xa0\x80", "cut \xe2\x82", "\xf4\x90\x80\x80"}) {
+        "\xc0\xaf", "\xed\xa0\x80", "cut \xe2\x82", "\xf4\x90\x80\x80",
+        // Line breaks and characters that turn the text around.
+        "a\u2028b", "a\u202e", "\u2066a", "a\u2069b"}) {
     CAPTURE(nlohmann::json(std::string(bad))
                 .dump(-1, ' ', true, nlohmann::json::error_handler_t::replace));
     CHECK(code_for_new(bad) == SettingsProfileNameInvalid);
   }
+  CHECK(store.check_new("a\u2027\u202f\u2065\u206ab").has_value());
   CHECK(code_for_new(std::string_view("a\0b", 3)) ==
         SettingsProfileNameInvalid);
   CHECK(code_for_new(longest + "x") == SettingsProfileNameInvalid);
@@ -219,7 +222,32 @@ TEST_CASE("A broken settings profile file that has to stay is not overwritten",
   CHECK(!store.load(file).empty());
   REQUIRE(::chmod(folder.c_str(), 0700) == 0);
   CHECK(!store.save("Alpha", with_samples(1)).has_value());
+  // Default is active already, but the disk does not say so.
+  CHECK(!store.activate("Default").has_value());
   CHECK(read(file) == "{ broken");
+}
+
+TEST_CASE("Profiles that did not get back on disk are written with any change",
+          "[config][profiles]") {
+  const TempDir dir;
+  const auto file = dir.path() / "p.json";
+  auto doc = two_profiles(file);
+  doc["profiles"][0].erase("config");
+  std::ofstream(file) << doc.dump();
+  // In the way of the temporary file, so that only writing fails.
+  const auto obstacle = file.string() + ".tmp";
+  std::filesystem::create_directory(obstacle);
+  SettingsProfileStore store;
+  CHECK(!store.load(file).empty());
+  CHECK(!std::filesystem::exists(file));
+  REQUIRE(store.list().active == "Beta");
+
+  CHECK(!store.activate("Beta").has_value());
+  std::filesystem::remove(obstacle);
+  REQUIRE(store.activate("Beta").has_value());
+  SettingsProfileStore next;
+  CHECK(next.load(file).empty());
+  CHECK(next.list() == store.list());
 }
 
 TEST_CASE("One broken settings profile does not take the others away",

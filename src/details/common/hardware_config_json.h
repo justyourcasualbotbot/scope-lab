@@ -102,8 +102,10 @@ struct ConfigJsonError {
   // The value names a channel, port, or pin that does not exist.
   bool invalid_channel = false;
   // Below the config, for example "channels[1].range_mv"; empty for the config
-  // itself.
+  // itself and for an unknown field.
   std::string field_path;
+  // The name is the client's own and could look like the path of another field.
+  bool unknown_field = false;
 };
 
 template <typename T>
@@ -121,6 +123,9 @@ using FieldNames = std::initializer_list<std::string_view>;
 // Puts the name of the surrounding field or list entry in front.
 [[nodiscard]] inline ConfigJsonError inside(std::string outer,
                                             ConfigJsonError error) {
+  if (error.unknown_field) {
+    return error;
+  }
   if (!error.field_path.empty() && !error.field_path.starts_with('[')) {
     outer += '.';
   }
@@ -143,7 +148,8 @@ class ObjectReader {
       if (std::ranges::find(required, key) == required.end() &&
           std::ranges::find(optional, key) == optional.end()) {
         error_ = {.message = "Unknown field '" + key + "' in " + type_,
-                  .field_path = key};
+                  .field_path = {},
+                  .unknown_field = true};
         return;
       }
     }

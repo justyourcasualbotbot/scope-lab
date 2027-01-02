@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -47,6 +48,11 @@ struct AcquisitionSystemOptions {
   // How long a preview waits for its trigger, without auto_trigger_ms, which
   // the hardware adds. Tests shorten it.
   std::uint32_t preview_timeout_ms = 5000;
+
+  // When to give up on hardware that does not answer a capture or preview.
+  // When empty, it follows from the longest time each may take. Tests shorten
+  // it.
+  std::optional<std::chrono::milliseconds> hardware_reply_timeout;
 
   // Optional Tier-1 override JSON object (e.g. from config/ci.config.json via
   // ConfigSystem::extract_tier1_overrides("acquisition")), deep-merged over

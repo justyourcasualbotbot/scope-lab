@@ -1392,10 +1392,14 @@ TEST_CASE(
     for (const auto& msg : bad_ws_msgs) {
       ws.text(true);
       ws.write(asio::buffer(msg));
-      ws.read(buf);
-      REQUIRE(ws.got_text());
-      const auto j =
-          nlohmann::json::parse(beast::buffers_to_string(buf.data()));
+      // Events of the captures that 9a started may still arrive in between.
+      nlohmann::json j;
+      do {
+        buf.consume(buf.size());
+        ws.read(buf);
+        REQUIRE(ws.got_text());
+        j = nlohmann::json::parse(beast::buffers_to_string(buf.data()));
+      } while (j.at("type").get<std::string>().starts_with("capture."));
       REQUIRE(j.at("type") == "error");
       REQUIRE(j.at("payload").at("error").at("code") == "BadRequest");
       REQUIRE(j.at("payload").at("error").at("severity") == "recoverable");

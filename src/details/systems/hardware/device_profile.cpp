@@ -571,7 +571,8 @@ template <typename T>
     return std::unexpected(
         make_profile_error("trigger.auto_trigger_ms_max out of range"));
   }
-  out.auto_trigger_ms_max = static_cast<std::uint32_t>(*auto_max);
+  out.auto_trigger_ms_max =
+      std::min(static_cast<std::uint32_t>(*auto_max), kMaxAutoTriggerMs);
 
   return {};
 }
@@ -1120,6 +1121,8 @@ DeviceCapabilities intersect_capabilities(
     const DeviceCapabilities& live,
     const std::optional<DeviceProfileData>& profile) {
   DeviceCapabilities result = live;
+  result.auto_trigger_ms_max =
+      std::min(live.auto_trigger_ms_max, kMaxAutoTriggerMs);
   if (!profile.has_value() || !iequals_ascii(live.variant, profile->variant)) {
     result.profile_matched = false;
     return result;
@@ -1189,7 +1192,7 @@ DeviceCapabilities intersect_capabilities(
   result.trigger_directions =
       intersect_vectors(live.trigger_directions, profile->trigger_directions);
   result.auto_trigger_ms_max =
-      std::min(live.auto_trigger_ms_max, profile->auto_trigger_ms_max);
+      std::min(result.auto_trigger_ms_max, profile->auto_trigger_ms_max);
   result.awg_present = live.awg_present && profile->awg_present;
 
   return result;

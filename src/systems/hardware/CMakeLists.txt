@@ -97,6 +97,7 @@ if(BUILD_TESTING)
   )
 
   add_executable(scope_lab_hardware_preview_config_test
+    "${CMAKE_SOURCE_DIR}/tests/unit/hardware/capture_abort_test.cpp"
     "${CMAKE_SOURCE_DIR}/tests/unit/hardware/config_field_path_test.cpp"
     "${CMAKE_SOURCE_DIR}/tests/unit/hardware/preview_stream_test.cpp"
   )

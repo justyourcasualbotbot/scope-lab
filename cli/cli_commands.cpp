@@ -105,10 +105,13 @@ Connection, highest priority first:
   --ca-cert FILE                      trust this CA for https://
 
 Other options: --pretty, -h or --help, --version
+Nothing after -- is an option: scope-cli settings use -- --name
 
 Exit codes: 0 success, 1 the request failed, 2 bad arguments or connection
 settings, 3 daemon not reachable or connection lost. Errors are JSON on stderr.
 )";
+
+constexpr std::string_view kEndOfOptions = "--";
 
 enum class OptionKind : std::uint8_t { Value, Switch, Repeated };
 
@@ -679,9 +682,12 @@ struct ParsedLine {
 [[nodiscard]] CliResult<ParsedLine> parse_line(std::span<char* const> args) {
   auto known = global_options();
   ParsedLine out;
+  bool options_ended = false;
   for (std::size_t i = 0; i < args.size(); ++i) {
     const std::string_view arg(args[i]);
-    if (arg.starts_with("--")) {
+    if (arg == kEndOfOptions && !options_ended) {
+      options_ended = true;
+    } else if (arg.starts_with("--") && !options_ended) {
       if (auto added = add_option(args, i, known, out); !added.has_value()) {
         return std::unexpected(std::move(added.error()));
       }
@@ -816,7 +822,12 @@ CliResult<void> apply_setting(json& config, std::string_view setting) {
 
 int run(std::span<char* const> args, const EnvLookup& env, std::ostream& out,
         std::ostream& err) {
-  for (const std::string_view arg : args) {
+  // No option takes "--" as its value, so the first one is the end.
+  const std::span<char* const> options(
+      args.begin(), std::ranges::find(args, kEndOfOptions, [](const char* arg) {
+        return std::string_view(arg);
+      }));
+  for (const std::string_view arg : options) {
     if (arg == "--help" || arg == "-h") {
       out << kUsage;
       return 0;
@@ -828,7 +839,8 @@ int run(std::span<char* const> args, const EnvLookup& env, std::ostream& out,
   }
   const auto correlation_id = new_correlation_id();
   auto line = parse_line(args);
-  const bool pretty = std::ranges::contains(args, std::string_view("--pretty"));
+  const bool pretty =
+      std::ranges::contains(options, std::string_view("--pretty"));
   auto result = line.has_value() ? execute(*line, env, correlation_id)
                                  : Result(std::unexpected(line.error()));
   if (!result.has_value()) {

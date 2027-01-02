@@ -53,6 +53,7 @@ class SettingsProfileStore {
   [[nodiscard]] WriteResult save(
       const std::string& name,
       const ws::systems::hardware::AcquisitionConfig& config);
+  // Success always means that the disk holds the profiles as list() has them.
   [[nodiscard]] WriteResult activate(const std::string& name);
   // Default becomes active when the active profile goes.
   [[nodiscard]] WriteResult remove(const std::string& name);
@@ -67,7 +68,7 @@ class SettingsProfileStore {
 
   std::filesystem::path file_;
   SettingsProfileList list_;
-  std::string stored_active_;  // As in the file.
+  bool on_disk_ = true;     // The next start would find the same as list_.
   bool keep_file_ = false;  // It could not be put aside: do not overwrite it.
 };
 

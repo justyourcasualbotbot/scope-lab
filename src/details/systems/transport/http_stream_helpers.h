@@ -108,7 +108,7 @@ inline void set_security_headers(boost::beast::http::response<Body>& res) {
 
 [[nodiscard]] inline HttpRequest build_dispatcher_request(
     const boost::beast::http::request<boost::beast::http::string_body>& req,
-    RequestChannel channel, std::string remote_ip) {
+    RequestChannel channel, std::string remote_ip, std::string correlation_id) {
   const auto method_sv = req.method_string();
   const auto target_sv = req.target();
   return HttpRequest{
@@ -121,8 +121,7 @@ inline void set_security_headers(boost::beast::http::response<Body>& res) {
           beast_header_or_empty(req, boost::beast::http::field::origin)),
       .authorization_header = std::string(
           beast_header_or_empty(req, boost::beast::http::field::authorization)),
-      .correlation_id_header =
-          std::string(beast_header_or_empty(req, "X-Correlation-Id")),
+      .correlation_id_header = std::move(correlation_id),
       .content_type_header = std::string(
           beast_header_or_empty(req, boost::beast::http::field::content_type)),
       .body = req.body(),

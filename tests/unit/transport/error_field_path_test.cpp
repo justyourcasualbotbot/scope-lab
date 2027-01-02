@@ -29,13 +29,9 @@ TEST_CASE("A malformed config names the field in both requests",
   const json valid =
       dt::serialize_acquisition_config(hw::default_acquisition_config());
   const std::vector<std::pair<std::string, json>> edits = {
-      {"num_samples", 0},
-      {"trigger.threshold_v", "high"},
-      {"trigger.unknown", 1},
-      {"channels[1].range_mv", 1},
-      {"digital_ports[0].threshold_v", 9.0},
-      {"channels", "none"},
-      {"channels[2]", 5},
+      {"num_samples", 0},          {"trigger.threshold_v", "high"},
+      {"channels[1].range_mv", 1}, {"digital_ports[0].threshold_v", 9.0},
+      {"channels", "none"},        {"channels[2]", 5},
   };
   for (const auto& [path, value] : edits) {
     CAPTURE(path);
@@ -69,6 +65,17 @@ TEST_CASE("A malformed config names the field in both requests",
   const auto missing = dt::parse_acquisition_config_json(incomplete);
   REQUIRE(!missing.has_value());
   CHECK(dt::map_transport_error(missing.error()).field_path == "trigger.mode");
+
+  // An unknown field is not: its name could be the path of another field.
+  for (const char* where : {"", "/trigger", "/channels/1"}) {
+    CAPTURE(where);
+    json unknown = valid;
+    unknown[json::json_pointer(where)]["channels[0].range_mv"] = 1;
+    const auto refused = dt::parse_acquisition_config_json(unknown);
+    REQUIRE(!refused.has_value());
+    CHECK(!dt::map_transport_error(refused.error()).field_path.has_value());
+  }
+
   const auto whole = dt::parse_acquisition_config_json(json(1));
   REQUIRE(!whole.has_value());
   CHECK(!dt::serialize_api_error(dt::map_transport_error(whole.error()), "c-1")

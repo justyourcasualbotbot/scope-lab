@@ -63,8 +63,9 @@ HttpResponse ApiDispatcher::change_settings_profiles(
   if (!request.has_value()) {
     return error_response(map_transport_error(request.error()), corr_id);
   }
-  // As for PUT /config. Waiting twice as long leaves time for the disk, so that
-  // a change that was made is hardly ever answered with a timeout.
+  // As for PUT /config. ConfigSystem waits up to 2 s longer for a driver that
+  // has started. Waiting twice as long here covers that and the disk, so that a
+  // change that was made is hardly ever answered with a timeout.
   request->not_after =
       std::chrono::steady_clock::now() + (config_.metadata_timeout * 9 / 10);
   const auto reply = bus_.send_request<cfg::SettingsProfileResult>(

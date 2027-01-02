@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "details/systems/config/settings_profile_store.h"
@@ -56,13 +57,14 @@ class SettingsProfileService {
   [[nodiscard]] AppliedResult apply(
       ws::systems::hardware::ApplyHardwareConfig command) const;
   // The active settings, if holder_id may change something now.
-  [[nodiscard]] AppliedResult check_lock(const Holder& holder_id) const;
+  [[nodiscard]] AppliedResult check_lock(const Holder& holder_id,
+                                         Deadline not_after) const;
 
   [[nodiscard]] SettingsProfileResult finish(
       ws::systems::hardware::HardwareConfigOperationResult active,
       ws::CorrelationId correlation_id);
   void publish_list();
-  void report(std::string problem);
+  void report(std::string_view text);
 
   ws::Bus& bus_;
   std::shared_ptr<ws::Endpoint> endpoint_;

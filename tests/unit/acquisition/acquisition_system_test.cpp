@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/error_field_path.h"
 #include "details/systems/acquisition/preview_decimator_hook.h"
 
 namespace {
@@ -717,6 +718,13 @@ TEST_CASE("AcquisitionSystem triggers all 9 AcquisitionErrorCode values on bus",
   REQUIRE(acq.start().has_value());
 
   // 1. SampleLimitExceeded (rejected BEFORE arming hardware).
+  for (const std::uint64_t refused : {0U, 2049U}) {
+    const auto res =
+        request_capture_sync(bus, RequestCapture{.num_samples = refused});
+    REQUIRE_FALSE(res.has_value());
+    CHECK(ws::details::common::field_path_of(res.error().error) ==
+          "num_samples");
+  }
   {
     const auto res =
         request_capture_sync(bus, RequestCapture{.num_samples = 2049U},

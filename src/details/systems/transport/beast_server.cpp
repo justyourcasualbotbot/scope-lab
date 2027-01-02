@@ -351,8 +351,8 @@ struct BeastServer::Impl {
           raw_path.starts_with("/api/")) {
         this->respond_from_worker(
             [&dispatcher = owner_.dispatcher,
-             disp_req =
-                 build_api_request(req, owner_.channel(), remote_ip_)]() {
+             disp_req = build_api_request(req, reply, owner_.channel(),
+                                          remote_ip_)]() {
               return dispatcher.dispatch(disp_req);
             },
             reply, /*owed=*/true);

@@ -371,6 +371,32 @@ parse_acquisition_config_override(
   return *std::move(parsed);
 }
 
+[[nodiscard]] AcquisitionResult<void> check_num_samples(
+    std::uint64_t num_samples, std::uint64_t max_samples) {
+  if (num_samples == 0U) {
+    return std::unexpected(ws::details::common::with_field_path(
+        make_acq_error(AcquisitionErrorCode::InvalidViewport,
+                       "num_samples must be >= 1"),
+        "num_samples"));
+  }
+  if (num_samples > max_samples) {
+    return std::unexpected(ws::details::common::with_field_path(
+        make_acq_error(AcquisitionErrorCode::SampleLimitExceeded,
+                       "Requested num_samples (" + std::to_string(num_samples) +
+                           ") exceeds max_samples_per_capture (" +
+                           std::to_string(max_samples) + ")"),
+        "num_samples"));
+  }
+  return {};
+}
+
+// Keeps a slab from being handed out again while the hardware may write to it.
+struct SlabPin {
+  // First, so that it goes last: the slab returns to it.
+  std::shared_ptr<detail::SlabPool> pool;
+  SlabHandle slab;
+};
+
 // ---------------------------------------------------------------------------
 // Hardware conversion & viewport re-decimation helpers
 // ---------------------------------------------------------------------------
@@ -1204,21 +1230,10 @@ struct AcquisitionSystem::Impl {
       plan.target_num_samples = *req.num_samples;
     }
 
-    if (plan.target_num_samples == 0U) {
-      return std::unexpected(ws::details::common::with_field_path(
-          make_acq_error(AcquisitionErrorCode::InvalidViewport,
-                         "num_samples must be >= 1"),
-          "num_samples"));
-    }
-    if (plan.target_num_samples > cur_settings.max_samples_per_capture) {
-      return std::unexpected(ws::details::common::with_field_path(
-          make_acq_error(
-              AcquisitionErrorCode::SampleLimitExceeded,
-              "Requested num_samples (" +
-                  std::to_string(plan.target_num_samples) +
-                  ") exceeds max_samples_per_capture (" +
-                  std::to_string(cur_settings.max_samples_per_capture) + ")"),
-          "num_samples"));
+    if (auto valid = check_num_samples(plan.target_num_samples,
+                                       cur_settings.max_samples_per_capture);
+        !valid.has_value()) {
+      return std::unexpected(std::move(valid.error()));
     }
 
     if (req.num_samples.has_value()) {
@@ -1266,6 +1281,31 @@ struct AcquisitionSystem::Impl {
     return slab_res;
   }
 
+  // The slab stays taken until the hardware has answered or, if it does not in
+  // time, until it has dropped the request.
+  template <typename RequestT>
+  [[nodiscard]] ws::BusResult<ws::systems::hardware::HardwareResult<
+      ws::systems::hardware::CapturedBlockMetadata>>
+  send_capture_to_hardware(RequestT hw_req, const SlabHandle& slab,
+                           ws::CorrelationId correlation_id,
+                           std::chrono::milliseconds longest_wait) const {
+    const auto pin =
+        std::make_shared<SlabPin>(SlabPin{.pool = slab_pool, .slab = slab});
+    hw_req.target.owner = pin;
+    ws::CommandOptions opts;
+    opts.correlation_id = correlation_id;
+    opts.source = std::string(kSystemName);
+    auto reply = bus.send_request<ws::systems::hardware::HardwareResult<
+        ws::systems::hardware::CapturedBlockMetadata>>(
+        std::move(hw_req), std::move(opts),
+        options.hardware_reply_timeout.value_or(longest_wait));
+    if (reply.has_value()) {
+      // The bus may hold the request a little longer than the hardware does.
+      pin->slab.reset();
+    }
+    return reply;
+  }
+
   [[nodiscard]] std::expected<ws::systems::hardware::CapturedBlockMetadata,
                               CaptureError>
   dispatch_hardware_capture(const RequestCapture& req,
@@ -1285,14 +1325,9 @@ struct AcquisitionSystem::Impl {
     const std::uint32_t wait_ms =
         req.timeout_ms.value_or(kDefaultHardwareWaitTimeoutMs) +
         kHardwareBusTimeoutHeadroomMs;
-    ws::CommandOptions cap_opts;
-    cap_opts.correlation_id = correlation_id;
-    cap_opts.source = std::string(kSystemName);
-
-    auto bus_res = bus.send_request<ws::systems::hardware::HardwareResult<
-        ws::systems::hardware::CapturedBlockMetadata>>(
-        std::move(hw_req), std::move(cap_opts),
-        std::chrono::milliseconds{wait_ms});
+    auto bus_res =
+        send_capture_to_hardware(std::move(hw_req), slab, correlation_id,
+                                 std::chrono::milliseconds{wait_ms});
     if (!bus_res.has_value()) {
       return std::unexpected(translate_bus_capture_error(bus_res.error()));
     }
@@ -1513,16 +1548,10 @@ struct AcquisitionSystem::Impl {
                              std::to_string(kMaxCaptureTimeoutMs) + "]"));
     }
     if (req.num_samples.has_value()) {
-      if (*req.num_samples == 0U) {
-        return reject_admission(make_acq_error(
-            AcquisitionErrorCode::InvalidViewport, "num_samples must be >= 1"));
-      }
-      if (*req.num_samples > cur_settings.max_samples_per_capture) {
-        return reject_admission(make_acq_error(
-            AcquisitionErrorCode::SampleLimitExceeded,
-            "Requested num_samples (" + std::to_string(*req.num_samples) +
-                ") exceeds max_samples_per_capture (" +
-                std::to_string(cur_settings.max_samples_per_capture) + ")"));
+      if (auto valid = check_num_samples(*req.num_samples,
+                                         cur_settings.max_samples_per_capture);
+          !valid.has_value()) {
+        return reject_admission(std::move(valid.error()));
       }
     }
 
@@ -1750,22 +1779,15 @@ struct AcquisitionSystem::Impl {
         .num_samples = req_num_samples,
         .timeout_ms = options.preview_timeout_ms,
         .stream_id = stream_id,
-        .not_after = std::chrono::steady_clock::now() + longest_preview,
     };
     // The hardware ends the preview itself. This longer limit is for a driver
-    // that hangs; giving up early would free a slab that is still written to.
-    // Twice, for the time in the queue, which ends at not_after.
+    // that hangs. Twice, because another preview may come first.
     const auto longest_wait =
         2 * longest_preview +
         std::chrono::milliseconds{kHardwareBusTimeoutHeadroomMs};
 
-    ws::CommandOptions opts;
-    opts.correlation_id = correlation_id;
-    opts.source = std::string(kSystemName);
-
-    auto bus_res = bus.send_request<ws::systems::hardware::HardwareResult<
-        ws::systems::hardware::CapturedBlockMetadata>>(hw_req, std::move(opts),
-                                                       longest_wait);
+    auto bus_res = send_capture_to_hardware(std::move(hw_req), slab,
+                                            correlation_id, longest_wait);
     if (!bus_res.has_value()) {
       return std::unexpected(
           translate_bus_capture_error(bus_res.error()).error);
@@ -1839,7 +1861,8 @@ struct AcquisitionSystem::Impl {
 
   void preview_pump_loop() {
     auto next_tick = std::chrono::steady_clock::now();
-    bool tick_initialized = false;
+    // The live view that next_tick belongs to. A new one starts at once.
+    std::uint64_t ticking_stream_id = 0;
 
     for (;;) {
       std::uint32_t fps = 0;
@@ -1853,7 +1876,6 @@ struct AcquisitionSystem::Impl {
       {
         std::unique_lock lk(preview_pump_mutex);
         if (!preview_stream_active && !preview_pump_stopping) {
-          tick_initialized = false;
           preview_pump_cv.wait(lk, [this]() {
             return preview_pump_stopping || preview_stream_active;
           });
@@ -1871,17 +1893,18 @@ struct AcquisitionSystem::Impl {
 
         const auto period = std::chrono::microseconds(1'000'000ULL / fps);
         const auto now = std::chrono::steady_clock::now();
-        if (!tick_initialized || now >= next_tick) {
+        if (stream_id != ticking_stream_id || now >= next_tick) {
           next_tick = now + period;
-          tick_initialized = true;
+          ticking_stream_id = stream_id;
         } else {
-          preview_pump_cv.wait_until(lk, next_tick, [this]() {
-            return preview_pump_stopping || !preview_stream_active;
+          preview_pump_cv.wait_until(lk, next_tick, [this, stream_id]() {
+            return preview_pump_stopping || !preview_stream_active ||
+                   preview_stream_id != stream_id;
           });
           if (preview_pump_stopping) {
             break;
           }
-          if (!preview_stream_active) {
+          if (!preview_stream_active || preview_stream_id != stream_id) {
             continue;
           }
           next_tick = std::chrono::steady_clock::now() + period;
@@ -1965,14 +1988,10 @@ struct AcquisitionSystem::Impl {
           "bins must be in [1, " + std::to_string(kMaxEnvelopeBins) + "]"));
     }
     if (req.num_samples.has_value()) {
-      if (*req.num_samples == 0U) {
-        return std::unexpected(make_acq_error(
-            AcquisitionErrorCode::InvalidViewport, "num_samples must be >= 1"));
-      }
-      if (*req.num_samples > cur_settings.max_samples_per_capture) {
-        return std::unexpected(make_acq_error(
-            AcquisitionErrorCode::SampleLimitExceeded,
-            "Preview num_samples exceeds max_samples_per_capture"));
+      if (auto valid = check_num_samples(*req.num_samples,
+                                         cur_settings.max_samples_per_capture);
+          !valid.has_value()) {
+        return std::unexpected(std::move(valid.error()));
       }
     }
 
@@ -2034,14 +2053,10 @@ struct AcquisitionSystem::Impl {
           "bins must be in [1, " + std::to_string(kMaxEnvelopeBins) + "]"));
     }
     if (req.num_samples.has_value()) {
-      if (*req.num_samples == 0U) {
-        return std::unexpected(make_acq_error(
-            AcquisitionErrorCode::InvalidViewport, "num_samples must be >= 1"));
-      }
-      if (*req.num_samples > cur_settings.max_samples_per_capture) {
-        return std::unexpected(make_acq_error(
-            AcquisitionErrorCode::SampleLimitExceeded,
-            "Preview num_samples exceeds max_samples_per_capture"));
+      if (auto valid = check_num_samples(*req.num_samples,
+                                         cur_settings.max_samples_per_capture);
+          !valid.has_value()) {
+        return std::unexpected(std::move(valid.error()));
       }
     }
 
@@ -2669,8 +2684,9 @@ struct AcquisitionSystem::Impl {
 
   // Destruction order invariant:
   // slab_pool MUST be declared before capture_store and worker threads so all
-  // SlabHandles are released BEFORE ~SlabPool() runs.
-  std::unique_ptr<detail::SlabPool> slab_pool;
+  // SlabHandles are released BEFORE ~SlabPool() runs. Shared with the captures
+  // that the hardware still works on, see SlabPin.
+  std::shared_ptr<detail::SlabPool> slab_pool;
   std::unique_ptr<detail::CaptureStore> capture_store;
   std::unique_ptr<detail::RequestIdCache> request_id_cache;
 

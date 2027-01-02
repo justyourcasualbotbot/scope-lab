@@ -688,8 +688,7 @@ struct HardwareSystem::Impl {
     }
 
     auto cap_res = worker_ref->execute_preview_capture(
-        req.target, req.num_samples, effective_timeout, req.stream_id,
-        req.not_after);
+        req.target, req.num_samples, effective_timeout, req.stream_id);
     if (!cap_res.has_value()) {
       // Live view waiting for its trigger is normal, not an error.
       if (cap_res.error().code != HardwareErrorCode::CaptureAborted &&

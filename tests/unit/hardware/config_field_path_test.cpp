@@ -110,6 +110,20 @@ TEST_CASE("No field is named when only a combination is refused",
       detail::make_ps5444d_live_capabilities());
 }
 
+TEST_CASE("No device offers more than the longest automatic trigger time",
+          "[hardware][profile]") {
+  DeviceCapabilities live = detail::make_ps5444d_live_capabilities();
+  live.auto_trigger_ms_max = 2 * kMaxAutoTriggerMs;
+  detail::DeviceProfileData profile;
+  profile.variant = live.variant;
+  profile.auto_trigger_ms_max = 2 * kMaxAutoTriggerMs;
+  CHECK(detail::intersect_capabilities(live, profile).auto_trigger_ms_max ==
+        kMaxAutoTriggerMs);
+  CHECK(
+      detail::intersect_capabilities(live, std::nullopt).auto_trigger_ms_max ==
+      kMaxAutoTriggerMs);
+}
+
 TEST_CASE("A device without a description offers neither EXT nor digital ports",
           "[hardware][validation][field_path]") {
   check_all(

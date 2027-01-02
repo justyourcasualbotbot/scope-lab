@@ -74,8 +74,8 @@ class HardwareWorker {
   // thread. Safe to call multiple times.
   void stop();
 
-  // Thread-safe immediate abort of any in-flight capture (does not mark
-  // watchdog_fired_ so caller receives CaptureAborted).
+  // Asks for the end of the capture that runs now, if any, and returns at once.
+  // The capture ends with CaptureAborted. Thread-safe.
   void request_abort_active_capture() noexcept;
 
   // Bounded asynchronous submissions (return QueueFull immediately when queue
@@ -98,9 +98,8 @@ class HardwareWorker {
       std::future<HardwareResult<CapturedBlockMetadata>>>
   enqueue_preview_capture(CaptureBufferTarget target,
                           std::optional<std::uint64_t> num_samples,
-                          std::uint32_t timeout_ms, std::uint64_t stream_id = 0,
-                          std::optional<std::chrono::steady_clock::time_point>
-                              not_after = std::nullopt);
+                          std::uint32_t timeout_ms,
+                          std::uint64_t stream_id = 0);
 
   // Synchronous convenience wrappers over enqueue_*.
   // An apply_config still queued at not_after fails with QueueFull and never
@@ -120,9 +119,7 @@ class HardwareWorker {
 
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> execute_preview_capture(
       CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
-      std::uint32_t timeout_ms, std::uint64_t stream_id = 0,
-      std::optional<std::chrono::steady_clock::time_point> not_after =
-          std::nullopt);
+      std::uint32_t timeout_ms, std::uint64_t stream_id = 0);
 
   // See EndPreviewStream. The state leaves Previewing at once.
   void end_preview_stream(std::uint64_t stream_id);
@@ -163,7 +160,6 @@ class HardwareWorker {
     std::optional<std::uint64_t> num_samples = std::nullopt;
     std::uint32_t timeout_ms = 5000;
     std::uint64_t stream_id = 0;
-    std::optional<std::chrono::steady_clock::time_point> not_after;
     std::promise<HardwareResult<CapturedBlockMetadata>> promise;
   };
 
@@ -201,7 +197,13 @@ class HardwareWorker {
   void notify_state_change(
       HardwareState next_state,
       std::optional<std::string> detail = std::nullopt) const;
+  // Only records the wish and wakes the watchdog thread, which alone calls the
+  // driver. Needs watchdog_mutex_.
   void abort_active_capture_locked() noexcept;
+  // Watchdog thread only. Releases the lock during the call to the driver.
+  void call_driver_abort(std::unique_lock<std::mutex>& watchdog_lock) noexcept;
+  // How long the watchdog thread may sleep. Needs watchdog_mutex_.
+  [[nodiscard]] std::chrono::milliseconds watchdog_sleep_locked() const;
   // A preview may wait long for its trigger, so newer work stops it.
   void preempt_preview() noexcept;
   void transition_state(HardwareState next_state,
@@ -218,7 +220,6 @@ class HardwareWorker {
   // preview is null for a block capture.
   [[nodiscard]] HardwareResult<CapturedBlockMetadata> run_capture_with_watchdog(
       const CaptureBufferTarget& target, std::uint32_t timeout_ms,
-      const std::stop_token& worker_stop_token,
       const PreviewCaptureTask* preview);
   // Needs queue_mutex_.
   [[nodiscard]] bool stream_ended_locked(
@@ -233,12 +234,16 @@ class HardwareWorker {
   std::condition_variable_any queue_cv_;
   std::deque<WorkerTask> queue_;
 
-  // Watchdog & driver abort/close serialization (never acquire queue_mutex_
-  // while holding watchdog_mutex_).
+  // The running capture and its end (never acquire queue_mutex_ while holding
+  // watchdog_mutex_, and hold neither while calling the driver).
   std::mutex watchdog_mutex_;
   std::condition_variable_any watchdog_cv_;
   std::chrono::steady_clock::time_point watchdog_deadline_;
+  // Set from before arm_and_capture_into() until after it has returned and no
+  // abort_capture() is running any more.
   std::stop_source* active_capture_stop_ = nullptr;
+  // Counts captures, so that the watchdog thread notices a new one.
+  std::uint64_t capture_number_ = 0;
   // Stream of the active preview; 0 for anything else.
   std::uint64_t active_preview_stream_ = 0;
 
@@ -252,7 +257,7 @@ class HardwareWorker {
   std::size_t pending_release_requests_ = 0;
   // The state stays Previewing until then, so it does not flip on every frame.
   std::chrono::steady_clock::time_point previewing_until_;
-  // The live view that previewing_until_ belongs to.
+  // The newest live view that had a preview.
   std::uint64_t previewing_stream_ = 0;
   // This and all earlier live views have ended.
   std::uint64_t ended_preview_stream_ = 0;
@@ -266,8 +271,12 @@ class HardwareWorker {
   bool stopping_ = false;
   bool released_ = false;
   std::atomic<HardwareState> state_{HardwareState::Disconnected};
-  bool watchdog_armed_ = false;
   bool watchdog_fired_ = false;
+  // Of the running capture.
+  bool abort_requested_ = false;
+  bool driver_abort_called_ = false;
+  // abort_capture() is running; the capture must not be left before its end.
+  bool driver_abort_running_ = false;
   bool active_capture_is_preview_ = false;
   // The preview was stopped for newer work; live view goes on.
   bool preview_preempted_ = false;

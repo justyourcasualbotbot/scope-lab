@@ -25,6 +25,7 @@ namespace {
 constexpr std::string_view kWorkerSource = "hardware.worker";
 constexpr std::chrono::milliseconds kCustomClockPollStep{2};
 constexpr std::chrono::milliseconds kSteadyClockPollStep{10};
+constexpr std::chrono::milliseconds kDriverAbortRepeat{5};
 constexpr std::chrono::milliseconds kCustomClockIdleTick{5};
 constexpr std::chrono::milliseconds kSteadyClockIdleTick{25};
 // Longer than one frame at the lowest preview rate (1 fps).
@@ -90,6 +91,8 @@ HardwareResult<WorkerStartResult> HardwareWorker::start(
     released_ = false;
     pending_release_requests_ = 0;
     previewing_until_ = {};
+    previewing_stream_ = 0;
+    ended_preview_stream_ = 0;
     queue_.clear();
 
     InitTask task;
@@ -122,22 +125,20 @@ void HardwareWorker::stop() {
     stopping_ = true;
   }
 
-  // Stop watchdog first so it cannot invoke driver_->abort_capture() while
-  // worker_thread_ shuts down and closes the driver.
-  if (watchdog_thread_.joinable()) {
-    watchdog_thread_.request_stop();
-    watchdog_cv_.notify_all();
-    watchdog_thread_.join();
-  }
-
-  // Abort any in-flight capture synchronously under watchdog_mutex_ before
-  // waking worker_thread_ to exit and close the driver.
+  // No capture starts any more, so this reaches the last one.
   request_abort_active_capture();
 
   if (worker_thread_.joinable()) {
     worker_thread_.request_stop();
     queue_cv_.notify_all();
     worker_thread_.join();
+  }
+
+  // Last, because it is the one that gets the worker out of a capture.
+  if (watchdog_thread_.joinable()) {
+    watchdog_thread_.request_stop();
+    watchdog_cv_.notify_all();
+    watchdog_thread_.join();
   }
 
   fail_pending_tasks(HardwareErrorCode::CaptureAborted,
@@ -159,11 +160,21 @@ void HardwareWorker::stop() {
 
 void HardwareWorker::abort_active_capture_locked() noexcept {
   if (active_capture_stop_ != nullptr) {
+    abort_requested_ = true;
     active_capture_stop_->request_stop();
-    if (driver_) {
-      driver_->abort_capture();
-    }
+    watchdog_cv_.notify_all();
   }
+}
+
+void HardwareWorker::call_driver_abort(
+    std::unique_lock<std::mutex>& watchdog_lock) noexcept {
+  driver_abort_called_ = true;
+  driver_abort_running_ = true;
+  watchdog_lock.unlock();
+  driver_->abort_capture();
+  watchdog_lock.lock();
+  driver_abort_running_ = false;
+  watchdog_cv_.notify_all();
 }
 
 void HardwareWorker::request_abort_active_capture() noexcept {
@@ -234,7 +245,7 @@ HardwareWorker::enqueue_block_capture(
     }
 
     BlockCaptureTask task;
-    task.target = target;
+    task.target = std::move(target);
     task.config_override = std::move(config_override);
     task.timeout_ms = timeout_ms;
     task.expected_config_revision = expected_config_revision;
@@ -251,8 +262,7 @@ HardwareWorker::enqueue_block_capture(
 HardwareResult<std::future<HardwareResult<CapturedBlockMetadata>>>
 HardwareWorker::enqueue_preview_capture(
     CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
-    std::uint32_t timeout_ms, std::uint64_t stream_id,
-    std::optional<std::chrono::steady_clock::time_point> not_after) {
+    std::uint32_t timeout_ms, std::uint64_t stream_id) {
   if (num_samples.has_value() &&
       (*num_samples == 0 || *num_samples > kMaxPreviewSamples)) {
     return std::unexpected(
@@ -278,11 +288,10 @@ HardwareWorker::enqueue_preview_capture(
   }
 
   PreviewCaptureTask task;
-  task.target = target;
+  task.target = std::move(target);
   task.num_samples = num_samples;
   task.timeout_ms = timeout_ms;
   task.stream_id = stream_id;
-  task.not_after = not_after;
   auto future = task.promise.get_future();
   queue_.emplace_back(std::move(task));
   queue_cv_.notify_one();
@@ -303,8 +312,9 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_block_capture(
     CaptureBufferTarget target,
     std::optional<AcquisitionConfig> config_override, std::uint32_t timeout_ms,
     std::optional<std::uint64_t> expected_config_revision) {
-  auto fut = enqueue_block_capture(target, std::move(config_override),
-                                   timeout_ms, expected_config_revision);
+  auto fut =
+      enqueue_block_capture(std::move(target), std::move(config_override),
+                            timeout_ms, expected_config_revision);
   if (!fut.has_value()) {
     return std::unexpected(std::move(fut.error()));
   }
@@ -313,10 +323,9 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_block_capture(
 
 HardwareResult<CapturedBlockMetadata> HardwareWorker::execute_preview_capture(
     CaptureBufferTarget target, std::optional<std::uint64_t> num_samples,
-    std::uint32_t timeout_ms, std::uint64_t stream_id,
-    std::optional<std::chrono::steady_clock::time_point> not_after) {
-  auto fut = enqueue_preview_capture(target, num_samples, timeout_ms, stream_id,
-                                     not_after);
+    std::uint32_t timeout_ms, std::uint64_t stream_id) {
+  auto fut = enqueue_preview_capture(std::move(target), num_samples, timeout_ms,
+                                     stream_id);
   if (!fut.has_value()) {
     return std::unexpected(std::move(fut.error()));
   }
@@ -355,12 +364,10 @@ HardwareResult<void> HardwareWorker::release_hardware() {
     ReleaseTask task;
     future = task.promise.get_future();
     queue_.emplace_front(std::move(task));
+    // ReleaseHardware must not wait for a long trigger timeout. Under the lock,
+    // so that it cannot hit a capture that starts afterwards.
+    request_abort_active_capture();
   }
-
-  // Interrupt any active capture immediately under watchdog_mutex_ so
-  // ReleaseHardware does not wait for a long trigger timeout or race with
-  // driver_->close().
-  request_abort_active_capture();
   queue_cv_.notify_one();
   return future.get();
 }
@@ -472,23 +479,24 @@ HardwareResult<WorkerStartResult> HardwareWorker::open_and_configure_driver(
 
   auto caps_res = driver_->query_capabilities();
   if (!caps_res.has_value()) {
-    std::scoped_lock wd_lock(watchdog_mutex_);
     discard_close_result(driver_->close());
     return std::unexpected(std::move(caps_res.error()));
   }
 
   DeviceCapabilities caps = std::move(*caps_res);
-  caps.auto_trigger_ms_max =
-      std::min(caps.auto_trigger_ms_max, kMaxAutoTriggerMs);
   std::optional<HardwareError> profile_error;
-  if (!caps.profile_matched && !config_.profiles_dir.empty()) {
-    auto found =
-        find_device_profile_for_variant(config_.profiles_dir, caps.variant);
-    if (found.has_value()) {
-      caps = intersect_capabilities(caps, *found);
-    } else {
-      profile_error = std::move(found.error());
+  if (!caps.profile_matched) {
+    std::optional<DeviceProfileData> profile;
+    if (!config_.profiles_dir.empty()) {
+      auto found =
+          find_device_profile_for_variant(config_.profiles_dir, caps.variant);
+      if (found.has_value()) {
+        profile = *std::move(found);
+      } else {
+        profile_error = std::move(found.error());
+      }
     }
+    caps = intersect_capabilities(caps, profile);
   }
 
   auto apply_validated =
@@ -504,7 +512,6 @@ HardwareResult<WorkerStartResult> HardwareWorker::open_and_configure_driver(
   if (!apply_res.has_value()) {
     auto fallback = apply_validated(default_acquisition_config());
     if (!fallback.has_value()) {
-      std::scoped_lock wd_lock(watchdog_mutex_);
       discard_close_result(driver_->close());
       return std::unexpected(std::move(apply_res.error()));
     }
@@ -548,19 +555,8 @@ HardwareResult<void> HardwareWorker::configure_for_capture(
 
 HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
     const CaptureBufferTarget& target, std::uint32_t timeout_ms,
-    const std::stop_token& worker_stop_token,
     const PreviewCaptureTask* preview) {
   std::stop_source capture_stop;
-  std::stop_callback worker_stop_cb(worker_stop_token, [this, &capture_stop]() {
-    std::scoped_lock lock(watchdog_mutex_);
-    if (active_capture_stop_ == &capture_stop) {
-      capture_stop.request_stop();
-      if (driver_) {
-        driver_->abort_capture();
-      }
-    }
-  });
-
   const auto start_time = config_.clock_now();
   const auto deadline = start_time + std::chrono::milliseconds(timeout_ms);
   const HardwareState active_state =
@@ -569,8 +565,7 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
   {
     std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
     preview_preempted_ = false;
-    if (stopping_ || worker_stop_token.stop_requested() ||
-        pending_release_requests_ > 0 || released_) {
+    if (stopping_ || pending_release_requests_ > 0 || released_) {
       return std::unexpected(
           make_worker_error(HardwareErrorCode::CaptureAborted,
                             "Hardware capture aborted before arming"));
@@ -592,8 +587,10 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
           make_worker_error(HardwareErrorCode::CaptureAborted,
                             "Preview made way for queued work"));
     }
-    watchdog_armed_ = true;
     watchdog_fired_ = false;
+    abort_requested_ = false;
+    driver_abort_called_ = false;
+    ++capture_number_;
     active_capture_is_preview_ = preview != nullptr;
     active_preview_stream_ = preview != nullptr ? preview->stream_id : 0;
     watchdog_deadline_ = deadline;
@@ -603,7 +600,7 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
   if (state_changed) {
     notify_state_change(active_state);
   }
-  watchdog_cv_.notify_one();
+  watchdog_cv_.notify_all();
 
   HardwareResult<CapturedBlockMetadata> result =
       capture_stop.stop_requested()
@@ -615,14 +612,14 @@ HardwareResult<CapturedBlockMetadata> HardwareWorker::run_capture_with_watchdog(
 
   bool fired = false;
   {
-    std::scoped_lock lock(watchdog_mutex_);
+    std::unique_lock lock(watchdog_mutex_);
+    // An abort that is still running would hit whatever comes next.
+    watchdog_cv_.wait(lock, [this]() { return !driver_abort_running_; });
     fired = watchdog_fired_;
-    watchdog_armed_ = false;
     active_capture_is_preview_ = false;
     active_preview_stream_ = 0;
     active_capture_stop_ = nullptr;
   }
-  watchdog_cv_.notify_all();
 
   if (fired && !result.has_value() &&
       result.error().code == HardwareErrorCode::CaptureAborted) {
@@ -733,7 +730,7 @@ void HardwareWorker::handle_block_capture_task(
   }
 
   auto capture_res = run_capture_with_watchdog(task.target, task.timeout_ms,
-                                               stop_token, /*preview=*/nullptr);
+                                               /*preview=*/nullptr);
 
   return_to_resting_state();
 
@@ -768,14 +765,6 @@ void HardwareWorker::handle_preview_capture_task(
     return;
   }
 
-  if (task.not_after.has_value() &&
-      std::chrono::steady_clock::now() >= *task.not_after) {
-    task.promise.set_value(std::unexpected(
-        make_worker_error(HardwareErrorCode::CaptureAborted,
-                          "Preview expired while hardware was busy")));
-    return;
-  }
-
   std::optional<AcquisitionConfig> preview_cfg;
   if (task.num_samples.has_value() &&
       *task.num_samples != worker_active_config_.num_samples) {
@@ -794,8 +783,7 @@ void HardwareWorker::handle_preview_capture_task(
   if (worker_active_config_.trigger.mode == TriggerMode::Auto) {
     wait_ms += worker_active_config_.trigger.auto_trigger_ms;
   }
-  auto capture_res =
-      run_capture_with_watchdog(task.target, wait_ms, stop_token, &task);
+  auto capture_res = run_capture_with_watchdog(task.target, wait_ms, &task);
   {
     std::scoped_lock lock(queue_mutex_, watchdog_mutex_);
     // A preview that waits for its trigger, or made way for newer work, is
@@ -804,10 +792,14 @@ void HardwareWorker::handle_preview_capture_task(
         !stream_ended_locked(task.stream_id) &&
         (capture_res.has_value() || preview_preempted_ ||
          capture_res.error().code == HardwareErrorCode::CaptureTimeout);
-    previewing_stream_ = task.stream_id;
-    previewing_until_ = running
-                            ? std::chrono::steady_clock::now() + kPreviewLinger
-                            : std::chrono::steady_clock::time_point{};
+    previewing_stream_ = std::max(previewing_stream_, task.stream_id);
+    if (running) {
+      previewing_until_ = std::chrono::steady_clock::now() + kPreviewLinger;
+    } else if (task.stream_id == previewing_stream_ ||
+               stream_ended_locked(previewing_stream_)) {
+      // A single or old preview does not end the state of a newer live view.
+      previewing_until_ = {};
+    }
   }
 
   return_to_resting_state();
@@ -823,11 +815,8 @@ void HardwareWorker::handle_preview_capture_task(
 
 void HardwareWorker::handle_release_task(ReleaseTask& task) {
   HardwareResult<void> close_res;
-  {
-    std::scoped_lock wd_lock(watchdog_mutex_);
-    if (driver_->is_open()) {
-      close_res = driver_->close();
-    }
+  if (driver_->is_open()) {
+    close_res = driver_->close();
   }
   if (!close_res.has_value()) {
     {
@@ -959,49 +948,46 @@ void HardwareWorker::worker_loop(const std::stop_token& stop_token) {
     }
   }
 
-  // Close driver strictly on the single-owner worker thread before exit,
-  // serialized under watchdog_mutex_ against any concurrent abort_capture().
-  {
-    std::scoped_lock wd_lock(watchdog_mutex_);
-    if (driver_ && driver_->is_open()) {
-      discard_close_result(driver_->close());
-    }
+  // On this thread no capture is running here, so no abort_capture() is either.
+  if (driver_ && driver_->is_open()) {
+    discard_close_result(driver_->close());
   }
   fail_pending_tasks(HardwareErrorCode::CaptureAborted,
                      "HardwareWorker shut down before task could execute");
 }
 
-void HardwareWorker::watchdog_loop(const std::stop_token& stop_token) {
-  const auto poll_step =
-      custom_clock_provided_ ? kCustomClockPollStep : kSteadyClockPollStep;
-  const auto idle_tick =
-      custom_clock_provided_ ? kCustomClockIdleTick : kSteadyClockIdleTick;
+std::chrono::milliseconds HardwareWorker::watchdog_sleep_locked() const {
+  if (active_capture_stop_ == nullptr) {
+    return custom_clock_provided_ ? kCustomClockIdleTick : kSteadyClockIdleTick;
+  }
+  if (abort_requested_) {
+    return kDriverAbortRepeat;
+  }
+  const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+      watchdog_deadline_ - config_.clock_now());
+  return std::clamp(
+      remaining, std::chrono::milliseconds{1},
+      custom_clock_provided_ ? kCustomClockPollStep : kSteadyClockPollStep);
+}
 
+void HardwareWorker::watchdog_loop(const std::stop_token& stop_token) {
   while (!stop_token.stop_requested()) {
     {
       std::unique_lock lock(watchdog_mutex_);
-      if (!watchdog_armed_) {
-        watchdog_cv_.wait_for(lock, stop_token, idle_tick,
-                              [this]() { return watchdog_armed_; });
-        if (stop_token.stop_requested()) {
-          break;
-        }
-      }
-
-      if (watchdog_armed_) {
-        const auto now = config_.clock_now();
-        if (now >= watchdog_deadline_) {
+      const std::uint64_t known_capture = capture_number_;
+      watchdog_cv_.wait_for(
+          lock, stop_token, watchdog_sleep_locked(), [this, known_capture]() {
+            return capture_number_ != known_capture ||
+                   (active_capture_stop_ != nullptr && abort_requested_ &&
+                    !driver_abort_called_);
+          });
+      if (active_capture_stop_ != nullptr) {
+        if (!abort_requested_ && config_.clock_now() >= watchdog_deadline_) {
           watchdog_fired_ = true;
-          watchdog_armed_ = false;
           abort_active_capture_locked();
-        } else {
-          const auto remaining =
-              std::chrono::duration_cast<std::chrono::milliseconds>(
-                  watchdog_deadline_ - now);
-          const auto sleep_dur = std::max(std::chrono::milliseconds{1},
-                                          std::min(remaining, poll_step));
-          watchdog_cv_.wait_for(lock, stop_token, sleep_dur,
-                                [this]() { return !watchdog_armed_; });
+        }
+        if (abort_requested_) {
+          call_driver_abort(lock);
         }
       }
     }

@@ -47,12 +47,13 @@ struct ReplyContext {
   bool has_token = false;
 };
 
-// The request as ApiDispatcher takes it. It never sees HEAD.
+// The request as ApiDispatcher takes it. It never sees HEAD, and takes the
+// correlation ID of the reply, which the log uses as well.
 [[nodiscard]] inline HttpRequest build_api_request(
     const boost::beast::http::request<boost::beast::http::string_body>& req,
-    RequestChannel channel, std::string remote_ip) {
-  HttpRequest out =
-      build_dispatcher_request(req, channel, std::move(remote_ip));
+    const ReplyContext& reply, RequestChannel channel, std::string remote_ip) {
+  HttpRequest out = build_dispatcher_request(req, channel, std::move(remote_ip),
+                                             reply.correlation_id);
   if (req.method() == boost::beast::http::verb::head) {
     out.method = "GET";
   }

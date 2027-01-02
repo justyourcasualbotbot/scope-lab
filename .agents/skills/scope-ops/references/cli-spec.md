@@ -21,7 +21,7 @@
 
 `capture` and `analyze` send `"source": "agent"`. In `captures`, `temporary: true` means the capture is only in memory: `export` it to keep it.
 
-Every command: `--unix PATH`, `--url URL`, `--profile NAME`, `--token TOKEN`, `--token-file FILE`, `--ca-cert FILE`, `--pretty`.
+Every command: `--unix PATH`, `--url URL`, `--profile NAME`, `--token TOKEN`, `--token-file FILE`, `--ca-cert FILE`, `--pretty`. Nothing after `--` is an option.
 
 ## Settings for `--set`
 

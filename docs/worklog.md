@@ -916,3 +916,16 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Log:** refused requests get one line each, without bodies, tokens or queries.
 - **Checks:** 263 tests in `debug`, `dev-asan` and `dev-tsan`; 489 UI unit tests; 192 browser tests, 2 skipped.
 - **Not tested:** a real oscilloscope, a power cut during a write, a full disk.
+
+---
+
+## Tasks `4.0.5`–`4.0.7` — Profiles in the Page and Review Findings (`2027-01-02`)
+
+- **`4.0.5` Page:** the group **Profile** in HW Config as the lead approved it: choose, **Save as new**, **Save changes**, **Delete**. In a closed list the arrow keys only open it, because choosing loads a profile into the oscilloscope. A refused setting is marked by `field_path`; the search with extra dry runs is gone.
+- **`4.0.6` Aborts and memory** (protected `hardware` and `acquisition`): only the watchdog thread calls `abort_capture()`, without locks and again every 5 ms until the capture has returned. Before, an abort just before arming could get lost with a real driver, and the capture would have waited without end. The memory of a capture stays taken until the driver is done with it, also when `acquisition` has given up.
+- **`4.0.7` Daemon:** answer and log carry the same correlation ID; `scoped` goes on when the reader of its log goes away; a profile that is not on disk is never reported as saved; a change that came too late is `504`, not `503`; `scope-cli` takes `--` as the end of the options.
+- **Protected files changed in `4.0.6`:** `hardware_types.h` (also ±10 V as default of a single channel), `hardware_worker.{h,cpp}`, `ioscilloscope.h`, `device_profile.cpp`, `hardware_system.cpp`, `acquisition_system.{h,cpp}`.
+- **Independent reviews** (Neon) of `4.0.1`–`4.0.4` and `4.0.6`: no blocker for the simulator, two for a real driver, both fixed in `4.0.6`. Not taken: a limit for waiting profile requests, dangling symlinks, the limit of 100 profiles when loading a file.
+- **Browser speed test:** dragging the inspector's edge in Firefox gives 34 to 56 pictures per second, the version from Phase 3 as well (30 recordings each). The limit was 45 for a single recording; now it is 40, and a slow recording is repeated once.
+- **Known limits:** a driver that ignores aborts for good keeps `scoped` from stopping. After a single capture that waited longer than 135 s the live view can need up to a minute.
+- **Checks:** 280 tests in `debug`, `dev-asan` and `dev-tsan`, 276 in `minimal`; 504 UI unit tests; browser tests in Chromium and Firefox, 2 skipped (touch in Firefox); JS bundle 106 of 250 KB.

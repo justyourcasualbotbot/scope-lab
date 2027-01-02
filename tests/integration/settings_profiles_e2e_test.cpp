@@ -10,11 +10,13 @@
 #include <boost/beast/websocket.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -27,10 +29,12 @@
 namespace {
 
 using scope_lab::test_support::check_schema;
+using scope_lab::test_support::Child;
 using scope_lab::test_support::cli;
 using scope_lab::test_support::Daemon;
 using scope_lab::test_support::EnvMap;
 using scope_lab::test_support::http;
+using scope_lab::test_support::http_unix;
 using scope_lab::test_support::HttpReply;
 using scope_lab::test_support::InstalledConfig;
 using scope_lab::test_support::json;
@@ -241,6 +245,7 @@ TEST_CASE("The settings profile routes refuse what they should",
       CAPTURE(action, holder);
       const auto locked = change(daemon, action, body);
       CHECK(locked.failed(409) == "ManualLockActive");
+      CHECK(json::parse(locked.body).at("source") == "hardware.lease_lock");
       CHECK(locked.body.contains("scope-cli lock release-admin"));
     }
   }
@@ -328,6 +333,7 @@ TEST_CASE("The log names refused requests by their ID and keeps secrets",
   installed.set("transport", "max_request_body_bytes", 2048);
   const EnvMap env{{"SCOPED_API_TOKEN", "the-token"}};
   Daemon daemon(installed, env);
+  const auto begin = std::chrono::steady_clock::now();
   const auto id = [](const std::string& value) {
     return "X-Correlation-Id: " + value + "\r\n";
   };
@@ -359,11 +365,16 @@ TEST_CASE("The log names refused requests by their ID and keeps secrets",
   CHECK(http(daemon, "GET", "/api/v1/status", "", token + id("fine")).status ==
         200);
   // The same limit for the Unix socket.
-  for (int i = 0; i < 20; ++i) {
-    CHECK(cli({"captures", "none"},
-              {{"SCOPED_UNIX", installed.socket().string()}})
-              .exit_code == 1);
+  CHECK(
+      cli({"captures", "none"}, {{"SCOPED_UNIX", installed.socket().string()}})
+          .exit_code == 1);
+  for (int i = 0; i < 19; ++i) {
+    CHECK(
+        http_unix(installed.socket(), "GET", "/api/v1/captures/none").status ==
+        404);
   }
+  const bool within_one_window =
+      std::chrono::steady_clock::now() - begin < std::chrono::seconds(10);
   CHECK(daemon.stop() == 0);
 
   const auto& log = daemon.log();
@@ -374,14 +385,75 @@ TEST_CASE("The log names refused requests by their ID and keeps secrets",
         "refused PUT /api/v1/config: 400 BadRequest (body)\n",
         "refused POST /api/v1/capture: 400 BadRequest (large)\n",
         "refused GET /ws/stream: 401 InvalidWsTicket (socket)\n",
-        "refused GET /api/v1/captures/none: 404 CaptureNotFound (cli-",
-        "[transport] 5 more refused requests are not shown\n"}) {
+        "refused GET /api/v1/captures/none: 404 CaptureNotFound (cli-"}) {
     CAPTURE(line);
     CHECK(log.contains(line));
+  }
+  // Every one of the 25 is shown or counted, however long they took.
+  int shown = 0;
+  int counted = 0;
+  std::istringstream lines(log);
+  for (std::string line; std::getline(lines, line);) {
+    constexpr std::string_view kTag = "[transport] ";
+    if (line.contains(" more refused requests are not shown")) {
+      counted += std::stoi(line.substr(kTag.size()));
+    } else if (line.starts_with("[transport] refused ")) {
+      ++shown;
+    }
+  }
+  CHECK(shown + counted == 25);
+  if (within_one_window) {
+    CHECK(shown == 20);
   }
   for (const std::string_view absent :
        {"hunter2", "the-token", "no-token", "fine"}) {
     CAPTURE(absent);
     CHECK(!log.contains(absent));
   }
+}
+
+TEST_CASE("Answer, header and log name a request by the same ID",
+          "[e2e][log]") {
+  const InstalledConfig installed;
+  Daemon daemon(installed);
+  std::vector<std::string> ids;
+  for (const std::string header : {"", "X-Correlation-Id: not valid\r\n"}) {
+    for (const auto& reply :
+         {http(daemon, "GET", "/api/v1/nope", "", header),
+          http_unix(installed.socket(), "GET", "/api/v1/nope", header)}) {
+      const std::string id = json::parse(reply.body).at("correlation_id");
+      CAPTURE(id, reply.head);
+      CHECK((reply.head + "\r\n").contains("X-Correlation-Id: " + id + "\r\n"));
+      ids.push_back(id);
+    }
+  }
+  CHECK(daemon.stop() == 0);
+  CAPTURE(daemon.log());
+  for (const auto& id : ids) {
+    CAPTURE(id);
+    CHECK(daemon.log().contains("404 NotFound (" + id + ")\n"));
+  }
+}
+
+TEST_CASE("scoped works on when nobody reads its output", "[e2e][log]") {
+  const InstalledConfig installed;
+  // Gives scoped something to report before it is ready.
+  const auto file = installed.root() / "var/settings_profiles.json";
+  std::filesystem::create_directories(file.parent_path());
+  std::ofstream(file) << "{ broken";
+  Child daemon({SCOPED_BINARY, "--driver", "mock", "--config",
+                installed.config_dir().string()},
+               {{"PORTMAP_HOME", (installed.root() / "portmap").string()}},
+               /*readers=*/false);
+  const EnvMap env{{"SCOPED_UNIX", installed.socket().string()}};
+  // CTest ends a wait that never does.
+  while (!daemon.exited() && cli({"status"}, env).exit_code != 0) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  REQUIRE(!daemon.exited());
+  CHECK(std::filesystem::exists(file.string() + ".broken-1"));
+  CHECK(cli({"captures", "none"}, env).failed(1) == "CaptureNotFound");
+  CHECK(cli({"status"}, env).exit_code == 0);
+  daemon.signal(SIGTERM);
+  CHECK(daemon.wait() == 0);
 }

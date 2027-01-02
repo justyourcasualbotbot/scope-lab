@@ -585,6 +585,8 @@
 | `4.0.3` | Backlog 34: banners between the readings and the plot | `ui/` |
 | `4.0.4` | Backlog 31: log refused requests. Backlog 32: settings profiles in `scoped` and `scope-cli` | `config`, `transport`, `app`, `cli/`, `schemas/` |
 | `4.0.5` | Profiles in HW Config; the page uses the new limits and `field_path` | `ui/` |
+| `4.0.6` | Review of `4.0.1`–`4.0.2`: an abort is never lost, and the memory of a capture stays taken until the driver is done | `hardware`, `acquisition` |
+| `4.0.7` | Review of `4.0.4`: one correlation ID per request, a log without a reader, profiles and the disk | `config`, `transport`, `app`, `cli/` |
 
 ## Stage 4.1 — Opt-In `PicoDriver`, Hardware Setup Guide & Host-Native HIL
 
@@ -794,7 +796,7 @@ Line savings are estimates from reading the code.
 
 16. ~~**Static UI serving**~~ — **Resolved (`2026-12-26`):** A missing file below `/assets/` is `404`. Hashed assets are sent as `immutable`, other UI files as `no-cache`, API responses stay `no-store`. `.woff2` is served as `font/woff2`.
 17. ~~**Oversized uploads can drop the connection**~~ — **Resolved (`2026-12-27`):** After refusing a request the server reads the rest away (up to 16 MiB or 2 s) before closing, so the `400` arrives. Larger or slower uploads can still see a reset.
-18. **Capture buffer lifetime** — `CaptureBufferTarget` holds raw spans. After a bus timeout the driver could still write to a slab that was already released. Found by reading; not reproduced. **Trigger:** Before `PicoDriver` (Task `4.1.1`).
+18. ~~**Capture buffer lifetime**~~ — **Resolved (`2027-01-02`):** Each capture request carries an owner that keeps its memory taken until the driver has returned (`CaptureBufferTarget::owner`).
 19. ~~**Error code derived from message text**~~ — **Resolved (`2026-12-25`):** `translate_hardware_error()` no longer reads the message. `AcquisitionSystem` validates `timeout_ms` itself, and the hardware code stays in `upstream_code`.
 
 **From the Stage `2.1` Gate 4A report**

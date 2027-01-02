@@ -290,6 +290,9 @@ TEST_CASE("Bad command lines exit 2 with a JSON error", "[cli][args]") {
            {"status", "--pretty=1"},
            {"status", "--unix"},
            {"status", "--unix", "--pretty"},
+           {"status", "--unix", "--", "/x"},
+           {"status", "--", "--version"},
+           {"--"},
            {"status", "--unix=/x", "--unix=/y"},
            {"cancel"},
            {"captures", ""},
@@ -371,8 +374,7 @@ TEST_CASE("An unreachable daemon exits 3", "[cli][args]") {
   CHECK(res.err.contains("none.sock"));
 }
 
-TEST_CASE("Captures and analyses are labelled as made by an agent",
-          "[cli][source]") {
+TEST_CASE("Commands send what was given on the command line", "[cli][source]") {
   const Home home;
   const std::string path = home.path("server.sock");
   boost::asio::io_context io;
@@ -380,7 +382,7 @@ TEST_CASE("Captures and analyses are labelled as made by an agent",
 
   // The body of the one request a command sends.
   const auto sent_by = [&](std::vector<std::string> args) {
-    args.insert(args.end(), {"--unix", path});
+    args.insert(args.begin(), {"--unix", path});
     nlohmann::json body;
     std::jthread peer([&]() {
       boost::asio::local::stream_protocol::socket socket(io);
@@ -399,6 +401,15 @@ TEST_CASE("Captures and analyses are labelled as made by an agent",
     return body;
   };
 
+  // Captures and analyses are labelled as made by an agent.
   CHECK(sent_by({"capture"}).at("source") == "agent");
   CHECK(sent_by({"analyze", "cap-1", "--plugin", "p"}).at("source") == "agent");
+
+  // Nothing after "--" is an option.
+  for (const std::string id :
+       {"--help", "-h", "--pretty", "--holder-id", "--"}) {
+    CAPTURE(id);
+    const auto body = sent_by({"cancel", "--holder-id", "me", "--", id});
+    CHECK(body == nlohmann::json{{"request_id", id}, {"holder_id", "me"}});
+  }
 }

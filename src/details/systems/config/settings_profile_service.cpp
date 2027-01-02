@@ -12,6 +12,8 @@
 #include <utility>
 #include <variant>
 
+#include "details/common/printable_text.h"
+
 namespace ws::systems::config::detail {
 
 namespace {
@@ -19,7 +21,8 @@ namespace {
 namespace hw = ws::systems::hardware;
 using std::chrono::steady_clock;
 
-constexpr std::chrono::milliseconds kHardwareReplyMargin{250};
+// How long a driver that started in time may take.
+constexpr std::chrono::milliseconds kHardwareReplyMargin{2000};
 constexpr std::chrono::milliseconds kStatusTimeout{2000};
 constexpr std::chrono::milliseconds kRestoreTimeout{5000};
 constexpr std::size_t kQueueCapacity = 16;
@@ -33,6 +36,13 @@ constexpr std::size_t kQueueCapacity = 16;
   return std::unexpected(SettingsProfileFailure(
       ws::make_error(SettingsProfileErrorCode::SettingsProfileNotSaved,
                      std::move(message), std::string("config"))));
+}
+
+[[nodiscard]] std::unexpected<SettingsProfileFailure> too_late() {
+  return std::unexpected(SettingsProfileFailure(
+      ws::make_error(ws::BusErrorCode::Timeout,
+                     std::string("Waited too long for another change"),
+                     std::string("config"))));
 }
 
 [[nodiscard]] std::string describe(const SettingsProfileFailure& failure) {
@@ -140,18 +150,21 @@ void SettingsProfileService::restore_active() {
   if (applied.has_value()) {
     return;
   }
-  // A driver that failed half-way may have kept some of the settings. This
-  // also ends the error state that the refusal left behind.
-  if (std::holds_alternative<hw::HardwareError>(applied.error())) {
-    (void)apply({.config = hw::default_acquisition_config(),
-                 .not_after = steady_clock::now() + kRestoreTimeout})
-        .has_value();
-  }
+  // A driver that failed half-way may have kept some of the settings, and one
+  // that did not answer in time may still have applied all of them. This also
+  // ends the error state that a refusal left behind.
+  const auto fallback =
+      apply({.config = hw::default_acquisition_config(),
+             .not_after = steady_clock::now() + kRestoreTimeout});
   store_.fall_back_to_default();
   publish_list();
   report("The oscilloscope did not accept the settings profile '" +
          active->name +
          "', so Default is active: " + describe(applied.error()));
+  if (!fallback.has_value()) {
+    report("The oscilloscope did not accept the settings of Default either: " +
+           describe(fallback.error()));
+  }
 }
 
 std::optional<std::string> SettingsProfileService::problem() const {
@@ -173,11 +186,15 @@ SettingsProfileResult SettingsProfileService::use(
     return std::unexpected(std::move(applied.error()));
   }
   if (const auto stored = store_.activate(profile->name); !stored.has_value()) {
-    return not_saved("The settings of '" + profile->name +
-                     "' are active now, but '" + store_.list().active +
-                     "' stays the active profile, because the change could not "
-                     "be saved on disk: " +
-                     stored.error());
+    const auto& active = store_.list().active;
+    return not_saved(
+        "The settings of '" + profile->name + "' are active now, but " +
+        (active == profile->name
+             ? "the profiles could not be saved on disk: "
+             : "'" + active +
+                   "' stays the active profile, because the change could not "
+                   "be saved on disk: ") +
+        stored.error());
   }
   return finish(*std::move(applied), correlation_id);
 }
@@ -220,7 +237,7 @@ SettingsProfileResult SettingsProfileService::remove(
   auto active = was_active ? apply({.config = hw::default_acquisition_config(),
                                     .holder_id = req.holder_id,
                                     .not_after = req.not_after})
-                           : check_lock(req.holder_id);
+                           : check_lock(req.holder_id, req.not_after);
   if (!active.has_value()) {
     return std::unexpected(std::move(active.error()));
   }
@@ -236,15 +253,11 @@ SettingsProfileResult SettingsProfileService::remove(
 
 SettingsProfileService::AppliedResult SettingsProfileService::apply(
     hw::ApplyHardwareConfig command) const {
-  // The hardware drops the command itself at not_after; its answer needs a
-  // moment more.
+  const Deadline not_after = command.not_after.value_or(steady_clock::now());
   const auto wait = std::chrono::ceil<std::chrono::milliseconds>(
-      command.not_after.value_or(steady_clock::now()) - steady_clock::now());
+      not_after - steady_clock::now());
   if (wait.count() <= 0) {
-    return std::unexpected(SettingsProfileFailure(
-        ws::make_error(ws::BusErrorCode::Timeout,
-                       std::string("Waited too long for another change"),
-                       std::string("config"))));
+    return too_late();
   }
   auto reply =
       bus_.send_request<hw::HardwareResult<hw::HardwareConfigOperationResult>>(
@@ -253,13 +266,20 @@ SettingsProfileService::AppliedResult SettingsProfileService::apply(
     return std::unexpected(SettingsProfileFailure(std::move(reply.error())));
   }
   if (!reply->has_value()) {
+    if (reply->error().code == hw::HardwareErrorCode::QueueFull &&
+        steady_clock::now() >= not_after) {
+      return too_late();
+    }
     return std::unexpected(SettingsProfileFailure(std::move(reply->error())));
   }
   return **std::move(reply);
 }
 
 SettingsProfileService::AppliedResult SettingsProfileService::check_lock(
-    const Holder& holder_id) const {
+    const Holder& holder_id, Deadline not_after) const {
+  if (steady_clock::now() >= not_after) {
+    return too_late();
+  }
   auto status = bus_.send_request<hw::HardwareStatusSnapshot>(
       hw::GetHardwareStatus{}, from_config(), kStatusTimeout);
   if (!status.has_value()) {
@@ -273,14 +293,22 @@ SettingsProfileService::AppliedResult SettingsProfileService::check_lock(
               status->lease.holder_id.value_or("unknown") +
               "'. Wait, or ask the holder to end it. Only an administrator "
               "may take it away: 'scope-cli lock release-admin'",
-          std::string("hardware"))));
+          std::string("hardware.lease_lock"))));  // As from the hardware.
     }
     // A change by the holder extends the lock, here as with every other one.
-    (void)bus_
-        .send_request<hw::HardwareResult<hw::LeaseOperationResult>>(
+    auto renewed =
+        bus_.send_request<hw::HardwareResult<hw::LeaseOperationResult>>(
             hw::AcquireLease{.holder_id = *holder_id, .renew_only = true},
-            from_config(), kStatusTimeout)
-        .has_value();
+            from_config(), kStatusTimeout);
+    if (!renewed.has_value()) {
+      return std::unexpected(
+          SettingsProfileFailure(std::move(renewed.error())));
+    }
+    // The lock changed hands or ended after the look at it.
+    if (!renewed->has_value()) {
+      return std::unexpected(
+          SettingsProfileFailure(std::move(renewed->error())));
+    }
   }
   return hw::HardwareConfigOperationResult{
       .config_revision = status->config_revision,
@@ -313,7 +341,9 @@ void SettingsProfileService::publish_list() {
   view_ = store_.list();
 }
 
-void SettingsProfileService::report(std::string problem) {
+void SettingsProfileService::report(std::string_view text) {
+  // Parts of it can come from a damaged file.
+  std::string problem = ws::details::common::printable_text(text);
   std::cerr << "[config] " + problem + "\n";
   std::scoped_lock lock(view_mutex_);
   // A refused profile does not hide that the file was broken as well.

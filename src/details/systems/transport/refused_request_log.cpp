@@ -3,11 +3,14 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <mutex>
 #include <string>
 #include <string_view>
+
+#include "details/common/printable_text.h"
 
 namespace ws::details::transport {
 
@@ -19,13 +22,9 @@ constexpr std::size_t kMaxPathLength = 200;
 // Clients choose this text: no line breaks, no terminal codes, no flood.
 [[nodiscard]] std::string harmless(std::string_view text,
                                    std::size_t max_length) {
-  std::string out(text.substr(0, max_length));
-  for (char& ch : out) {
-    const auto byte = static_cast<unsigned char>(ch);
-    if (byte <= 0x20U || byte >= 0x7FU) {
-      ch = '?';
-    }
-  }
+  std::string out =
+      ws::details::common::printable_text(text.substr(0, max_length));
+  std::ranges::replace(out, ' ', '?');  // Blanks separate the parts of a line.
   if (text.size() > max_length) {
     out += "...";
   }
@@ -94,9 +93,9 @@ void RefusedRequestLog::report_left_out_locked(Clock::time_point now) {
 
 bool RefusedRequestLog::write_to_stderr(std::string_view line) {
   // A pipe that poll() calls writable takes PIPE_BUF bytes without waiting,
-  // which is far more than one line.
+  // which is far more than one line. Without a reader it is writable, too.
   pollfd ready{.fd = STDERR_FILENO, .events = POLLOUT, .revents = 0};
-  return ::poll(&ready, 1, 0) == 1 && (ready.revents & POLLOUT) != 0 &&
+  return ::poll(&ready, 1, 0) == 1 && ready.revents == POLLOUT &&
          ::write(STDERR_FILENO, line.data(), line.size()) > 0;
 }
 

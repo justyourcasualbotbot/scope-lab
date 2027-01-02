@@ -197,19 +197,20 @@ TEST_CASE("Ending a live view ends its waiting preview and the state",
 
 TEST_CASE("The end of a live view leaves everything else alone",
           "[hardware][preview][abort]") {
-  Scope scope(no_trigger(TriggerMode::Normal));
   constexpr std::uint32_t kShortMs = 150;
 
   // A newer live view and a single preview run into their own timeout.
   for (const std::uint64_t stream_id : {2ULL, 0ULL}) {
     CAPTURE(stream_id);
+    Scope scope(no_trigger(TriggerMode::Normal));
     auto other = scope.preview(stream_id, kShortMs);
-    REQUIRE(other.wait_for(milliseconds{30}) == std::future_status::timeout);
+    REQUIRE(scope.reaches(HardwareState::Previewing, kSoon));
     scope.worker.end_preview_stream(1);
     check_ends_with(other, HardwareErrorCode::CaptureTimeout);
   }
 
   // So do a running and a queued block capture.
+  Scope scope(no_trigger(TriggerMode::Normal));
   auto running =
       scope.worker.enqueue_block_capture(scope.target, std::nullopt, kShortMs);
   auto queued =
@@ -222,20 +223,22 @@ TEST_CASE("The end of a live view leaves everything else alone",
   check_ends_with(*queued, HardwareErrorCode::CaptureTimeout);
 }
 
-TEST_CASE("A preview that was queued for too long never starts",
+TEST_CASE("Old live views and single previews leave a newer live view alone",
           "[hardware][preview]") {
-  Scope scope(no_trigger(TriggerMode::Normal));
-  constexpr std::uint32_t kShortMs = 150;
-  auto block =
-      scope.worker.enqueue_block_capture(scope.target, std::nullopt, kShortMs);
-  REQUIRE(block.has_value());
-  auto late = scope.worker.enqueue_preview_capture(
-      scope.target, std::nullopt, kShortMs, 1,
-      steady_clock::now() + milliseconds{20});
-  REQUIRE(late.has_value());
-  check_ends_with(*block, HardwareErrorCode::CaptureTimeout);
-  // One that had started would run into its timeout.
-  check_ends_with(*late, HardwareErrorCode::CaptureAborted);
+  Scope scope(default_acquisition_config());
+  REQUIRE(scope.preview(5, kLongMs).get().has_value());
+  REQUIRE(scope.preview(0, kLongMs).get().has_value());
+  scope.worker.end_preview_stream(4);
+  auto late = scope.preview(4, kLongMs);
+  check_ends_with(late, HardwareErrorCode::CaptureAborted);
+  CHECK(!scope.reaches(HardwareState::Idle, milliseconds{100}));
+  scope.worker.end_preview_stream(5);
+  CHECK(scope.reaches(HardwareState::Idle, milliseconds{1000}));
+
+  // After a restart no live view has ended yet.
+  scope.worker.stop();
+  REQUIRE(scope.worker.start(default_acquisition_config()).has_value());
+  CHECK(scope.preview(1, kLongMs).get().has_value());
 }
 
 TEST_CASE("Block captures survive live views that end at the same moment",

@@ -1,7 +1,12 @@
 #include "details/systems/transport/refused_request_log.h"
 
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstddef>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -99,4 +104,36 @@ TEST_CASE("A log that nobody reads loses lines and not time",
   out.log.refused(kRequest);
   REQUIRE(out.lines.size() == 2);
   CHECK(out.lines[0] == "[transport] 2 more refused requests are not shown\n");
+}
+
+TEST_CASE("A log whose reader is gone loses lines and not the daemon",
+          "[transport][log]") {
+  const int original = ::dup(STDERR_FILENO);
+  REQUIRE(original >= 0);
+  // Makes a new pipe stderr and returns its read end.
+  const auto new_stderr = [] {
+    std::array<int, 2> fds{};
+    REQUIRE(::pipe2(fds.data(), O_CLOEXEC) == 0);
+    REQUIRE(::dup2(fds[1], STDERR_FILENO) >= 0);
+    ::close(fds[1]);
+    return fds[0];
+  };
+  RefusedRequestLog log;
+  ::close(new_stderr());
+  log.refused(kRequest);  // SIGPIPE would end this process.
+  const int reader = new_stderr();
+  log.refused(kRequest);
+  REQUIRE(::dup2(original, STDERR_FILENO) >= 0);
+  ::close(original);
+
+  std::string text;
+  std::array<char, 512> chunk{};
+  for (ssize_t got = 0;
+       (got = ::read(reader, chunk.data(), chunk.size())) > 0;) {
+    text.append(chunk.data(), static_cast<std::size_t>(got));
+  }
+  ::close(reader);
+  CHECK(
+      text.starts_with("[transport] 1 more refused requests are not shown\n"
+                       "[transport] refused PUT "));
 }

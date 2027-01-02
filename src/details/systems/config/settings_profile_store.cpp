@@ -18,6 +18,7 @@
 #include "details/common/atomic_file.h"
 #include "details/common/hardware_config_json.h"
 #include "details/common/json_helpers.h"
+#include "details/common/printable_text.h"
 #include "details/common/string_helpers.h"
 
 namespace ws::systems::config::detail {
@@ -51,49 +52,6 @@ constexpr int kMaxFilesAside = 1000;
   return std::ranges::equal(a, b, {}, lower_ascii, lower_ascii);
 }
 
-// Reads one character off text. Nothing for bytes that are not valid UTF-8.
-[[nodiscard]] std::optional<std::uint32_t> next_code_point(
-    std::string_view& text) {
-  const auto byte = [&text](std::size_t i) {
-    return static_cast<std::uint32_t>(static_cast<unsigned char>(text[i]));
-  };
-  const std::uint32_t lead = byte(0);
-  std::size_t length = 0;
-  std::uint32_t value = 0;
-  std::uint32_t smallest = 0;
-  if (lead < 0x80U) {
-    length = 1;
-    value = lead;
-  } else if ((lead & 0xE0U) == 0xC0U) {
-    length = 2;
-    value = lead & 0x1FU;
-    smallest = 0x80U;
-  } else if ((lead & 0xF0U) == 0xE0U) {
-    length = 3;
-    value = lead & 0x0FU;
-    smallest = 0x800U;
-  } else if ((lead & 0xF8U) == 0xF0U) {
-    length = 4;
-    value = lead & 0x07U;
-    smallest = 0x10000U;
-  }
-  if (length == 0 || text.size() < length) {
-    return std::nullopt;
-  }
-  for (std::size_t i = 1; i < length; ++i) {
-    if ((byte(i) & 0xC0U) != 0x80U) {
-      return std::nullopt;
-    }
-    value = (value << 6U) | (byte(i) & 0x3FU);
-  }
-  const bool surrogate = value >= 0xD800U && value <= 0xDFFFU;
-  if (value < smallest || value > 0x10FFFFU || surrogate) {
-    return std::nullopt;
-  }
-  text.remove_prefix(length);
-  return value;
-}
-
 [[nodiscard]] SettingsProfileStoreResult<std::string> checked_name(
     std::string_view raw) {
   const std::string_view name = trim_ascii(raw);
@@ -106,11 +64,11 @@ constexpr int kMaxFilesAside = 1000;
   }
   std::size_t length = 0;
   for (std::string_view rest = name; !rest.empty(); ++length) {
-    const auto ch = next_code_point(rest);
+    const auto ch = ws::details::common::next_code_point(rest);
     if (!ch.has_value()) {
       return invalid("must be valid UTF-8");
     }
-    if (*ch < 0x20U || (*ch >= 0x7FU && *ch < 0xA0U)) {
+    if (ws::details::common::is_control_character(*ch)) {
       return invalid("must not contain control characters");
     }
   }
@@ -210,8 +168,7 @@ void sort_profiles(std::vector<SettingsProfile>& profiles) {
 
 }  // namespace
 
-SettingsProfileStore::SettingsProfileStore()
-    : list_(only_default()), stored_active_(list_.active) {}
+SettingsProfileStore::SettingsProfileStore() : list_(only_default()) {}
 
 void SettingsProfileStore::read_document(std::string_view text,
                                          std::vector<std::string>& problems) {
@@ -260,14 +217,13 @@ void SettingsProfileStore::read_document(std::string_view text,
     next.active = found->name;
   }
   list_ = std::move(next);
-  stored_active_ = list_.active;
 }
 
 std::vector<std::string> SettingsProfileStore::load(
     const std::filesystem::path& file) {
   file_ = file;
   list_ = only_default();
-  stored_active_ = list_.active;
+  on_disk_ = true;
   keep_file_ = false;
 
   std::error_code ec;
@@ -293,12 +249,15 @@ std::vector<std::string> SettingsProfileStore::load(
   }
   if (!aside.has_value() || ec) {
     keep_file_ = true;
+    on_disk_ = false;
     problems.emplace_back(
         "it could not be renamed, so changes cannot be saved");
     return problems;
   }
   problems.emplace_back("the old file is now " + aside->filename().string());
+  // Without a file the next start has only Default, too.
   if (list_.profiles.size() > 1U) {
+    on_disk_ = false;
     if (const auto written = commit(list_); !written.has_value()) {
       problems.emplace_back("the other profiles are not on disk: " +
                             written.error());
@@ -367,7 +326,7 @@ SettingsProfileStore::WriteResult SettingsProfileStore::commit(
     return std::unexpected(ec.message());
   }
   list_ = std::move(next);
-  stored_active_ = list_.active;
+  on_disk_ = true;
   return {};
 }
 
@@ -388,7 +347,7 @@ SettingsProfileStore::WriteResult SettingsProfileStore::save(
 
 SettingsProfileStore::WriteResult SettingsProfileStore::activate(
     const std::string& name) {
-  if (name == list_.active && name == stored_active_) {
+  if (name == list_.active && on_disk_) {
     return {};
   }
   SettingsProfileList next = list_;
@@ -410,6 +369,7 @@ SettingsProfileStore::WriteResult SettingsProfileStore::remove(
 
 void SettingsProfileStore::fall_back_to_default() {
   list_.active = std::string(kDefaultProfileName);
+  on_disk_ = false;
 }
 
 }  // namespace ws::systems::config::detail

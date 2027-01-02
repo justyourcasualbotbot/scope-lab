@@ -577,6 +577,12 @@ HttpResponse ApiDispatcher::handle_put_config(std::string_view query,
     return error_response(map_bus_error(bus_res.error(), "hardware"), corr_id);
   }
   if (!bus_res->has_value()) {
+    // Dropped as too late: the capture ended just before our own wait did.
+    if (bus_res->error().code == hw::HardwareErrorCode::QueueFull &&
+        std::chrono::steady_clock::now() >= not_after) {
+      return error_response(internal::busy_hardware_error("GET /api/v1/config"),
+                            corr_id);
+    }
     return error_response(map_hardware_error(bus_res->error()), corr_id);
   }
   return json_ok(build_update_hardware_config_response_json(**bus_res),

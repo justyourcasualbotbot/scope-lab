@@ -5,6 +5,7 @@
 ## How It Behaves
 
 - **Output:** one line of JSON. Add `--pretty` to read it yourself, or use `jq`.
+- **Names that begin with `--`:** put them after `--`, which ends the options: `scope-cli settings use -- --name`.
 - **Errors:** a JSON object on stderr with `code`, `message` and `correlation_id`. The [error catalog](../../api_projection.md#5-error-payload--catalog) explains the daemon's codes.
 - **Options** may be written `--name value` or `--name=value`.
 - **Times** are nanoseconds relative to the trigger. Negative times are before it.

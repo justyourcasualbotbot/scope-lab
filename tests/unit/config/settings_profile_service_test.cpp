@@ -13,11 +13,15 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <iostream>
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <semaphore>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -25,6 +29,7 @@
 #include <vector>
 
 #include "details/common/error_field_path.h"
+#include "details/common/hardware_config_json.h"
 #include "support/temp_dir.h"
 
 namespace {
@@ -47,7 +52,8 @@ using std::chrono::steady_clock;
       "num_samples");
 }
 
-// Keeps the last configuration and asks `gate` before it accepts one.
+// Keeps the last configuration and asks `gate` before it accepts one. The lock
+// is whatever the test says.
 class FakeHardware {
  public:
   using Gate = std::function<std::optional<hw::HardwareError>(
@@ -81,13 +87,50 @@ class FakeHardware {
               .warnings = {}};
         });
     REQUIRE(handle.has_value());
-    handle_ = *std::move(handle);
+    handles_.push_back(*std::move(handle));
+    auto status = bus.register_request_handler<hw::GetHardwareStatus>(
+        endpoint_, [this](const hw::GetHardwareStatus&) {
+          std::scoped_lock lock(mutex_);
+          hw::HardwareStatusSnapshot out;
+          out.config_revision = revision_;
+          out.active_config = config_;
+          if (holder_.has_value()) {
+            out.lease.mode = hw::ControlMode::Manual;
+            out.lease.holder_id = holder_;
+          }
+          return out;
+        });
+    REQUIRE(status.has_value());
+    handles_.push_back(*std::move(status));
+    auto renew = bus.register_request_handler<hw::AcquireLease>(
+        endpoint_,
+        [this](const hw::AcquireLease&)
+            -> hw::HardwareResult<hw::LeaseOperationResult> {
+          std::scoped_lock lock(mutex_);
+          if (renewal_error_.has_value()) {
+            return std::unexpected(*renewal_error_);
+          }
+          return hw::LeaseOperationResult{};
+        });
+    REQUIRE(renew.has_value());
+    handles_.push_back(*std::move(renew));
     REQUIRE(endpoint_->start_worker().has_value());
   }
 
   void set_gate(Gate gate) {
     std::scoped_lock lock(mutex_);
     gate_ = std::move(gate);
+  }
+  // renewal_error: how the hardware answers when the holder renews the lock.
+  void set_lock(std::optional<std::string> holder,
+                std::optional<hw::HardwareError> renewal_error = {}) {
+    std::scoped_lock lock(mutex_);
+    holder_ = std::move(holder);
+    renewal_error_ = std::move(renewal_error);
+  }
+  [[nodiscard]] std::uint64_t applied() {
+    std::scoped_lock lock(mutex_);
+    return revision_;
   }
   [[nodiscard]] hw::AcquisitionConfig config() {
     std::scoped_lock lock(mutex_);
@@ -99,8 +142,10 @@ class FakeHardware {
   Gate gate_;
   hw::AcquisitionConfig config_ = hw::default_acquisition_config();
   std::uint64_t revision_ = 0;
+  std::optional<std::string> holder_;
+  std::optional<hw::HardwareError> renewal_error_;
   std::shared_ptr<ws::Endpoint> endpoint_;
-  ws::RegistrationHandle handle_;
+  std::vector<ws::RegistrationHandle> handles_;
 };
 
 // A started ConfigSystem whose profile file lies in `dir`.
@@ -123,10 +168,11 @@ class Rig {
 
   template <typename Request>
   [[nodiscard]] cfg::SettingsProfileResult send(
-      Request request, milliseconds patience = milliseconds(5000)) {
-    request.not_after = steady_clock::now() + patience;
+      Request request, std::optional<steady_clock::time_point> not_after = {}) {
+    request.not_after =
+        not_after.value_or(steady_clock::now() + std::chrono::seconds(20));
     auto reply = bus.send_request<cfg::SettingsProfileResult>(
-        std::move(request), {}, milliseconds(20000));
+        std::move(request), {}, milliseconds(25000));
     if (!reply.has_value()) {
       return std::unexpected(cfg::SettingsProfileFailure(reply.error()));
     }
@@ -162,6 +208,17 @@ class Rig {
   return {.name = name, .holder_id = {}, .not_after = {}};
 }
 
+[[nodiscard]] cfg::DeleteSettingsProfile deletion(
+    const std::string& name, std::optional<std::string> holder = {}) {
+  return {.name = name, .holder_id = std::move(holder), .not_after = {}};
+}
+
+[[nodiscard]] bool timed_out(const cfg::SettingsProfileResult& result) {
+  const auto* error =
+      result.has_value() ? nullptr : std::get_if<ws::BusError>(&result.error());
+  return error != nullptr && error->code == ws::BusErrorCode::Timeout;
+}
+
 }  // namespace
 
 TEST_CASE("Waiting for the oscilloscope holds up only other profile changes",
@@ -173,11 +230,15 @@ TEST_CASE("Waiting for the oscilloscope holds up only other profile changes",
 
   std::binary_semaphore waiting{0};
   std::binary_semaphore go_on{0};
+  std::atomic<bool> released{false};
+  std::atomic<bool> overtaken{false};
   rig.hardware.set_gate(
       [&](const auto& req) -> std::optional<hw::HardwareError> {
         if (req.config.num_samples == 1) {
           waiting.release();
           go_on.acquire();
+        } else if (!released) {
+          overtaken = true;
         }
         return std::nullopt;
       });
@@ -187,8 +248,9 @@ TEST_CASE("Waiting for the oscilloscope holds up only other profile changes",
   auto second =
       std::async(std::launch::async, [&rig] { return rig.send(use("Beta")); });
   // Too impatient to outlive the first one, so it must never be applied.
-  auto dropped = std::async(std::launch::async, [&rig] {
-    return rig.send(use("Default"), milliseconds(1));
+  const auto deadline = steady_clock::now() + milliseconds(50);
+  auto dropped = std::async(std::launch::async, [&rig, deadline] {
+    return rig.send(use("Default"), deadline);
   });
 
   CHECK(rig.list().active == "Beta");
@@ -198,16 +260,14 @@ TEST_CASE("Waiting for the oscilloscope holds up only other profile changes",
             .has_value());
   CHECK(rig.config.health().is_healthy());
   (void)rig.config.poll_watched_files();
-  CHECK(second.wait_for(milliseconds(20)) == std::future_status::timeout);
 
+  std::this_thread::sleep_until(deadline);
+  released = true;
   go_on.release();
   CHECK(first.get().has_value());
   CHECK(second.get().has_value());
-  const auto late = dropped.get();
-  REQUIRE(!late.has_value());
-  const auto* error = std::get_if<ws::BusError>(&late.error());
-  REQUIRE(error != nullptr);
-  CHECK(error->code == ws::BusErrorCode::Timeout);
+  CHECK(!overtaken);
+  CHECK(timed_out(dropped.get()));
   CHECK(rig.list().active != "Default");
 }
 
@@ -256,8 +316,7 @@ TEST_CASE("A refusal by the oscilloscope passes through and changes nothing",
   for (const auto& result :
        {rig.save("Beta", 2), rig.send(use("Default")),
         // Alpha is active, so Default has to be applied first.
-        rig.send(cfg::DeleteSettingsProfile{
-            .name = "Alpha", .holder_id = {}, .not_after = {}})}) {
+        rig.send(deletion("Alpha"))}) {
     REQUIRE(!result.has_value());
     const auto* error = std::get_if<hw::HardwareError>(&result.error());
     REQUIRE(error != nullptr);
@@ -324,4 +383,137 @@ TEST_CASE("The profile file given at the start survives a config reload",
   REQUIRE((*endpoint)->drain().has_value());
   CHECK(restarts == 0);
   CHECK(rig.config.settings().settings_profiles_path == rig.file.string());
+}
+
+TEST_CASE("Default is active as well when the oscilloscope did not answer",
+          "[config][profiles][start]") {
+  const TempDir dir;
+  {
+    Rig rig(dir.path());
+    REQUIRE(rig.save("Alpha", 1).has_value());
+  }
+  Rig rig(dir.path());
+  rig.hardware.set_gate(
+      [](const auto& req) -> std::optional<hw::HardwareError> {
+        if (req.config.num_samples == 1) {
+          // Like a timeout, it leaves the sender without an answer.
+          throw std::runtime_error("no answer");
+        }
+        return std::nullopt;
+      });
+  REQUIRE(rig.hardware.applied() == 0);
+  rig.config.restore_active_settings_profile();
+  CHECK(rig.hardware.applied() == 1);
+  CHECK(rig.hardware.config() == hw::default_acquisition_config());
+  CHECK(rig.list().active == "Default");
+}
+
+TEST_CASE("The health problem stays until the disk holds the profiles",
+          "[config][profiles][health]") {
+  const TempDir dir;
+  {
+    Rig rig(dir.path());
+    REQUIRE(rig.save("Alpha", 1).has_value());
+  }
+  const auto file = dir.path() / "p.json";
+  auto doc = nlohmann::json::parse(std::ifstream(file));
+  doc["profiles"].push_back({{"name", "Broken"}});
+  std::ofstream(file) << doc.dump();
+  const auto obstacle = file.string() + ".tmp";
+  std::filesystem::create_directory(obstacle);
+
+  Rig rig(dir.path());
+  CHECK(!rig.config.health().is_healthy());
+  const auto failed = rig.send(use("Alpha"));
+  REQUIRE(!failed.has_value());
+  const auto* error = std::get_if<cfg::SettingsProfileError>(&failed.error());
+  REQUIRE(error != nullptr);
+  CHECK(error->code == cfg::SettingsProfileErrorCode::SettingsProfileNotSaved);
+  CHECK(!rig.config.health().is_healthy());
+
+  std::filesystem::remove(obstacle);
+  CHECK(rig.send(use("Alpha")).has_value());
+  CHECK(rig.config.health().is_healthy());
+  CHECK(rig.file_text().contains("Alpha"));
+}
+
+TEST_CASE("Text from a damaged profile file cannot control a terminal",
+          "[config][profiles][log]") {
+  const TempDir dir;
+  auto config =
+      ws::details::common::acquisition_config_to_json(with_samples(1));
+  config["a\x1b[2J\nb\u202e\u00b5"] = 1;
+  nlohmann::json doc{{"version", 1}, {"active", "Default"}};
+  doc["profiles"].push_back({{"name", "A"}, {"config", config}});
+  std::ofstream(dir.path() / "p.json") << doc.dump();
+  std::ostringstream log;
+  auto* const before = std::cerr.rdbuf(log.rdbuf());
+  {
+    const Rig rig(dir.path());
+    CHECK(rig.config.health().detail.value_or("").contains("a?[2J?b?\u00b5"));
+  }
+  std::cerr.rdbuf(before);
+  CHECK(log.str().contains("a?[2J?b?\u00b5"));
+}
+
+TEST_CASE("Deleting a profile that is not active respects lock and deadline",
+          "[config][profiles][lock]") {
+  const TempDir dir;
+  Rig rig(dir.path());
+  REQUIRE(rig.save("Alpha", 1).has_value());
+  REQUIRE(rig.save("Beta", 2).has_value());
+  const auto before = rig.list();
+
+  CHECK(timed_out(rig.send(deletion("Alpha"), steady_clock::now())));
+
+  // Between the look at the lock and its renewal someone else took it, or it
+  // ended.
+  for (const auto code : {hw::HardwareErrorCode::ManualLockActive,
+                          hw::HardwareErrorCode::LeaseNotOwned}) {
+    const auto changed = hardware_error(code);
+    rig.hardware.set_lock("ui", changed);
+    const auto result = rig.send(deletion("Alpha", "ui"));
+    REQUIRE(!result.has_value());
+    const auto* error = std::get_if<hw::HardwareError>(&result.error());
+    REQUIRE(error != nullptr);
+    CHECK(*error == changed);
+  }
+  CHECK(rig.list() == before);
+
+  rig.hardware.set_lock("ui");
+  CHECK(rig.send(deletion("Alpha", "ui")).has_value());
+}
+
+TEST_CASE("The hardware gets time to answer after the deadline of a change",
+          "[config][profiles][timeout]") {
+  const TempDir dir;
+  Rig rig(dir.path());
+  REQUIRE(rig.save("Alpha", 1).has_value());
+  const auto deadline = [] { return steady_clock::now() + milliseconds(500); };
+
+  // Dropped, because the oscilloscope was busy for too long.
+  rig.hardware.set_gate([](const auto& req) {
+    std::this_thread::sleep_until(*req.not_after);
+    return std::optional(hardware_error(hw::HardwareErrorCode::QueueFull));
+  });
+  CHECK(timed_out(rig.send(use("Default"), deadline())));
+  CHECK(rig.list().active == "Alpha");
+
+  // Any other refusal keeps its meaning.
+  rig.hardware.set_gate([](const auto&) {
+    return std::optional(hardware_error(hw::HardwareErrorCode::QueueFull));
+  });
+  CHECK(!timed_out(rig.send(use("Default"))));
+
+  // A slow driver that had already started. The gate never opens when the
+  // machine is too slow to get there before the deadline.
+  std::atomic<bool> started{false};
+  rig.hardware.set_gate(
+      [&started](const auto& req) -> std::optional<hw::HardwareError> {
+        started = true;
+        std::this_thread::sleep_until(*req.not_after + milliseconds(400));
+        return std::nullopt;
+      });
+  const auto slow = rig.send(use("Default"), deadline());
+  CHECK(slow.has_value() == started.load());
 }

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -361,7 +362,7 @@ struct ChannelConfig {
   AnalogChannelId channel = AnalogChannelId::A;
   bool enabled = false;
   Coupling coupling = Coupling::Dc;
-  std::uint32_t range_mv = 2000;
+  std::uint32_t range_mv = 10'000;
   double offset_v = 0.0;
   ProbeAttenuation probe_attenuation = ProbeAttenuation::X1;
   std::uint32_t bandwidth_limit_mhz = 0;
@@ -589,11 +590,15 @@ struct HardwareStatusSnapshot {
   [[nodiscard]] bool operator==(const HardwareStatusSnapshot&) const = default;
 };
 
-// Non-owning pre-allocated sample buffers passed into ExecuteBlockCapture and
+// Pre-allocated sample buffers passed into ExecuteBlockCapture and
 // IOscilloscope::arm_and_capture_into() for zero-copy capture.
 struct CaptureBufferTarget {
   std::array<std::span<std::int16_t>, kAnalogChannelCount> analog{};
   std::array<std::span<std::int16_t>, kDigitalPortCount> digital{};
+  // Keeps the buffers alive. The hardware holds it until the driver is done
+  // with them, which can be long after the caller stopped waiting. Without an
+  // owner the caller has to keep them that long.
+  std::shared_ptr<const void> owner = nullptr;
 };
 
 // Metadata returned from IOscilloscope::arm_and_capture_into(). Uses fixed
@@ -693,9 +698,6 @@ struct ExecutePreviewCapture {
   std::optional<std::uint32_t> timeout_ms = std::nullopt;
   // The live view this preview belongs to; 0 for a single preview.
   std::uint64_t stream_id = 0;
-  // A preview that is still queued by then fails with CaptureAborted and never
-  // writes to the target, which the caller may have given to someone else.
-  std::optional<std::chrono::steady_clock::time_point> not_after = std::nullopt;
 };
 
 // Ends the previews of this and all earlier live views, also those that arrive

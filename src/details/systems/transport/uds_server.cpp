@@ -143,7 +143,8 @@ struct UdsServer::Impl {
       owner_.listener.total_requests.fetch_add(1U, std::memory_order_relaxed);
       respond_from_worker(
           [&dispatcher = owner_.dispatcher,
-           disp_req = build_api_request(req, RequestChannel::Uds, "uds")]() {
+           disp_req =
+               build_api_request(req, reply, RequestChannel::Uds, "uds")]() {
             return dispatcher.dispatch(disp_req);
           },
           reply, /*owed=*/true);

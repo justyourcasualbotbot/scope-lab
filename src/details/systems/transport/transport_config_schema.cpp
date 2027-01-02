@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -494,6 +495,7 @@ PortmapExecResult run_portmap_execv(const std::filesystem::path& script_path,
     if (pipe_fds[1] > STDERR_FILENO) {
       ::close(pipe_fds[1]);
     }
+    (void)std::signal(SIGPIPE, SIG_DFL);  // scoped ignores it.
     ::execv("/bin/bash", argv.data());
     ::_exit(127);
   }

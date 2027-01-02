@@ -28,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "details/common/hardware_config_json.h"
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/api_error_mapper.h"
 #include "details/systems/transport/api_wire_json.h"
@@ -180,10 +181,9 @@ class FakeClock {
   caps.logic_threshold_max_v = 5.0;
   caps.logic_threshold_default_v = 1.5;
   caps.digital_max_sample_rate_hz = 500'000'000.0;
-  caps.trigger_sources = {hw::TriggerSource::A,    hw::TriggerSource::B,
-                          hw::TriggerSource::C,    hw::TriggerSource::D,
-                          hw::TriggerSource::Ext,  hw::TriggerSource::Port0,
-                          hw::TriggerSource::Port1};
+  caps.trigger_sources = {hw::TriggerSource::A,     hw::TriggerSource::B,
+                          hw::TriggerSource::C,     hw::TriggerSource::D,
+                          hw::TriggerSource::Port0, hw::TriggerSource::Port1};
   caps.trigger_modes = {hw::TriggerMode::Auto, hw::TriggerMode::Normal,
                         hw::TriggerMode::Single, hw::TriggerMode::None};
   caps.trigger_directions = {hw::TriggerDirection::Rising,
@@ -1777,4 +1777,55 @@ TEST_CASE("ApiDispatcher maps ws::Bus request timeout to HTTP 504",
   CHECK(j.at("correlation_id") == "corr-timeout-504");
   CHECK_FALSE(j.at("message").get<std::string>().empty());
   CHECK_FALSE(j.at("source").get<std::string>().empty());
+}
+
+TEST_CASE("A settings change that the hardware drops as too late is a timeout",
+          "[transport][dispatcher][timeout]") {
+  tx::TransportSettings settings;
+  settings.http_port = 20700;
+  auto auth = dt::AuthMiddleware::create(settings, "", 20700);
+  REQUIRE(auth.has_value());
+  ws::Bus bus;
+  auto endpoint = bus.create_endpoint({.name = "late.hardware"});
+  REQUIRE(endpoint.has_value());
+  // A full queue looks the same, but is known at once.
+  bool queue_full = false;
+  const auto handle = bus.register_request_handler<hw::ApplyHardwareConfig>(
+      *endpoint,
+      [&queue_full](const hw::ApplyHardwareConfig& req)
+          -> hw::HardwareResult<hw::HardwareConfigOperationResult> {
+        if (!queue_full) {
+          std::this_thread::sleep_until(*req.not_after);
+        }
+        return std::unexpected(ws::make_error(hw::HardwareErrorCode::QueueFull,
+                                              std::string("no"),
+                                              std::string("hardware")));
+      });
+  REQUIRE(handle.has_value());
+  REQUIRE((*endpoint)->start_worker().has_value());
+
+  const auto put = [&](std::chrono::milliseconds timeout) {
+    dt::ApiDispatcherConfig config;
+    config.metadata_timeout = timeout;
+    dt::ApiDispatcher dispatcher(bus, *auth, config);
+    dt::HttpRequest req;
+    req.method = "PUT";
+    req.target = "/api/v1/config";
+    req.remote_ip = "127.0.0.1";
+    req.host_header = "127.0.0.1:20700";
+    req.body = nlohmann::json{{"config",
+                               ws::details::common::acquisition_config_to_json(
+                                   hw::default_acquisition_config())}}
+                   .dump();
+    const auto reply = dispatcher.dispatch(req);
+    return std::pair(
+        reply.status,
+        nlohmann::json::parse(reply.body).at("code").get<std::string>());
+  };
+  CHECK(put(std::chrono::milliseconds(1000)) ==
+        std::pair(std::uint16_t{504}, std::string("RequestTimeout")));
+  queue_full = true;
+  CHECK(put(std::chrono::seconds(20)) ==
+        std::pair(std::uint16_t{503}, std::string("QueueFull")));
+  REQUIRE((*endpoint)->stop_and_drain().has_value());
 }

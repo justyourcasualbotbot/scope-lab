@@ -1,5 +1,6 @@
 #include <user_api.h>
 
+#include <csignal>
 #include <exception>
 #include <iostream>
 #include <span>
@@ -40,6 +41,8 @@ int run(std::span<char* const> args) {
 
 int main(int argc, char* argv[]) {
   try {
+    // Losing the reader of the log must not end the daemon.
+    (void)std::signal(SIGPIPE, SIG_IGN);
     const std::span<char* const> args(argv, static_cast<std::size_t>(argc));
     return run(args.empty() ? args : args.subspan(1));
   } catch (const std::exception& ex) {

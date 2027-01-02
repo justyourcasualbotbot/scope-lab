@@ -23,9 +23,11 @@
 #include <boost/beast/websocket.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <future>
 #include <memory>
@@ -39,6 +41,7 @@
 #include "details/systems/hardware/mock_driver.h"
 #include "details/systems/transport/api_dispatcher.h"
 #include "details/systems/transport/auth_middleware.h"
+#include "details/systems/transport/transport_config_schema.h"
 
 namespace {
 
@@ -617,4 +620,23 @@ TEST_CASE("Resilience 7: a WebSocket ends when allowed_cidrs drops its address",
     ioc.run();
   }
   REQUIRE(transport->stop().has_value());
+}
+
+TEST_CASE("Resilience: portmap does not inherit that scoped ignores SIGPIPE",
+          "[security][transport]") {
+  std::string path =
+      (std::filesystem::temp_directory_path() / "scope_lab_pm_XXXXXX").string();
+  const int fd = ::mkstemp(path.data());
+  REQUIRE(fd >= 0);
+  ::close(fd);
+  std::ofstream(path) << "while read -r key value; do\n"
+                         "  [ \"$key\" = SigIgn: ] && echo \"$value\"\n"
+                         "done < /proc/$$/status\nexit 0\n";
+  auto* const before = std::signal(SIGPIPE, SIG_IGN);
+  const auto result = dtx::run_portmap_execv(path, {});
+  (void)std::signal(SIGPIPE, before);
+  std::filesystem::remove(path);
+  REQUIRE(result.exit_code == 0);
+  const auto ignored = std::stoull(result.output, nullptr, 16);
+  CHECK((ignored & (1ULL << (SIGPIPE - 1U))) == 0U);
 }
