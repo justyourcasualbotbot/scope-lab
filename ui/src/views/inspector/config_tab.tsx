@@ -41,14 +41,16 @@ export function ConfigTab(): JSX.Element {
         }
       >
         <ReadOnlyReason />
-        {/* Only catches Enter; the fields inside are what can be reached. */}
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: see above. */}
-        <div class="scope-form" onKeyDown={onKeyDown}>
-          <ProfileGroup />
-          <AnalogGroup disabled={off()} />
-          <DigitalGroup disabled={off()} />
-          <TriggerGroup disabled={off()} />
-          <TimeGroup disabled={off()} />
+        <div class="scope-settings">
+          {/* Only catches Enter; the fields inside are what can be reached. */}
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: see above. */}
+          <div class="scope-form" onKeyDown={onKeyDown}>
+            <ProfileGroup />
+            <AnalogGroup disabled={off()} />
+            <DigitalGroup disabled={off()} />
+            <TriggerGroup disabled={off()} />
+            <TimeGroup disabled={off()} />
+          </div>
         </div>
         <BrowserGroup />
       </FourState>

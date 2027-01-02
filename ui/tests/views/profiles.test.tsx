@@ -139,6 +139,21 @@ describe("choosing a profile", () => {
     expect(barShown()).toBe(false);
   });
 
+  it("asks before it drops applied settings that no profile has", async () => {
+    await openProfiles();
+    await choose("Channel A coupling", "AC");
+    await press("Apply");
+    expect(barShown()).toBe(false);
+    await choose("Profile", "Bench");
+    expect(dialog()).toContain("not saved in a profile. Load “Bench” anyway?");
+    await press("Cancel", "dialog");
+    expect(sent(USE)).toHaveLength(0);
+    expect(picked()).toBe("Default");
+    await choose("Profile", "Bench");
+    await press("Load", "dialog");
+    expect(picked()).toBe("Bench");
+  });
+
   it("keeps the changes when it is refused, and says why", async () => {
     await openProfiles();
     await choose("Channel A coupling", "AC");

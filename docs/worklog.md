@@ -971,3 +971,12 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Review** (Neon), also of the last two commits before this gate: 6 minor points. Four fixed, among them `Escape` on **Discard** or **Apply** in an open drawer. Two left: after a refused cancel, the capture of **Stop** can run until its time is over when another capture is opened; the resize line has a short dead zone while the bar shows a message of several lines in a small window.
 - **Checks:** 548 UI unit tests, 239 browser tests in Chromium and Firefox, 3 skipped; UI linters. One run of the speed test for the resize line failed in Firefox with 39.5 of 40 pictures per second. Old and new version compared, 16 tests each: the same spread, so this is no regression (backlog 38). No change outside `ui/`, the documents and the test plan.
 - **Decided for Stage `4.1`:** the page also asks before loading another profile when the applied settings are not saved; Gate 4A with Opus `high` and Opus `medium` side by side stays.
+
+---
+
+## Stage 4.1 Approved and Task `4.1.3` (`2027-01-03`)
+
+- **Plan approved by the lead**, with the changes in the protected `hardware` system and with loading the Pico library when it is needed instead of linking it. The stage context in the project plan has the details.
+- **No gaps in HW Config:** with two to four columns, **Trigger** and the other lower groups stood below the highest group of the row above, up to 116 px away from the group in their own column. Every column is now packed with the same distance of 20 px. Order and keyboard sequence are unchanged.
+- **Loading a profile** also asks first when the applied settings are not saved in a profile, from the list and from the command palette.
+- **Checks:** 549 UI unit tests; browser tests in Chromium and Firefox with a new one for one to five columns; speed tests; UI linters. No change outside `ui/` and the documents.

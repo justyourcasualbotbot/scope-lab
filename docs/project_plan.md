@@ -592,40 +592,51 @@
 | `4.0.10` | User test: "Restart needed" and a broken profile file are shown while they are true | `config`, `transport`, `schemas/`, `cli/`, `ui/` |
 | `4.0.11` | Gate 4B: the plot keeps its size when Discard and Apply come and go | `ui/` |
 
-## Stage 4.1 — Opt-In `PicoDriver`, Hardware Setup Guide & Host-Native HIL
+## Stage 4.1 — `PicoDriver`, Hardware Setup Guide & HIL
 
 - **Stage ID:** `4.1`
-- **Goal:** Implement `PicoDriver` behind `-DSCOPED_DRIVER_PICO=ON` (`pico-release` preset), ship udev + PicoSDK host installation docs, and verify physical PicoScope 5444D MSO operation.
-- **Delivers:** `PicoDriver` (`libps5000a` with `SYSTEM` includes & `RPATH`), `scripts/99-picoscope.rules`, `docs/user/getting-started/hardware-picoscope.md`, `tests/hil/phase4_hil_test.md`, and `tests/stage_4_1_user_test.md`.
+- **Goal:** Measure with the real PicoScope 5444D MSO: start without it, find it on **Acquire USB**, capture analog and digital channels, and say plainly what is missing. Approved by the lead (`2027-01-03`), including the changes to the protected `hardware` system.
+- **Delivers:** `PicoDriver`, tested against a fake Pico library in every build; `scripts/99-picoscope.rules`, `docs/user/getting-started/hardware-picoscope.md`, `tests/hil/phase4_hil_test.md`, and `tests/stage_4_1_user_test.md`.
 - **Depends on:** `4.0`.
 - **Stage context:**
-  - First a small change in the page (lead decision, `2027-01-02`): choosing another profile also asks first when the applied settings differ from the active profile, not only when changes wait for Apply.
+  - **The library is loaded when it is needed** (lead decision, `2027-01-03`). `scoped` opens `libps5000a.so` with `dlopen` instead of linking it. The same program from the container then runs with and without the Pico software, no build needs `/opt/picoscope`, and the driver is compiled and tested everywhere. This replaces the host-native build with `SYSTEM` includes and `RPATH`.
+  - **Own declarations.** The project declares the few functions and values it uses. A check compares them with the headers of an installed SDK.
+  - **Starting without an oscilloscope.** `scoped` starts in the state `disconnected`. Settings and profiles can be read, changed and saved against the description of the device; **Acquire USB** connects and applies them. Losing the oscilloscope leads to the same state.
+  - **Power.** Without the power adapter the 5444D MSO has only channels A and B and the digital inputs. C and D are switched off then, and the page and `scope-cli` say why.
+  - **Trigger level.** `trigger.threshold_v` is the voltage at the probe tip (lead decision, `2026-12-26`): divide it by the probe attenuation of the source channel. A level outside the range is refused with its `field_path` (backlog 37).
+  - **Only the thread of `HardwareWorker` calls the library.** The guide does not promise thread safety, so `abort_capture()` sets a flag, and the capture loop calls `ps5000aStop`.
+  - No dynamic allocation while capturing: the library writes into the buffers of the caller.
+  - Choosing another profile also asks first when the applied settings differ from the active profile (lead decision, `2027-01-02`).
   - Gate 4A: Opus `high` and Opus `medium` side by side for every stage with a user interface (lead decision, `2027-01-02`).
-  - `PicoDriver` lives inside protected `HardwareSystem` (`src/details/systems/hardware/`) and is compiled **only** when `-DSCOPED_DRIVER_PICO=ON`. Offline presets (`debug`, `minimal`, `dev-asan`, `dev-tsan`, `bench-release`) must continue building cleanly with zero `/opt/picoscope` dependency.
-  - Include `/opt/picoscope/include` via `SYSTEM` and link `libps5000a` with explicit `RPATH` so `-Wall -Wextra -Wpedantic -Werror` stays clean.
-  - Zero dynamic allocations on the capture fill path (`ps5000aSetDataBuffers` / `ps5000aGetValues` directly into `SlabHandle` 64-byte-aligned `int16_t` buffers). Watchdog calls `ps5000aStop` on `timeout_ms` expiry; `CloseUnit` runs strictly on `HardwareWorker` (never in a signal handler).
-  - Read-only auto-profile selection on live hardware (`PICO_VARIANT_INFO` -> `ps5444d_mso.json` intersection; unknown variant -> `profile_matched: false` safe fallback).
+  - **Equipment of the lead:** power adapter, USB 3 port, 4 analog probes, one set of digital leads, an STM32 board. An ESP32 is ordered.
   - Never run `git` or `gh` inside code tasks.
+
+| Task | Content | Files |
+|---|---|---|
+| `4.1.3` | Question before loading another profile; the columns of HW Config are packed without gaps (lead, `2027-01-03`) | `ui/` |
+| `4.1.4` | Start without an oscilloscope, a lost oscilloscope, refused trigger levels, corrected values of the 5444D MSO | `hardware`, `config`, `schemas/`, `ui/` |
+| `4.1.1` | `PicoDriver` and the fake library | `hardware`, `app` |
+| `4.1.5` | The page and `scope-cli` say that the power adapter is missing | `transport`, `schemas/`, `cli/`, `ui/` |
+| `4.1.2` | Setup guide, udev rule, HIL and user test plans | `docs/`, `scripts/`, `tests/` |
+
 - **Stage gate:**
-  - Gate 1: Offline `scripts/build.sh debug`/`minimal` + `scripts/lint.sh` pass; host-native `scripts/build.sh pico-release` builds with zero warnings.
+  - Gate 1: `scripts/build.sh debug`/`minimal` + `scripts/lint.sh` pass with zero warnings; the declarations match the installed SDK headers.
   - Gate 2: Offline `scripts/test.sh debug`, `minimal`, `dev-asan`, `dev-tsan` remain green.
   - Gate 3: Offline `scripts/ci.sh deep` remains green (regression proof that `PicoDriver` adds zero offline regressions).
   - Gate 4: **Pre-4A Token & Hardware-Setup Pause (`Hardware required: YES` — mandatory Hardware Pre-Flight Setup Checklist: host-native `/opt/picoscope/lib/libps5000a.so` present, `lsusb | grep -i 0ce9` detects PicoScope 5444D MSO, PicoScope 7 and any prior `scoped` process closed, stage-specific probe/MSO leads wired with verified `1x`/`10x` attenuation switch positions, safe electrical voltage limits `±20 V` analog / `0–5 V` digital & common ground verified, and explicit `[Human / Gate 4B]` boundary declared)** → **Gate 4A** (Testing Sub-Agent executes all `[Gate 4A -> 4B]` items across the 9 HIL checks via `tests/stage_4_1_user_test.md` & `tests/hil/phase4_hil_test.md`: [1] `[Gate 4A -> 4B]` capabilities `"5444DMSO"` / `profile_matched: true` / 4 FlexRes + 16 MSO + AWG via `hardware-picoscope.md`, [2] `[Gate 4A -> 4B]` 8/12/16-bit FlexRes probe-cal/AWG capture (`basic_voltage` + `timing_edges` accuracy), [3] `[Gate 4A -> 4B]` 16-pin MSO (`PORT0`/`PORT1`) loopback/GPIO capture & threshold switching, [7] `[Gate 4A -> 4B]` unreachable-trigger `ps5000aStop` watchdog abort (`504 CaptureTimeout`) + clean subsequent capture, [8] `[Gate 4A -> 4B]` real analog clipping (`clipped: true` in CLI stats + visible UI clip indicator); no Gate-3 CI duplication) → **Gate 4B** (lead executes all `[Human / Gate 4B]` checks: [4] physical `1x`/`10x` probe attenuation toggle & UI badge scaling, [5] PicoScope 7 USB handoff (`release` -> PicoScope 7 -> `acquire` without restart), [6] physical USB unplug/replug `DeviceNotFound` -> `acquire` recovery, [9] live USB preview + `scope-cli capture`/`slice` smooth pause/resume & accurate ghost overlays; plus mandatory **Library Lifecycle Review** [pin hygiene, branch-ref register, continued justification, workshop cleanliness] signs off Phase 4: PR `dev -> main` + `phase/4` + `v0.3.0`).
 
 ### Task `4.1.1`
-- **Goal:** Implement opt-in `PicoDriver` (`libps5000a`) implementing `IOscilloscope` and wire it cleanly into `HardwareSystem` & `CMakeLists.txt`.
-- **Context:** Runs in parallel with `4.1.2` (disjoint file surfaces). Supports FlexRes 8/12/14/15/16-bit, 4 analog channels, 16 MSO digital channels (`PORT0`/`PORT1`), live capability intersection, `OpenUnit`/`CloseUnit` USB handoff, and zero-alloc direct fill into `SlabHandle`.
-- **Inputs:** `1.1.3`, `1.2.1`, `2.2.1`.
-- **Outputs:** `src/details/systems/hardware/{pico_driver.h,pico_driver.cpp}`, `src/systems/hardware/CMakeLists.txt` (opt-in `SCOPED_DRIVER_PICO` target wiring), `tests/unit/hardware/pico_driver_compile_test.cpp`.
-- **Files touched:** `src/details/systems/hardware/pico_driver.h`, `src/details/systems/hardware/pico_driver.cpp`, `src/systems/hardware/CMakeLists.txt`, `tests/unit/hardware/pico_driver_compile_test.cpp`.
+- **Goal:** Implement `PicoDriver` (`IOscilloscope` over `libps5000a`) and wire it into `HardwareSystem`.
+- **Context:** FlexRes 8/12/14/15/16 bit, 4 analog channels, 16 digital channels (`PORT0`/`PORT1`), limits from the connected device, USB handoff with `OpenUnit`/`CloseUnit`, samples straight into the buffers of the caller.
+- **Inputs:** `1.1.3`, `1.2.1`, `2.2.1`, `4.1.4`.
+- **Files touched:** `src/details/systems/hardware/pico_*.{h,cpp}`, `src/systems/hardware/`, `cmake/Dependencies.cmake`, `CMakePresets.json`, `tests/unit/hardware/pico_*`.
 - **Steps:**
-  1. Implement `PicoDriver` (`IOscilloscope`) wrapping `libps5000a`: `ps5000aOpenUnit`, `ps5000aGetUnitInfo` (`PICO_VARIANT_INFO`), capability/timebase queries, channel/digital-port/trigger setup, direct `int16_t` capture into `SlabHandle`, watchdog `ps5000aStop`, and clean `ps5000aCloseUnit`.
-     `trigger.threshold_v` is the voltage at the probe tip (lead decision, `2026-12-26`): divide it by the probe attenuation of the source channel before passing it to the SDK, and reject levels outside the range.
-  2. Wire conditional compilation in `src/systems/hardware/CMakeLists.txt` (`SYSTEM` include `/opt/picoscope/include`, `RPATH` `/opt/picoscope/lib`, `SCOPED_DRIVER_PICO=ON` only).
-  3. Add `pico_driver_compile_test.cpp` verifying `DriverFactory` cleanly reports `DeviceNotFound`/`ConfigInvalid` when `pico` is requested without `SCOPED_DRIVER_PICO` compiled in, and compiles cleanly when enabled.
-- **Tests:** Offline `scripts/build.sh debug && scripts/test.sh debug && scripts/build.sh minimal`; host-native `scripts/build.sh pico-release` when `/opt/picoscope` is present.
-- **Depends on:** `3.2.2`.
-- **Handoff note:** Write `tmp/handoff/4.1.1.md` documenting exact `libps5000a` SDK quirks, FlexRes resolution/channel-count constraints, and `pico-release` runtime binary path.
+  1. A table of the functions in use, filled by `dlopen`/`dlsym`, or by a test.
+  2. `PicoDriver` on that table: open with and without power adapter, limits, channels, ports, trigger, timebase, capture, abort, unplugging, close.
+  3. Tests against a fake library: unplugged while waiting, missing power, a trigger that never comes, a library that is missing or too old, every error code mapped.
+  4. Compare the own declarations with the SDK headers.
+- **Tests:** `debug`, `minimal`, `dev-asan`, `dev-tsan`.
+- **Depends on:** `4.1.4`.
 
 ### Task `4.1.2`
 - **Goal:** Author host-native PicoScope installation/udev docs (`docs/user/getting-started/hardware-picoscope.md`, `scripts/99-picoscope.rules`), `tests/hil/phase4_hil_test.md`, and `tests/stage_4_1_user_test.md`.
@@ -634,7 +645,7 @@
 - **Outputs:** `scripts/99-picoscope.rules`, `docs/user/getting-started/hardware-picoscope.md`, `tests/hil/phase4_hil_test.md`, `tests/stage_4_1_user_test.md`.
 - **Files touched:** `scripts/99-picoscope.rules`, `docs/user/getting-started/hardware-picoscope.md`, `tests/hil/phase4_hil_test.md`, `tests/stage_4_1_user_test.md`.
 - **Steps:**
-  1. Author `scripts/99-picoscope.rules` (VID `0ce9`, group `plugdev`/`scoped`, mode `0660`) and clear step-by-step `docs/user/getting-started/hardware-picoscope.md` (installing `/opt/picoscope`, installing udev rule, building `pico-release`, PicoScope 7 USB handoff, referencing PicoScope 5000A Programmer's Guide in `$WS_ROOT/ws-docs/`).
+  1. Author `scripts/99-picoscope.rules` (VID `0ce9`, group `plugdev`/`scoped`, mode `0660`) and clear step-by-step `docs/user/getting-started/hardware-picoscope.md` (installing `/opt/picoscope`, installing udev rule, starting `scoped --driver pico`, PicoScope 7 USB handoff, referencing PicoScope 5000A Programmer's Guide in `$WS_ROOT/ws-docs/`).
   2. Author `tests/hil/phase4_hil_test.md` and `tests/stage_4_1_user_test.md` (no Gate-3 CI duplication) with copy-paste setup, electrical safety checks (`±20 V` analog / `0–5 V` digital & common ground), and all **9 HIL checks**:
      1. `[Gate 4A -> 4B]` capabilities `"5444DMSO"` / `profile_matched: true` / 4 FlexRes + 16 MSO + AWG via `hardware-picoscope.md`
      2. `[Gate 4A -> 4B]` 8/12/16-bit FlexRes probe-cal/AWG capture (`basic_voltage` + `timing_edges` accuracy)

@@ -74,6 +74,9 @@ test("a saved profile survives a restart of the daemon", async ({ page, daemon }
   await daemon.stop();
   await daemon.start();
   expect(await names(daemon)).toEqual(["Default", "Bench"]);
+  expect((await stored(daemon)).active).toBe("Bench");
+  // `start` has switched all channels on, which would make the page ask before it loads another.
+  await daemon.api("POST", "/api/v1/settings-profiles/use", { name: "Bench" });
   await openPage(page, daemon);
   await expect(list(page)).toHaveValue("Bench");
   await list(page).selectOption("Default");
@@ -155,6 +158,35 @@ test("keys in the closed list load nothing until Enter", async ({ page, daemon, 
   await page.keyboard.press("Enter");
   await expect(list(page)).toHaveValue("Bench 2");
   expect(loaded).toEqual(["Bench 2"]);
+});
+
+test("applied settings that no profile has are not dropped without a question", async ({
+  page,
+  daemon,
+}) => {
+  await openManual(page, daemon);
+  await saveAs(page, "Bench");
+  await coupling(page).selectOption("AC");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByRole("region", { name: "Unsaved changes" })).toBeHidden();
+  const loaded = loads(page);
+  const dialog = page.getByRole("dialog");
+  await list(page).selectOption("Default");
+  await expect(dialog).toContainText(
+    "The current settings are not saved in a profile. Load “Default” anyway?",
+  );
+  await page.keyboard.press("Escape");
+  await expect(list(page)).toHaveValue("Bench");
+  await expect(coupling(page)).toHaveValue("AC");
+  expect(loaded).toEqual([]);
+  // The command palette asks as well.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("load profile default");
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(list(page)).toHaveValue("Default");
+  await expect(coupling(page)).toHaveValue("DC");
+  expect(loaded).toEqual(["Default"]);
 });
 
 test("another tab sees the changes and keeps its draft", async ({ page, daemon, context }) => {
@@ -513,4 +545,34 @@ test("a double click on Save does not press what appears under the pointer", asy
   // A single click still asks.
   await action(page, "Delete").click();
   await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("every column of the form is packed, whatever is in the next one", async ({
+  page,
+  daemon,
+}) => {
+  await openManual(page, daemon);
+  await saveAs(page, "Bench");
+  const faults: string[] = [];
+  const seen = new Set<number>();
+  for (const width of [390, 640, 660, 700, 800, 935, 960, 1100, 1179, 1290, 1400, 1700]) {
+    await page.setViewportSize({ width, height: 1800 });
+    await expect(page.locator(".scope-form")).toBeVisible();
+    const { columns, gaps, wider } = await page.evaluate(() => {
+      const byColumn = new Map<number, DOMRect[]>();
+      const form = document.querySelector(".scope-form") as HTMLElement;
+      for (const group of form.querySelectorAll(".scope-group")) {
+        const box = group.getBoundingClientRect();
+        byColumn.set(box.x, [...(byColumn.get(box.x) ?? []), box]);
+      }
+      const gaps = [...byColumn.values()].flatMap((boxes) =>
+        boxes.slice(1).map((box, index) => Math.round(box.y - (boxes[index] as DOMRect).bottom)),
+      );
+      return { columns: byColumn.size, gaps, wider: form.scrollWidth > form.clientWidth + 1 };
+    });
+    seen.add(columns);
+    if (wider || gaps.some((gap) => gap !== 20)) faults.push(`${width}, ${columns}: ${gaps}`);
+  }
+  expect(faults).toEqual([]);
+  expect([...seen].sort()).toEqual([1, 2, 3, 4, 5]);
 });

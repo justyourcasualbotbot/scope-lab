@@ -41,7 +41,7 @@ function ReleaseDialog(): JSX.Element {
 
 function ProfileDialog(props: { readonly question: ProfileQuestion }): JSX.Element {
   const ws = useWorkspace();
-  const load = (): boolean => props.question.kind === "load";
+  const load = (): boolean => props.question.kind !== "delete";
   return (
     <Dialog title={load() ? "Load profile?" : "Delete profile?"} onClose={ws.profiles.cancel}>
       <p class="mb-4 text-text-secondary [overflow-wrap:anywhere]">
@@ -57,7 +57,9 @@ function ProfileDialog(props: { readonly question: ProfileQuestion }): JSX.Eleme
             </>
           }
         >
-          Discard your changes and load “{props.question.name}”?
+          {props.question.kind === "discard"
+            ? `Discard your changes and load “${props.question.name}”?`
+            : `The current settings are not saved in a profile. Load “${props.question.name}” anyway?`}
         </Show>
       </p>
       <div class="flex flex-wrap justify-end gap-control-gap">
@@ -65,7 +67,7 @@ function ProfileDialog(props: { readonly question: ProfileQuestion }): JSX.Eleme
           Cancel
         </Button>
         <Button variant="primary" onClick={ws.profiles.confirm}>
-          {load() ? "Discard and load" : "Delete"}
+          {{ discard: "Discard and load", leave: "Load", delete: "Delete" }[props.question.kind]}
         </Button>
       </div>
     </Dialog>

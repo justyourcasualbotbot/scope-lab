@@ -7,7 +7,8 @@ import { type Problem, problemFromError } from "./problems";
 
 /** What a dialog asks before it happens. */
 export interface ProfileQuestion {
-  readonly kind: "load" | "delete";
+  /** `discard` loads and drops changes of the form; `leave` drops applied ones of no profile. */
+  readonly kind: "discard" | "leave" | "delete";
   readonly name: string;
 }
 
@@ -139,10 +140,11 @@ export function createProfiles(options: {
     blocked,
     loadError: (): ClientError | null => app.device.profiles().error,
     asked,
-    /** Loads at once, unless that would drop changes of the form. */
+    /** Loads at once, unless that would drop settings that are not saved. */
     choose(name: string): void {
       if (name === active()?.name || blocked() !== null) return;
-      if (draft.dirty()) setAsked({ kind: "load", name });
+      if (draft.dirty()) setAsked({ kind: "discard", name });
+      else if (differs()) setAsked({ kind: "leave", name });
       else void load(name);
     },
     askDelete(): void {
@@ -158,7 +160,7 @@ export function createProfiles(options: {
       const question = asked();
       setAsked(null);
       if (question === null) return;
-      void (question.kind === "load" ? load(question.name) : remove(question.name));
+      void (question.kind === "delete" ? remove(question.name) : load(question.name));
     },
     saveAs(
       typed: string,

@@ -37,7 +37,7 @@ There is one workspace. It shows either the **live view** or **one capture**; `/
 |---|---|
 | 1, 2 | A on top; B, C, C1 left; D right, 392 px, resizable from 340 px to half the window |
 | 3a | as 2, but D is a 420 px drawer below the top bar, closed at first, opened by an **Inspector** button |
-| 3b | A in two rows; B, C, C1 above; D below, 46 % high, resizable. Form in two columns where it fits |
+| 3b | A in two rows; B, C, C1 above; D below, 46 % high, resizable. Form in two or more columns where they fit, each packed without gaps (lead, `2027-01-03`) |
 | 4 | A in two rows; C, then B, then C1; D below, 40 % high. Release USB, Copy, and theme move to a `…` menu. A button fills the screen with C and C1 |
 | 5 | one-row A, then only C. B and C1 are hidden; zoom, cursors, Release USB, and theme are in the `…` menu; D is a drawer |
 
@@ -70,7 +70,7 @@ The preview felt jerky because it redrew about 16 times per second. The product 
 
 ## 4. Inspector
 
-- **HW Config → Profile** (lead decision, `2027-01-02`) — first group: a list of the settings profiles, and below it **Save as new**, **Save changes** and **Delete**. Choosing a profile applies it at once; with unsaved changes the page asks first. Save as new replaces the buttons by a name field with Save and Cancel. Both ways of saving also apply what is still waiting for Apply. Save changes and Delete are off for `Default`, with the reason. Delete asks first and goes back to `Default`. A line says when the settings differ from the saved profile.
+- **HW Config → Profile** (lead decision, `2027-01-02`) — first group: a list of the settings profiles, and below it **Save as new**, **Save changes** and **Delete**. Choosing a profile applies it at once; the page asks first when changes wait for Apply, and also when the applied settings are not saved in a profile. Save as new replaces the buttons by a name field with Save and Cancel. Both ways of saving also apply what is still waiting for Apply. Save changes and Delete are off for `Default`, with the reason. Delete asks first and goes back to `Default`. A line says when the settings differ from the saved profile.
 - **HW Config** — analog channels (on, range, coupling, probe), digital ports (on, threshold with a slider), trigger (source, mode, edge, level with a slider, position in percent with a slider: 0 % is the left edge), time (sample rate, samples, resolution, resulting capture time). Choices come from `/api/v1/capabilities`. Everything here waits for **Apply**, which sends the complete configuration with `expected_config_revision`. In Observe the form is read-only and explains why, with a button to switch to Manual.
 - **HW Config → This browser only** — trigger wait time for Single, and which digital rows to show. These act at once. `scoped` switches digital pins per port only, never one by one.
 - **Measure** — the installed measurement plugins, for the whole capture or from T1 to T2. In the live view it explains that measuring needs a capture and offers Single.

@@ -11,8 +11,86 @@
   max-width: max(340px, (100% - 615px) * 9999);
 }
 
-.scope-form + .scope-group {
+.scope-settings {
+  container: settings / inline-size;
+}
+
+.scope-settings + .scope-group {
   max-width: 340px;
+}
+
+/*
+ * Every column of the settings is packed, whatever is in the next one. In a plain grid a row is as
+ * high as its highest group, which leaves a gap below the others. Here the rows end where a group
+ * ends, and the last one takes the rest. That needs Profile to be lower than Analog channels.
+ * A group over more rows gives its height to those that no smaller group has set.
+ * The widths are where `.scope-form` gets another column: n * 280 px + (n - 1) * 36 px.
+ * 1 Profile, 2 Analog channels, 3 Digital ports, 4 Trigger, 5 Time; each `row / column / end`.
+ */
+@container settings (616px <= width < 912px) {
+  .scope-settings > .scope-form {
+    grid-template-rows: auto auto auto auto 1fr;
+
+    > :nth-child(1) {
+      grid-area: 1 / 1 / 2;
+    }
+    > :nth-child(2) {
+      grid-area: 1 / 2 / 3;
+    }
+    > :nth-child(3) {
+      grid-area: 2 / 1 / 5;
+    }
+    > :nth-child(4) {
+      grid-area: 3 / 2 / 6;
+    }
+    > :nth-child(5) {
+      grid-area: 5 / 1 / 6;
+    }
+  }
+}
+
+@container settings (912px <= width < 1228px) {
+  .scope-settings > .scope-form {
+    grid-template-rows: auto auto 1fr;
+
+    > :nth-child(1) {
+      grid-area: 1 / 1 / 2;
+    }
+    > :nth-child(2) {
+      grid-area: 1 / 2 / 3;
+    }
+    > :nth-child(3) {
+      grid-area: 1 / 3 / 4;
+    }
+    > :nth-child(4) {
+      grid-area: 2 / 1 / 4;
+    }
+    > :nth-child(5) {
+      grid-area: 3 / 2 / 4;
+    }
+  }
+}
+
+@container settings (1228px <= width < 1544px) {
+  .scope-settings > .scope-form {
+    grid-template-rows: auto 1fr;
+
+    > :nth-child(1) {
+      grid-area: 1 / 1 / 2;
+    }
+    > :nth-child(2) {
+      grid-area: 1 / 2 / 3;
+    }
+    > :nth-child(3) {
+      grid-area: 1 / 3 / 3;
+    }
+    > :nth-child(4) {
+      grid-area: 1 / 4 / 3;
+    }
+    > :nth-child(5) {
+      grid-area: 2 / 1 / 3;
+    }
+  }
 }
 
 /* The sliders of the form: a thin track, and a grab area as high as the other controls. */
