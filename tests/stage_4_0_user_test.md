@@ -92,6 +92,7 @@ Cause banners: change `http_port` in `$S/config/user.config.json` while `scoped`
 
 ## 6. Regression
 
+- [ ] In a window of about 800 × 1000 px, in Manual, drag **Trigger position** back and forth across the applied value: **Discard** and **Apply** come and go, the plot and the slider stay where they are.
 - [ ] **Run**, **Stop**, **Single**, zoom, cursors, one measurement, one download, `cli capture`, `cli analyze` and `cli slice` with **Show** in the Agent Log.
 
 ```bash
@@ -102,13 +103,13 @@ stop; rm -rf "$T"
 
 ## 7. Gate 4B (Lead)
 
-- [ ] `[Human]` Save the setup of your bench as a profile and come back to it after a restart.
-- [ ] `[Human]` The new place of the banners feels right, also on your phone.
-- [ ] `[Human]` In Firefox: open the profile list with the arrow keys, choose with `Enter`, and leave it with `Escape`. The testers could not press keys there.
-- [ ] `[Human]` The changes in the protected systems `hardware` and `acquisition` are fine; the worklog lists them.
+- [x] `[Human]` Save the setup of your bench as a profile and come back to it after a restart.
+- [x] `[Human]` The new place of the banners feels right, also on your phone.
+- [x] `[Human]` In Firefox: open the profile list with the arrow keys, choose with `Enter`, and leave it with `Escape`. The testers could not press keys there.
+- [x] `[Human]` The changes in the protected systems `hardware` and `acquisition` are fine; the worklog lists them.
 
 | Gate | Result | Date | Notes |
 |---|---|---|---|
 | 4A — Opus `high` | Pass with findings | 2027-01-02 | 1 major, 7 minor; fixed in `4.0.9`–`4.0.10` (one explained in the guide) |
 | 4A — Opus `medium` | Pass with findings | 2027-01-02 | 1 major (the same), 5 minor; fixed in `4.0.9`–`4.0.10` (one was intended) |
-| 4B — Lead | | | |
+| 4B — Lead | Pass | 2027-01-02 | 1 visual bug in a split-screen window, fixed in `4.0.11`; the changes in `hardware` and `acquisition` are fine |

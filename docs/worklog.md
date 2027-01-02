@@ -959,3 +959,15 @@ The lead approved a six-step plan for Backlog items 5–12, with two decisions: 
 - **Checks:** 284 tests in `debug`, `dev-asan` and `dev-tsan`; 546 UI unit tests; 237 browser tests in Chromium and Firefox, 3 skipped; all linters.
 - **Not changed:** names of profiles that differ only in the case of letters such as `ä` stay different (the guide says so). A trigger level outside the range is item 37 of the backlog.
 - **Protected paths:** no change in `hardware` or `acquisition`.
+
+---
+
+## Gate 4B and Task `4.0.11` — Stage 4.0 Closed (`2027-01-02`)
+
+- **Gate 4B (Lead Sign-Off):** **Signed off**, with the changes in the protected `hardware` and `acquisition` systems. One visual bug, fixed below. Stage `4.0` is complete on `dev`; the phase gate stays with Stage `4.1`.
+- **The bug:** in a split-screen window, dragging **Trigger position** across the applied value made the plot jump by 50 px, about three digital rows. The bar with **Discard** and **Apply** took its height from the plot, and it goes as soon as nothing is left to apply.
+- **The fix:** inspector, success message and bar share one box, `.scope-panel`, and the bar takes its room from the inspector. The same holds for the drawer. While the inspector is hidden, the plot still gives way, because there is nothing else to take the room from.
+- **Tests:** a browser test compares every height of the plot in nine window sizes, also one that lasts a single frame.
+- **Review** (Neon), also of the last two commits before this gate: 6 minor points. Four fixed, among them `Escape` on **Discard** or **Apply** in an open drawer. Two left: after a refused cancel, the capture of **Stop** can run until its time is over when another capture is opened; the resize line has a short dead zone while the bar shows a message of several lines in a small window.
+- **Checks:** 548 UI unit tests, 239 browser tests in Chromium and Firefox, 3 skipped; UI linters. One run of the speed test for the resize line failed in Firefox with 39.5 of 40 pictures per second. Old and new version compared, 16 tests each: the same spread, so this is no regression (backlog 38). No change outside `ui/`, the documents and the test plan.
+- **Decided for Stage `4.1`:** the page also asks before loading another profile when the applied settings are not saved; Gate 4A with Opus `high` and Opus `medium` side by side stays.

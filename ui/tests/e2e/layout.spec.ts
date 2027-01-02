@@ -209,6 +209,14 @@ async function resize(page: Page, displayClass: string, width: number, height: n
   await settled(page);
 }
 
+/** Does nothing where the inspector is not a drawer. */
+async function setDrawer(page: Page, open: boolean): Promise<void> {
+  const opener = page.getByRole("button", { name: "Inspector", exact: true });
+  if ((await opener.count()) === 0) return;
+  if ((await opener.getAttribute("aria-expanded")) !== String(open)) await opener.click();
+  await expect(opener).toHaveAttribute("aria-expanded", String(open));
+}
+
 for (const route of ["/", "/captures/:id"]) {
   test(`every size can be used on ${route}, also after resizing into it`, async ({
     page,
@@ -382,12 +390,14 @@ test("a message never lies over Discard and Apply", async ({ page, daemon }) => 
   await page.getByRole("combobox", { name: "Channel A range" }).selectOption("5000");
   await expect(bar).toBeVisible();
   try {
-    for (const [displayClass, width, height] of [
-      ["1", 1600, 900],
-      ["3a", 900, 640],
-      ["4", 360, 800],
+    for (const [displayClass, width, height, drawer] of [
+      ["1", 1600, 900, false],
+      ["3a", 900, 640, false],
+      ["3a", 900, 640, true],
+      ["4", 360, 800, false],
     ] as const) {
       await resize(page, displayClass, width, height);
+      await setDrawer(page, drawer);
       // Any message will do; this one can be had while there are unsaved changes.
       await page.keyboard.press("Control+k");
       await page.getByRole("combobox", { name: /command/i }).fill("Copy readings");
@@ -398,9 +408,72 @@ test("a message never lies over Discard and Apply", async ({ page, daemon }) => 
       expect(message.y + message.height, `${width} x ${height}`).toBeLessThanOrEqual(row.y);
       expect(message.x, `${width} x ${height}`).toBeGreaterThanOrEqual(0);
       await expect(toast).toBeHidden();
+      if (drawer) {
+        // Discard and Apply are a part of the open drawer, also for Escape.
+        await bar.getByRole("button", { name: "Discard" }).focus();
+        await page.keyboard.press("Escape");
+        await expect(button("Inspector")).toHaveAttribute("aria-expanded", "false");
+        await expect(bar).toBeVisible();
+      }
     }
   } finally {
     await bar.getByRole("button", { name: "Discard" }).click();
+    await button("Observe").click();
+  }
+});
+
+test("the plot keeps its size when Discard and Apply come and go", async ({ page, daemon }) => {
+  await appPage(daemon).openLive(page);
+  const bar = page.getByRole("region", { name: "Unsaved changes" });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Switch to Manual").click();
+  try {
+    for (const [displayClass, width, height] of [
+      ["1", 1600, 900],
+      ["2", 1280, 720],
+      ["3a", 960, 900],
+      ["3b", 800, 1000],
+      ["3b", 640, 900],
+      ["4", 360, 800],
+      ["4", 360, 640],
+      ["4", 320, 560],
+      ["5", 800, 480],
+    ] as const) {
+      await resize(page, displayClass, width, height);
+      await setDrawer(page, true);
+      const position = page.getByRole("slider", { name: "Trigger position" });
+      await position.scrollIntoViewIfNeeded();
+      await position.focus();
+      // Every height the plot has, also for a single frame. Who keeps no observer loses it.
+      const watched = await page.evaluateHandle(() => {
+        const heights = new Set<number>();
+        const plot = document.querySelector(".scope-plot-box") as Element;
+        const note = () => heights.add(plot.getBoundingClientRect().height);
+        note();
+        const observer = new ResizeObserver(note);
+        observer.observe(plot);
+        return { heights, observer };
+      });
+      const before = await position.boundingBox();
+      expect(before).not.toBeNull();
+      // Away from the applied value and back to it, as when the thumb is dragged across it.
+      await page.keyboard.press("ArrowRight");
+      await expect(bar).toBeVisible();
+      await settled(page);
+      const during = await position.boundingBox();
+      await page.keyboard.press("ArrowLeft");
+      await expect(bar).toBeHidden();
+      await settled(page);
+      const size = `${width} x ${height}`;
+      const heights = await watched.evaluate(({ heights, observer }) => {
+        observer.disconnect();
+        return [...heights];
+      });
+      expect.soft(heights, `${size}: heights of the plot`).toHaveLength(1);
+      expect.soft(during?.y, `${size}: the slider stays under the pointer`).toBe(before?.y);
+    }
+  } finally {
+    if (await bar.isVisible()) await bar.getByRole("button", { name: "Discard" }).click();
     await button("Observe").click();
   }
 });

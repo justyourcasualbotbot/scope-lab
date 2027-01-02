@@ -43,6 +43,8 @@ There is one workspace. It shows either the **live view** or **one capture**; `/
 
 **Banners** (lead decision, `2027-01-02`) stand directly above the plot, below the readings where those are on top. Only the plot gets smaller, so a button never moves away from a pointer that is pressing it. An open drawer does not cover them: they end where it begins. Below 640 px width there is no room for both, so the drawer covers them until it is closed. On an upright phone the buttons of a banner are always in view; its text scrolls if it must.
 
+**The unsaved bar** is the lowest part of D and takes its room from D, so the plot and the form above it stay still when it comes or goes. While D is hidden, it stands below the plot, which then gives way.
+
 `320 px` wide must work without sideways scrolling. Resizing or rotating keeps the capture, zoom, cursors, open tab, unsaved changes, and focus.
 
 ## 3. Plot

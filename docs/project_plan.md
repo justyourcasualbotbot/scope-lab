@@ -590,6 +590,7 @@
 | `4.0.8` | Review of `4.0.5` and `4.0.7`: late answers, lost messages, old marks, focus | `ui/` |
 | `4.0.9` | User test: **Stop** without a picture, buttons of banners on phones, the profile list and `Escape`, a form that stays in place | `ui/` |
 | `4.0.10` | User test: "Restart needed" and a broken profile file are shown while they are true | `config`, `transport`, `schemas/`, `cli/`, `ui/` |
+| `4.0.11` | Gate 4B: the plot keeps its size when Discard and Apply come and go | `ui/` |
 
 ## Stage 4.1 — Opt-In `PicoDriver`, Hardware Setup Guide & Host-Native HIL
 
@@ -598,6 +599,8 @@
 - **Delivers:** `PicoDriver` (`libps5000a` with `SYSTEM` includes & `RPATH`), `scripts/99-picoscope.rules`, `docs/user/getting-started/hardware-picoscope.md`, `tests/hil/phase4_hil_test.md`, and `tests/stage_4_1_user_test.md`.
 - **Depends on:** `4.0`.
 - **Stage context:**
+  - First a small change in the page (lead decision, `2027-01-02`): choosing another profile also asks first when the applied settings differ from the active profile, not only when changes wait for Apply.
+  - Gate 4A: Opus `high` and Opus `medium` side by side for every stage with a user interface (lead decision, `2027-01-02`).
   - `PicoDriver` lives inside protected `HardwareSystem` (`src/details/systems/hardware/`) and is compiled **only** when `-DSCOPED_DRIVER_PICO=ON`. Offline presets (`debug`, `minimal`, `dev-asan`, `dev-tsan`, `bench-release`) must continue building cleanly with zero `/opt/picoscope` dependency.
   - Include `/opt/picoscope/include` via `SYSTEM` and link `libps5000a` with explicit `RPATH` so `-Wall -Wextra -Wpedantic -Werror` stays clean.
   - Zero dynamic allocations on the capture fill path (`ps5000aSetDataBuffers` / `ps5000aGetValues` directly into `SlabHandle` 64-byte-aligned `int16_t` buffers). Watchdog calls `ps5000aStop` on `timeout_ms` expiry; `CloseUnit` runs strictly on `HardwareWorker` (never in a signal handler).
@@ -835,3 +838,4 @@ Line savings are estimates from reading the code.
 35. **Three ways to write a file safely** — `capture_store.cpp` has two atomic writers of its own; `src/details/common/atomic_file.h` is the third. Use the shared one. **Trigger:** The next change to `capture_store.cpp`.
 36. **The raw download serves files that are not captures** — `GET /api/v1/captures/{id}/raw?part=json` sends any `<id>.json` in the capture folder, whether the daemon knows that capture or not. Serve known captures only. **Trigger:** With item 35.
 37. **A trigger level outside the range is accepted without a word** — `PUT /api/v1/config` takes `threshold_v: 99` at ±10 V; only the page corrects such a level. Add a warning or refuse it. **Trigger:** Stage `4.1`, when the limits of the real oscilloscope are known.
+38. **The speed test of the resize line fails now and then in Firefox** — "dragging the seam during live view" wants 40 pictures per second, and single recordings give 33 to 55 on the same version, so two slow ones in a row fail the test. Judge several recordings together. **Trigger:** The next false alarm, or the next change to that test.

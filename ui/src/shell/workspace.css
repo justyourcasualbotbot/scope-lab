@@ -19,8 +19,7 @@
   display: grid;
   grid-template:
     "top top top" auto
-    "main seam inspector" minmax(0, 1fr)
-    "main seam bar" auto
+    "main seam panel" minmax(0, 1fr)
     / minmax(0, 1fr) auto var(--inspector-size);
   height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
@@ -45,11 +44,24 @@
   grid-area: seam;
 }
 
+/* The inspector and zone E. While the inspector is hidden, zone E has a row of its own. */
+.scope-panel {
+  display: contents;
+}
+
+.scope-panel[data-open] {
+  display: flex;
+  flex-direction: column;
+  grid-area: panel;
+  min-width: 0;
+  min-height: 0;
+}
+
 .scope-inspector {
   position: relative;
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
-  grid-area: inspector;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -58,6 +70,7 @@
 /* Zone E, below the inspector, with no line between them. */
 .scope-unsaved {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   grid-area: bar;
   gap: 4px var(--scope-control-gap);
@@ -69,24 +82,30 @@
 }
 
 /* Without the side inspector its column has no width: the bar goes under the plot. */
-.scope-workspace[data-inspector-hidden] {
-  grid-template-areas:
-    "top top top"
-    "main seam inspector"
-    "bar seam inspector";
+.scope-workspace:is([data-class="1"], [data-class="2"])[data-inspector-hidden] {
+  grid-template:
+    "top top top" auto
+    "main seam ." minmax(0, 1fr)
+    "bar seam ." auto
+    / minmax(0, 1fr) auto var(--inspector-size);
 }
 
 /*
- * Just above the row with Discard and Apply, so that a message never covers them. Without changes
- * that row has no height, and the message sits at the bottom of the window.
+ * A line without height just above the row with Discard and Apply, so that a message, which stands
+ * on it, never covers them. Without changes it is at the bottom of the window.
  */
+.scope-toast-line {
+  position: relative;
+  flex: none;
+  grid-area: bar;
+  height: 0;
+}
+
 .scope-toasts {
   position: absolute;
-  grid-area: bar;
   right: 16px;
-  bottom: 100%;
+  bottom: 16px;
   max-width: calc(100% - 32px);
-  margin-bottom: 16px;
 }
 
 /*
@@ -130,7 +149,7 @@
     "top" auto
     "main" minmax(0, 1fr)
     "seam" auto
-    "inspector" var(--inspector-size)
+    "panel" minmax(var(--inspector-size), auto)
     "bar" auto
     / minmax(0, 1fr);
 }
@@ -152,7 +171,8 @@
     / minmax(0, 1fr);
 }
 
-.scope-workspace:is([data-class="3a"], [data-class="5"]) > .scope-inspector {
+.scope-workspace:is([data-class="3a"], [data-class="5"]) > .scope-panel[data-open] {
+  position: relative;
   grid-area: main;
   justify-self: end;
   /* Above the plot and the view bar, below the menu of the top bar. */

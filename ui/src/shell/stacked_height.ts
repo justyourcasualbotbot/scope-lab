@@ -24,6 +24,17 @@ export function stackedHeight(room: Room, wanted: number, chosen: boolean): numb
   return Math.max(0, Math.min(wanted, given, forInspector - PLOT_FLOOR));
 }
 
+/** The unsaved bar with one line, on a phone. */
+const BAR = 54;
+
+/**
+ * The least height of the inspector beside the unsaved bar, which takes its room from it. One line
+ * of the bar moves nothing; for more lines the plot gives way too, so that the form stays usable.
+ */
+export function inspectorFloor(size: number): number {
+  return Math.min(size, Math.max(80, Math.min(INSPECTOR_FLOOR, size) - BAR));
+}
+
 /** Measures the workspace; null until it has a size. None of it depends on the inspector's height. */
 export function createRoom(workspace: Accessor<HTMLElement | undefined>): Accessor<Room | null> {
   const [room, setRoom] = createSignal<Room | null>(null, {
@@ -54,9 +65,7 @@ export function createRoom(workspace: Accessor<HTMLElement | undefined>): Access
       let free = root.clientHeight;
       let around = 0;
       // Parts come and go with the display class; observing one twice does nothing.
-      for (const part of root.querySelectorAll<HTMLElement>(
-        ".scope-top, .scope-seam, .scope-unsaved",
-      )) {
+      for (const part of root.querySelectorAll<HTMLElement>(".scope-top, .scope-seam")) {
         watch(part);
         free -= part.offsetHeight;
       }

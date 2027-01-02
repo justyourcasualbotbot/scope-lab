@@ -15,7 +15,7 @@ import {
   WorkspaceDialogs,
   WorkspaceProvider,
 } from "../views/index";
-import { createRoom, INSPECTOR_FLOOR, stackedHeight } from "./stacked_height";
+import { createRoom, INSPECTOR_FLOOR, inspectorFloor, stackedHeight } from "./stacked_height";
 
 export interface WorkspaceProps {
   readonly app: AppState;
@@ -45,7 +45,10 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
   // Functions, because the seam reads these on every move: for a condition written in the JSX,
   // Solid would create a computation on each read, and nothing disposes it.
   const room = createRoom(() => root);
-  /** What the inspector gets; below the plot this can be less than was chosen. */
+  /**
+   * What the inspector gets, together with the unsaved bar; below the plot this can be less than
+   * was chosen.
+   */
   const size = (): number => {
     if (!below()) return app.ui.inspectorWidth();
     const measured = room();
@@ -134,17 +137,29 @@ export function Workspace(props: WorkspaceProps): JSX.Element {
             onCollapsedChange={ws.setInspectorCollapsed}
           />
         </Show>
-        <aside
-          ref={inspector}
-          aria-label="Inspector"
-          class="scope-inspector"
-          hidden={!visible()}
+        {/* One box, so that the unsaved bar takes its room from the inspector, not from the plot. */}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape from any control inside. */}
+        <div
+          class="scope-panel"
+          data-open={visible() ? "" : undefined}
           onKeyDown={onInspectorKeyDown}
         >
-          <Inspector onCloseDrawer={() => ws.setDrawerOpen(false)} />
-        </aside>
-        <UnsavedBar />
-        <Toast message={ws.toast()} />
+          <aside
+            ref={inspector}
+            aria-label="Inspector"
+            class="scope-inspector"
+            style={{
+              "min-height": below() ? `${inspectorFloor(size())}px` : undefined,
+            }}
+            hidden={!visible()}
+          >
+            <Inspector onCloseDrawer={() => ws.setDrawerOpen(false)} />
+          </aside>
+          <div class="scope-toast-line">
+            <Toast message={ws.toast()} />
+          </div>
+          <UnsavedBar />
+        </div>
       </div>
       <WorkspaceDialogs />
     </WorkspaceProvider>
